@@ -6,7 +6,7 @@ import { Suspense } from 'react';
 import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { FilterBar, type ChoiceOption, type FilterField } from '@/components/FilterBar';
 import { EmptyState, Th } from '@/components/ui';
-import { hrefWith } from '@/lib/filters';
+import { hrefWith, joinWords, many } from '@/lib/filters';
 import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
@@ -63,8 +63,9 @@ function one(v: string | string[] | undefined): string | undefined {
  * without JavaScript. Everyone is ranked alike: an agent trades on its person's
  * account, so there is no agent to leave out (#171).
  *
- * `?institution=` is that institution's board (#239): its accounts, ranked among themselves; on everyone's, a column
- * names each trader's institution, linking to its board. Nobody opts out (#262). `?trader=` keeps the traders whose
+ * `?institution=` is that institution's board (#239): its accounts, ranked among themselves; given more than once
+ * (`?institution=A&institution=B`), the accounts from any of them. On everyone's, a column names each trader's
+ * institution, linking to its board. Nobody opts out (#262). `?trader=` keeps the traders whose
  * handle or name has those words, each at the rank it has among everyone on the board (#336).
  *
  * A filter bar above the table (`FilterBar`, #336) sets the board and the trader and the order: chips for what is
@@ -73,14 +74,14 @@ function one(v: string | string[] | undefined): string | undefined {
 export default async function RankingPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
   const sortParam = one(sp.sort);
-  const institution = one(sp.institution)?.trim().slice(0, 200) || null;
+  const institutions = many(sp.institution).map((i) => i.slice(0, 200));
   const trader = one(sp.trader)?.trim().slice(0, 100) || null;
   const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'netWorth';
   const orderParam = one(sp.order);
   const order = orderParam === 'asc' ? 'asc' : 'desc';
 
   const href = (patch: { sort?: RankingSort; order?: 'asc' | 'desc' }) =>
-    hrefWith(rankingPath, { sort, order, institution, trader }, patch, DEFAULTS);
+    hrefWith(rankingPath, { sort, order, institution: institutions, trader }, patch, DEFAULTS);
   // A sort or order the ranking doesn't have (an old `sort=trades` link) goes to the address of the order
   // shown, so the address never names a column the page isn't sorted by.
   if (
@@ -97,31 +98,35 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       <p className="mb-4 text-center text-[15px] text-subtle">
         Everyone, by {current.phrase}
         {current.sort === 'profit' || current.sort === 'netWorth' ? ', unrealised gains included' : ''}
-        {institution ? `, at ${institution}` : ''}
+        {institutions.length > 0 ? `, at ${joinWords(institutions, 'or')}` : ''}
         {trader ? `, matching “${trader}”` : ''}.
       </p>
       <Suspense fallback={<BlockSkeleton className="mb-4 h-8 w-full" />}>
-        <Bar institution={institution} trader={trader} sort={sort} order={order} />
+        <Bar institutions={institutions} trader={trader} sort={sort} order={order} />
       </Suspense>
       {/* Keyed by the order, the board and the search: another one shows the placeholder rather than the old table. */}
-      <Suspense key={`${sort}|${order}|${institution ?? ''}|${trader ?? ''}`} fallback={<TableSkeleton rows={15} />}>
-        <Board institution={institution} trader={trader} sort={sort} order={order} href={href} />
+      <Suspense
+        key={`${sort}|${order}|${JSON.stringify(institutions)}|${trader ?? ''}`}
+        fallback={<TableSkeleton rows={15} />}
+      >
+        <Board institutions={institutions} trader={trader} sort={sort} order={order} href={href} />
       </Suspense>
     </main>
   );
 }
 
 /**
- * The filter bar: the board (the institutions with anyone ranked, the viewer's first) and the trader, and the order.
- * The institution filter is left out when there is no institution to choose and none is chosen.
+ * The filter bar: the boards (the institutions with anyone ranked, the viewer's first; any number, an account is from
+ * one of them) and the trader, and the order. The institution filter is left out when there is no institution to
+ * choose and none is chosen.
  */
 async function Bar({
-  institution,
+  institutions: chosen,
   trader,
   sort,
   order,
 }: {
-  institution: string | null;
+  institutions: string[];
   trader: string | null;
   sort: RankingSort;
   order: 'asc' | 'desc';
@@ -132,16 +137,24 @@ async function Bar({
   const options: ChoiceOption[] = [
     ...(mine ? [{ value: mine.name, label: mine.name, hint: `yours, ${mine.traders}` }] : []),
     // An institution that isn't in the list (an old link) stays chosen, so the bar never hides the board shown.
-    ...(institution && !institutions.some((i) => i.name === institution)
-      ? [{ value: institution, label: institution }]
-      : []),
+    ...chosen.filter((c) => !institutions.some((i) => i.name === c)).map((c) => ({ value: c, label: c })),
     ...institutions
       .filter((i) => i.name !== yours)
       .map((i) => ({ value: i.name, label: i.name, hint: String(i.traders) })),
   ];
   const fields: FilterField[] = [
     ...(options.length > 0
-      ? [{ kind: 'choice' as const, key: 'institution', label: 'Institution', value: institution, options }]
+      ? [
+          {
+            kind: 'choice' as const,
+            key: 'institution',
+            label: 'Institution',
+            values: chosen,
+            // An account is from one institution, so a trader is on a board or on another: any of them.
+            combine: { value: 'or' as const },
+            options,
+          },
+        ]
       : []),
     { kind: 'text', key: 'trader', label: 'Trader', value: trader, placeholder: 'Handle or name' },
   ];
@@ -163,13 +176,13 @@ async function Bar({
 
 /** The table itself. */
 async function Board({
-  institution,
+  institutions,
   trader,
   sort,
   order,
   href,
 }: {
-  institution: string | null;
+  institutions: string[];
   trader: string | null;
   sort: RankingSort;
   order: 'asc' | 'desc';
@@ -183,21 +196,22 @@ async function Board({
     sort,
     order,
     viewer: viewer?.id,
-    institution: institution ?? undefined,
+    institution: institutions.length > 0 ? institutions : undefined,
     trader: trader ?? undefined,
   });
   const me = viewer?.handle ?? null;
-  // A column of institutions on everyone's board; on an institution's own, every row would say the same.
-  const withInstitution = institution === null;
+  // A column of institutions on everyone's board, or on several; on one institution's own, every row would say the same.
+  const withInstitution = institutions.length !== 1;
+  const at = joinWords(institutions, 'or');
 
   return (
     <>
       {rows.length === 0 ? (
         <EmptyState>
           {trader
-            ? `No one${institution ? ` at ${institution}` : ''} matches “${trader}”.`
-            : institution
-              ? `No one at ${institution} is on the ranking yet.`
+            ? `No one${at ? ` at ${at}` : ''} matches “${trader}”.`
+            : at
+              ? `No one at ${at} is on the ranking yet.`
               : 'No one to rank yet.'}
         </EmptyState>
       ) : (

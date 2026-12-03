@@ -4,8 +4,8 @@ import { ArrowDownUp, ChevronLeft, Check, ListFilter, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
-import { hrefWith, searchNames } from '@/lib/filters';
-import { Button, Input, NativeSelect, Popover, PopoverContent, PopoverTrigger, cn } from './ui';
+import { hrefWith, inOrder, joinWords, sameValues, searchNames, type Param } from '@/lib/filters';
+import { Button, Input, Popover, PopoverContent, PopoverTrigger, cn } from './ui';
 
 /** A value a choice filter offers. `group` puts it under a heading of its own in the list. */
 export interface ChoiceOption {
@@ -16,22 +16,45 @@ export interface ChoiceOption {
   group?: string;
 }
 
+/** How a filter with several values combines them: every value ("and") or any one of them ("or"). */
+export interface Combine {
+  value: 'and' | 'or';
+  /**
+   * The address's parameter that lets the viewer switch (`match`, which says `any` for "or"). Left out, the way is
+   * fixed: the chip says it and the list doesn't offer the other.
+   */
+  key?: string;
+}
+
 interface FieldBase {
   /** The address's parameter. */
   key: string;
   /** What the filter is called: "Institution". */
   label: string;
-  /** The value now, `null` when the filter isn't set. */
-  value: string | null;
-  /** What the chip says for the value, when it isn't the value itself (a name for an id). */
-  valueLabel?: string;
-  /** The value the page starts with when the filter is off ("open"): left out of the address. `value` is then `null`. */
-  defaultValue?: string;
 }
 
-/** One filter: a value picked from a list that can be searched, or a few words typed. */
+/**
+ * One filter: values picked from a list that can be searched (any number of them, each in the address as `?key=a&key=b`),
+ * or a few words typed.
+ */
 export type FilterField = FieldBase &
-  ({ kind: 'choice'; options: ChoiceOption[] } | { kind: 'text'; placeholder?: string });
+  (
+    | {
+        kind: 'choice';
+        options: ChoiceOption[];
+        /** The values now: none when the filter isn't set. */
+        values: string[];
+        /** What the page shows when none is set ("open"): left out of the address, and no chip while it is all there is. */
+        defaultValues?: string[];
+        /** How the values combine; "or" when left out. */
+        combine?: Combine;
+        /** Values that can't go with another ("all"): choosing one drops the rest, choosing another drops it. */
+        exclusive?: string[];
+      }
+    | { kind: 'text'; value: string | null; placeholder?: string }
+  );
+
+type ChoiceField = Extract<FilterField, { kind: 'choice' }>;
 
 /** How the list is ordered: one of `options`, and which way when it can be turned round. */
 export interface OrderBy {
@@ -67,14 +90,22 @@ function moveFocus(e: KeyboardEvent<HTMLElement>, list: HTMLElement | null, sear
 
 const chip = 'inline-flex items-center border border-rule bg-white text-[13px] leading-none';
 
+/** The address's say on how a filter's values combine: `any` for "or", and nothing for "and" or for fewer than two values. */
+function matchParam(f: ChoiceField, values: readonly string[], way: 'and' | 'or'): Record<string, Param> {
+  return f.combine?.key ? { [f.combine.key]: values.length > 1 && way === 'or' ? 'any' : null } : {};
+}
+
 /**
  * Filters and an order for a list, in the style of Notion's (#336): chips for the filters that are set, a "Filter by"
- * button that opens a list of fields to search, then the field's values to search, and an "Order by" button.
+ * button that opens a list of fields to search, then the field's values to search, and an "Order by" button. A filter
+ * can take several values: each is ticked or not in its list, which stays open, and the list is filtered at once. The
+ * chip says how they combine ("and" or "or").
  *
  * The address is the one source of truth. The page reads it and gives the bar `fields` and `order` as they are; a
  * choice only goes to the address that has it (`hrefWith`), so the chips are right after a click on a link in the
- * list, after the back button, and in a link someone sent. A chip's cross is a plain link, and a form in `noscript`
- * stands in for the buttons, so the list can be filtered without JavaScript.
+ * list, after the back button, and in a link someone sent. The bar shows a click before the page has answered it, and
+ * takes the page's word again when it has. A chip's cross is a plain link, and a form in `noscript` stands in for the
+ * buttons, so the list can be filtered without JavaScript.
  */
 export function FilterBar({
   path,
@@ -95,19 +126,61 @@ export function FilterBar({
   className?: string;
 }) {
   const router = useRouter();
-  const params: Record<string, string | null> = {
-    ...keep,
-    ...Object.fromEntries(fields.map((f) => [f.key, f.value])),
-    [order.sortKey]: order.value,
-    ...(order.direction && { [order.direction.key]: order.direction.value }),
+
+  // What a click has chosen that the page hasn't answered yet. It is dropped when the page's own values change,
+  // which is when the answer comes.
+  const signature = JSON.stringify(
+    fields.map((f) => (f.kind === 'choice' ? [f.key, f.values, f.combine?.value] : [f.key, f.value])),
+  );
+  const [seen, setSeen] = useState(signature);
+  const [local, setLocal] = useState<{ values: Record<string, string[]>; match: Record<string, 'and' | 'or'> }>({
+    values: {},
+    match: {},
+  });
+  if (seen !== signature) {
+    setSeen(signature);
+    setLocal({ values: {}, match: {} });
+  }
+  const valuesOf = (f: ChoiceField) => local.values[f.key] ?? f.values;
+  const wayOf = (f: ChoiceField) => local.match[f.key] ?? f.combine?.value ?? 'or';
+  /** What the filter shows: its values, or the page's own when none is set. */
+  const shownOf = (f: ChoiceField) => (valuesOf(f).length > 0 ? valuesOf(f) : (f.defaultValues ?? []));
+  /** Whether the filter is set: it has values, and not only what the page shows anyway. */
+  const isSet = (f: FilterField) =>
+    f.kind === 'text'
+      ? f.value !== null
+      : valuesOf(f).length > 0 && !(f.defaultValues && sameValues(valuesOf(f), f.defaultValues));
+  const labelOf = (f: ChoiceField, value: string) => f.options.find((o) => o.value === value)?.label ?? value;
+  const summary = (f: FilterField) =>
+    f.kind === 'text'
+      ? (f.value ?? '')
+      : joinWords(
+          valuesOf(f).map((v) => labelOf(f, v)),
+          wayOf(f),
+        );
+
+  const params: Record<string, Param> = { ...keep };
+  const defaults: Record<string, string | readonly string[]> = {};
+  for (const f of fields) {
+    if (f.kind === 'text') {
+      params[f.key] = f.value;
+      continue;
+    }
+    params[f.key] = valuesOf(f);
+    if (f.defaultValues) defaults[f.key] = f.defaultValues;
+    Object.assign(params, matchParam(f, valuesOf(f), wayOf(f)));
+  }
+  params[order.sortKey] = order.value;
+  defaults[order.sortKey] = order.defaultValue;
+  if (order.direction) {
+    params[order.direction.key] = order.direction.value;
+    defaults[order.direction.key] = order.direction.default;
+  }
+  const to = (patch: Record<string, Param>) => hrefWith(path, params, patch, defaults);
+  const go = (patch: Record<string, Param>) => {
+    const next = to(patch);
+    if (next !== to({})) router.push(next, { scroll: false });
   };
-  const defaults: Record<string, string> = {
-    ...Object.fromEntries(fields.flatMap((f) => (f.defaultValue === undefined ? [] : [[f.key, f.defaultValue]]))),
-    [order.sortKey]: order.defaultValue,
-    ...(order.direction && { [order.direction.key]: order.direction.default }),
-  };
-  const to = (patch: Record<string, string | null>) => hrefWith(path, params, patch, defaults);
-  const go = (patch: Record<string, string | null>) => router.push(to(patch), { scroll: false });
 
   const [adding, setAdding] = useState(false);
   /** The field being chosen a value for; `null` while the list of fields shows. */
@@ -119,19 +192,43 @@ export function FilterBar({
   const listId = useId();
 
   const field = fields.find((f) => f.key === picking) ?? null;
-  const set = fields.filter((f) => f.value !== null);
+  const set = fields.filter(isSet);
 
   function open(next: boolean, key: string | null = null) {
     setAdding(next);
     setPicking(next ? key : null);
-    // A text filter opens on what it says; a list opens unfiltered, with the chosen value marked.
+    // A text filter opens on what it says; a list opens unfiltered, with the chosen values marked.
     const f = fields.find((f) => f.key === key);
     setQuery(next && f?.kind === 'text' ? (f.value ?? '') : '');
   }
-  function choose(key: string, value: string | null) {
+  /** Sets a text filter and closes the list. */
+  function apply(f: FilterField, value: string | null) {
     open(false);
-    go({ [key]: value });
+    go({ [f.key]: value });
   }
+  /** Ticks a value of a list, or unticks it; the list stays open for the next. */
+  function toggle(f: ChoiceField, value: string) {
+    const now = shownOf(f);
+    let next: string[];
+    if (now.includes(value)) next = now.filter((v) => v !== value);
+    else if (f.exclusive?.includes(value)) next = [value];
+    else next = [...now.filter((v) => !f.exclusive?.includes(v)), value];
+    next = inOrder(
+      next,
+      f.options.map((o) => o.value),
+    );
+    setLocal((l) => ({ ...l, values: { ...l.values, [f.key]: next } }));
+    go({ [f.key]: next, ...matchParam(f, next, wayOf(f)) });
+  }
+  function switchWay(f: ChoiceField, way: 'and' | 'or') {
+    setLocal((l) => ({ ...l, match: { ...l.match, [f.key]: way } }));
+    go(matchParam(f, valuesOf(f), way));
+  }
+  /** The address without this filter's values (and the way they combine). */
+  const without = (f: FilterField): Record<string, Param> => ({
+    [f.key]: null,
+    ...(f.kind === 'choice' && f.combine?.key ? { [f.combine.key]: null } : {}),
+  });
 
   const fieldMatches = searchNames(fields, picking === null ? query : '', (f) => f.label);
   const options =
@@ -153,10 +250,10 @@ export function FilterBar({
             title={`Change ${f.label.toLowerCase()}`}
             onClick={() => open(true, f.key)}
           >
-            {f.label}: <span className="text-ink">{f.valueLabel ?? f.value}</span>
+            {f.label}: <span className="text-ink">{summary(f)}</span>
           </button>
           <Link
-            href={to({ [f.key]: null })}
+            href={to(without(f))}
             aria-label={`Remove the ${f.label.toLowerCase()} filter`}
             title="Remove"
             className="border-l border-rule px-1.5 py-1.5 text-muted hover:text-ink"
@@ -205,12 +302,12 @@ export function FilterBar({
                     key={f.key}
                     type="button"
                     role="option"
-                    aria-selected={f.value !== null}
+                    aria-selected={isSet(f)}
                     onClick={() => open(true, f.key)}
                     className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-highlight focus:bg-highlight focus:outline-none"
                   >
                     {f.label}
-                    {f.value !== null && <span className="truncate text-muted">{f.valueLabel ?? f.value}</span>}
+                    {isSet(f) && <span className="truncate text-muted">{summary(f)}</span>}
                   </button>
                 ))}
                 {fieldMatches.length === 0 && <p className="px-3 py-2 text-muted">No filter by that name.</p>}
@@ -235,7 +332,7 @@ export function FilterBar({
                   className="flex gap-2 p-2"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    choose(field.key, query.trim() || null);
+                    apply(field, query.trim() || null);
                   }}
                 >
                   <Input
@@ -260,7 +357,7 @@ export function FilterBar({
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && options[0]) choose(field.key, options[0].value);
+                        if (e.key === 'Enter' && options[0]) toggle(field, options[0].value);
                         if (e.key === 'ArrowDown') moveFocus(e, list.current, search.current);
                       }}
                       placeholder={`Search ${field.label.toLowerCase()}…`}
@@ -274,6 +371,7 @@ export function FilterBar({
                     ref={list}
                     role="listbox"
                     aria-label={field.label}
+                    aria-multiselectable="true"
                     onKeyDown={(e) => moveFocus(e, list.current, search.current)}
                     className="max-h-64 overflow-y-auto py-1"
                   >
@@ -282,26 +380,50 @@ export function FilterBar({
                         {g && <div className="px-3 pt-2 pb-1 text-[11px] tracking-wide text-faint uppercase">{g}</div>}
                         {options
                           .filter((o) => (o.group ?? '') === g)
-                          .map((o) => (
-                            <button
-                              key={o.value}
-                              type="button"
-                              role="option"
-                              aria-selected={o.value === field.value}
-                              onClick={() => choose(field.key, o.value)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-highlight focus:bg-highlight focus:outline-none"
-                            >
-                              <span className="flex min-w-0 items-center gap-1.5">
-                                {o.value === field.value && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
-                                <span className="truncate">{o.label}</span>
-                              </span>
-                              {o.hint && <span className="shrink-0 text-muted">{o.hint}</span>}
-                            </button>
-                          ))}
+                          .map((o) => {
+                            const on = shownOf(field).includes(o.value);
+                            return (
+                              <button
+                                key={o.value}
+                                type="button"
+                                role="option"
+                                aria-selected={on}
+                                onClick={() => toggle(field, o.value)}
+                                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-highlight focus:bg-highlight focus:outline-none"
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <Check aria-hidden="true" className={cn('size-3.5 shrink-0', !on && 'invisible')} />
+                                  <span className="truncate">{o.label}</span>
+                                </span>
+                                {o.hint && <span className="shrink-0 text-muted">{o.hint}</span>}
+                              </button>
+                            );
+                          })}
                       </div>
                     ))}
                     {options.length === 0 && <p className="px-3 py-2 text-muted">Nothing by that name.</p>}
                   </div>
+                  {field.combine?.key && (
+                    <div className="flex items-center gap-2 border-t border-rule px-3 py-2 text-[12px] text-muted">
+                      <span>Match</span>
+                      {(['and', 'or'] as const).map((way) => (
+                        <button
+                          key={way}
+                          type="button"
+                          aria-pressed={wayOf(field) === way}
+                          onClick={() => switchWay(field, way)}
+                          className={cn(
+                            'cursor-pointer border px-2 py-1 leading-none',
+                            wayOf(field) === way
+                              ? 'border-ink bg-white text-ink'
+                              : 'border-rule hover:border-rule-strong hover:text-ink',
+                          )}
+                        >
+                          {way === 'and' ? 'All of them' : 'Any of them'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </>
@@ -375,23 +497,43 @@ export function FilterBar({
           {order.direction && order.direction.value !== order.direction.default && (
             <input type="hidden" name={order.direction.key} value={order.direction.value} />
           )}
-          {fields.map((f) => (
-            <label key={f.key} className="inline-flex items-center gap-1.5 text-muted">
-              {f.label}
-              {f.kind === 'choice' ? (
-                <NativeSelect name={f.key} defaultValue={f.value ?? f.defaultValue ?? ''}>
-                  {f.defaultValue === undefined && <option value="">Any</option>}
+          {fields.map((f) =>
+            f.kind === 'choice' ? (
+              <label key={f.key} className="inline-flex items-start gap-1.5 text-muted">
+                {f.label}
+                {/* A plain list: Ctrl or Shift picks more than one. */}
+                <select
+                  name={f.key}
+                  multiple
+                  size={Math.min(5, Math.max(2, f.options.length))}
+                  defaultValue={f.values.length > 0 ? f.values : (f.defaultValues ?? [])}
+                  className="border border-rule bg-white px-2 py-1 font-sans text-[13px] text-ink"
+                >
                   {f.options.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
                     </option>
                   ))}
-                </NativeSelect>
-              ) : (
+                </select>
+                {f.combine?.key && (
+                  <select
+                    name={f.combine.key}
+                    defaultValue={f.combine.value === 'or' ? 'any' : 'all'}
+                    aria-label={`How the ${f.label.toLowerCase()} values combine`}
+                    className="border border-rule bg-white px-2 py-1 font-sans text-[13px] text-ink"
+                  >
+                    <option value="all">All of them</option>
+                    <option value="any">Any of them</option>
+                  </select>
+                )}
+              </label>
+            ) : (
+              <label key={f.key} className="inline-flex items-center gap-1.5 text-muted">
+                {f.label}
                 <Input name={f.key} defaultValue={f.value ?? ''} className="w-40 text-[13px]" />
-              )}
-            </label>
-          ))}
+              </label>
+            ),
+          )}
           <Button type="submit" variant="link" className="text-[13px]">
             Show
           </Button>

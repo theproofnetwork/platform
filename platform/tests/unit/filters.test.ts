@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hrefWith, nameMatches, searchNames } from '@/lib/filters';
+import { hrefWith, inOrder, joinWords, many, matchOf, nameMatches, sameValues, searchNames } from '@/lib/filters';
 
 /** Issue #336: what the filter bar does apart from the page. */
 
@@ -77,5 +77,47 @@ describe('the address of a filtered list (#336)', () => {
     const back = new URL(href, 'http://x.test').searchParams;
     expect(back.get('institution')).toBe('A & B');
     expect(back.get('trader')).toBe('ü=1');
+  });
+});
+
+describe('a filter with several values (#336)', () => {
+  it('F-336-AC5: a parameter given more than once reads as a list, trimmed, without blanks or repeats', () => {
+    expect(many(undefined)).toEqual([]);
+    expect(many('a')).toEqual(['a']);
+    expect(many(['a', ' b ', '', 'a', '  '])).toEqual(['a', 'b']);
+    expect(many(['a', 'b', 'c'], 2)).toEqual(['a', 'b']);
+  });
+
+  it('F-336-AC5: values are written once each, and the same values in any order are the default', () => {
+    expect(hrefWith('/', {}, { tag: ['algebra', 'geometry'] })).toBe('/?tag=algebra&tag=geometry');
+    expect(hrefWith('/', { tag: ['algebra'] }, { tag: [] })).toBe('/');
+    const defaults = { status: ['open', 'resolved'] };
+    expect(hrefWith('/', {}, { status: ['resolved', 'open'] }, defaults)).toBe('/');
+    expect(hrefWith('/', {}, { status: ['open'] }, defaults)).toBe('/?status=open');
+    // A list that holds a comma or an ampersand reads back the same.
+    const back = new URL(hrefWith('/', {}, { tag: ['a,b', 'c&d'] }), 'http://x.test').searchParams;
+    expect(back.getAll('tag')).toEqual(['a,b', 'c&d']);
+  });
+
+  it('F-336-AC5: compares lists whatever the order, and puts values in the order of a list', () => {
+    expect(sameValues(['a', 'b'], ['b', 'a'])).toBe(true);
+    expect(sameValues(['a'], ['a', 'b'])).toBe(false);
+    expect(inOrder(['c', 'x', 'a', 'y'], ['a', 'b', 'c'])).toEqual(['a', 'c', 'x', 'y']);
+  });
+
+  it('F-336-AC5: "match=any" is "or", and "and" otherwise', () => {
+    expect(matchOf('any')).toBe('or');
+    expect(matchOf(['any', 'all'])).toBe('or');
+    expect(matchOf('all')).toBe('and');
+    expect(matchOf(undefined)).toBe('and');
+    expect(matchOf('nonsense')).toBe('and');
+  });
+
+  it('F-336-AC5: a chip says the values with "and" or "or", and a few of many', () => {
+    expect(joinWords([], 'and')).toBe('');
+    expect(joinWords(['a'], 'or')).toBe('a');
+    expect(joinWords(['a', 'b'], 'and')).toBe('a and b');
+    expect(joinWords(['a', 'b', 'c'], 'or')).toBe('a, b or c');
+    expect(joinWords(['a', 'b', 'c', 'd', 'e'], 'and')).toBe('a, b and 3 more');
   });
 });

@@ -128,6 +128,52 @@ describe('institution boards (#239)', () => {
     expect(theirs.map((r) => r.handle).sort()).toEqual(['dave', ...ethCrowd].sort());
   });
 
+  it('F-336-AC5: several institutions rank the accounts from any of them, among themselves', async () => {
+    const { bob, exampleCrowd, ethCrowd } = await field();
+    const both = await ranking({ limit: 100, agents: true, institution: ['Example University', 'ETH Zurich'] });
+    expect(both.map((r) => r.handle).sort()).toEqual(
+      ['alice', 'bob', 'carol', 'dave', 'erin', ...exampleCrowd, ...ethCrowd].sort(),
+    );
+    // Ranked among themselves, from 1: the same order as everyone, as nobody else trades.
+    const everyone = await ranking({ limit: 100, agents: true });
+    expect(both.map((r) => r.rank)).toEqual(both.map((_, i) => i + 1));
+    expect(both.slice(0, 4).map((r) => r.handle)).toEqual(everyone.slice(0, 4).map((r) => r.handle));
+    // One in a list is that institution's board.
+    expect(await ranking({ limit: 100, agents: true, institution: ['ETH Zurich'] })).toEqual(
+      await ranking({ limit: 100, agents: true, institution: 'ETH Zurich' }),
+    );
+    // An institution that isn't shown (#343), or isn't one, adds nobody, and an empty list is everyone.
+    const zed = await personWithToken('zed');
+    await at(zed, 'Hidden College');
+    const withHidden = await ranking({
+      limit: 100,
+      agents: true,
+      institution: ['ETH Zurich', 'Hidden College', 'Nowhere'],
+    });
+    expect(withHidden.map((r) => r.handle).sort()).toEqual(['dave', ...ethCrowd].sort());
+    expect(await ranking({ limit: 100, agents: true, institution: [] })).toEqual(
+      await ranking({ limit: 100, agents: true }),
+    );
+    // The viewer's own row comes when it is from one of them, and not when it isn't.
+    const mine = await ranking({
+      limit: 100,
+      agents: true,
+      institution: ['ETH Zurich', 'Hidden College'],
+      viewer: bob.account.id,
+    });
+    expect(mine.map((r) => r.handle)).not.toContain('bob');
+    expect(
+      (
+        await ranking({
+          limit: 100,
+          agents: true,
+          institution: ['ETH Zurich', 'Example University'],
+          viewer: bob.account.id,
+        })
+      ).map((r) => r.handle),
+    ).toContain('bob');
+  });
+
   it('F-239-AC4, #262, #343: GET /ranking/institutions lists every institution more than 5 accounts are from', async () => {
     await field();
     const zed = await personWithToken('zed');
