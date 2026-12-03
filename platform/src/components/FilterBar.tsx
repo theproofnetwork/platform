@@ -25,24 +25,33 @@ interface FieldBase {
   value: string | null;
   /** What the chip says for the value, when it isn't the value itself (a name for an id). */
   valueLabel?: string;
+  /** The value the page starts with when the filter is off ("open"): left out of the address. `value` is then `null`. */
+  defaultValue?: string;
 }
 
 /** One filter: a value picked from a list that can be searched, or a few words typed. */
 export type FilterField = FieldBase &
   ({ kind: 'choice'; options: ChoiceOption[] } | { kind: 'text'; placeholder?: string });
 
-/** How the list is ordered: one of `options`, and which way. */
+/** How the list is ordered: one of `options`, and which way when it can be turned round. */
 export interface OrderBy {
   sortKey: string;
-  dirKey: string;
   value: string;
-  dir: 'asc' | 'desc';
-  /** The order and direction the page starts with: they are left out of the address. */
+  /** The order the page starts with: it is left out of the address. */
   defaultValue: string;
-  defaultDir: 'asc' | 'desc';
   options: { value: string; label: string; title?: string }[];
-  /** What each direction is called: "Most first". */
-  dirLabels: { desc: string; asc: string };
+  /**
+   * Which way, for a list that can be turned round (the ranking can). Left out, an order has its direction built in
+   * ("Most likely" and "Least likely" are two orders), and choosing the order that is on does nothing.
+   */
+  direction?: {
+    key: string;
+    value: 'asc' | 'desc';
+    /** The direction the page starts with: it is left out of the address, and a new order starts with it. */
+    default: 'asc' | 'desc';
+    /** What each direction is called: "Most first". */
+    labels: { desc: string; asc: string };
+  };
 }
 
 /** Moves the focus along the choices of a list with the arrow keys; the search box is the way in and back out. */
@@ -72,6 +81,7 @@ export function FilterBar({
   fields,
   order,
   keep = {},
+  label,
   className,
 }: {
   /** The page's own path: `/ranking`. */
@@ -80,6 +90,8 @@ export function FilterBar({
   order: OrderBy;
   /** Other parameters of the address that a choice keeps (a search). */
   keep?: Record<string, string>;
+  /** What the bar is called, for a screen reader: "Filter and order the markets". */
+  label?: string;
   className?: string;
 }) {
   const router = useRouter();
@@ -87,9 +99,13 @@ export function FilterBar({
     ...keep,
     ...Object.fromEntries(fields.map((f) => [f.key, f.value])),
     [order.sortKey]: order.value,
-    [order.dirKey]: order.dir,
+    ...(order.direction && { [order.direction.key]: order.direction.value }),
   };
-  const defaults = { [order.sortKey]: order.defaultValue, [order.dirKey]: order.defaultDir };
+  const defaults: Record<string, string> = {
+    ...Object.fromEntries(fields.flatMap((f) => (f.defaultValue === undefined ? [] : [[f.key, f.defaultValue]]))),
+    [order.sortKey]: order.defaultValue,
+    ...(order.direction && { [order.direction.key]: order.direction.default }),
+  };
   const to = (patch: Record<string, string | null>) => hrefWith(path, params, patch, defaults);
   const go = (patch: Record<string, string | null>) => router.push(to(patch), { scroll: false });
 
@@ -124,7 +140,11 @@ export function FilterBar({
   const sorted = order.options.find((o) => o.value === order.value) ?? order.options[0];
 
   return (
-    <div className={cn('flex flex-wrap items-center gap-2 font-sans text-[13px]', className)}>
+    <div
+      role="group"
+      aria-label={label}
+      className={cn('flex flex-wrap items-center gap-2 font-sans text-[13px]', className)}
+    >
       {set.map((f) => (
         <span key={f.key} className={chip}>
           <button
@@ -299,9 +319,11 @@ export function FilterBar({
           >
             <ArrowDownUp aria-hidden="true" className="size-3.5" />
             Order by: <span className="text-muted">{sorted.label}</span>
-            <span aria-hidden="true" className="text-[10px] text-muted">
-              {order.dir === 'desc' ? '▼' : '▲'}
-            </span>
+            {order.direction && (
+              <span aria-hidden="true" className="text-[10px] text-muted">
+                {order.direction.value === 'desc' ? '▼' : '▲'}
+              </span>
+            )}
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-[min(280px,calc(100vw-32px))] p-0">
@@ -317,12 +339,11 @@ export function FilterBar({
                   title={o.title}
                   onClick={() => {
                     setOrdering(false);
+                    const dir = order.direction;
                     // The same again turns it round; another starts from the page's own direction.
-                    go(
-                      on
-                        ? { [order.dirKey]: order.dir === 'desc' ? 'asc' : 'desc' }
-                        : { [order.sortKey]: o.value, [order.dirKey]: order.defaultDir },
-                    );
+                    if (on) {
+                      if (dir) go({ [dir.key]: dir.value === 'desc' ? 'asc' : 'desc' });
+                    } else go({ [order.sortKey]: o.value, ...(dir && { [dir.key]: dir.default }) });
                   }}
                   className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-highlight focus:bg-highlight focus:outline-none"
                 >
@@ -330,14 +351,18 @@ export function FilterBar({
                     <Check aria-hidden="true" className={cn('size-3.5', !on && 'invisible')} />
                     {o.label}
                   </span>
-                  {on && <span className="text-muted">{order.dirLabels[order.dir]}</span>}
+                  {on && order.direction && (
+                    <span className="text-muted">{order.direction.labels[order.direction.value]}</span>
+                  )}
                 </button>
               );
             })}
           </div>
-          <p className="border-t border-rule px-3 py-2 text-[12px] text-muted">
-            Choose the order again to turn it round.
-          </p>
+          {order.direction && (
+            <p className="border-t border-rule px-3 py-2 text-[12px] text-muted">
+              Choose the order again to turn it round.
+            </p>
+          )}
         </PopoverContent>
       </Popover>
 
@@ -347,13 +372,15 @@ export function FilterBar({
             <input key={k} type="hidden" name={k} value={v} />
           ))}
           {order.value !== order.defaultValue && <input type="hidden" name={order.sortKey} value={order.value} />}
-          {order.dir !== order.defaultDir && <input type="hidden" name={order.dirKey} value={order.dir} />}
+          {order.direction && order.direction.value !== order.direction.default && (
+            <input type="hidden" name={order.direction.key} value={order.direction.value} />
+          )}
           {fields.map((f) => (
             <label key={f.key} className="inline-flex items-center gap-1.5 text-muted">
               {f.label}
               {f.kind === 'choice' ? (
-                <NativeSelect name={f.key} defaultValue={f.value ?? ''}>
-                  <option value="">Any</option>
+                <NativeSelect name={f.key} defaultValue={f.value ?? f.defaultValue ?? ''}>
+                  {f.defaultValue === undefined && <option value="">Any</option>}
                   {f.options.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}

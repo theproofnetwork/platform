@@ -152,13 +152,10 @@ async function Bar({
       fields={fields}
       order={{
         sortKey: 'sort',
-        dirKey: 'order',
         value: sort,
-        dir: order,
         defaultValue: DEFAULTS.sort,
-        defaultDir: 'desc',
         options: COLUMNS.map((c) => ({ value: c.sort, label: c.label, title: c.title })),
-        dirLabels: { desc: 'Most first', asc: 'Least first' },
+        direction: { key: 'order', value: order, default: 'desc', labels: { desc: 'Most first', asc: 'Least first' } },
       }}
     />
   );

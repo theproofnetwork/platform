@@ -11,16 +11,13 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {} }) }));
 
 const ORDER: OrderBy = {
   sortKey: 'sort',
-  dirKey: 'order',
   value: 'netWorth',
-  dir: 'desc',
   defaultValue: 'netWorth',
-  defaultDir: 'desc',
   options: [
     { value: 'netWorth', label: 'Net worth' },
     { value: 'roi', label: 'Return' },
   ],
-  dirLabels: { desc: 'Most first', asc: 'Least first' },
+  direction: { key: 'order', value: 'desc', default: 'desc', labels: { desc: 'Most first', asc: 'Least first' } },
 };
 
 const INSTITUTIONS = [
@@ -56,7 +53,7 @@ describe('institution boards (#239)', () => {
   });
 
   it('F-239-AC4, #336: keeps the order when the board is taken off, and an institution not in the list stays chosen', () => {
-    const html = bar('Nowhere', { value: 'roi', dir: 'asc' });
+    const html = bar('Nowhere', { value: 'roi', direction: { ...ORDER.direction!, value: 'asc' } });
     expect(text(html)).toContain('Institution: Nowhere');
     expect(html).toContain('href="/ranking?sort=roi&amp;order=asc"');
   });
