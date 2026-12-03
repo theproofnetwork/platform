@@ -29,6 +29,7 @@ export type EventKind =
   | 'account.created'
   | 'account.platform'
   | 'account.platform_handle_freed'
+  | 'account.handle_changed'
   | 'account.admin'
   | 'account.admin_revoked'
   | 'account.banned'

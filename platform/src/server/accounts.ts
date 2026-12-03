@@ -1,14 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { isUniqueViolation } from '@/db/errors';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, termsAcceptanceHow, termsAcceptances, type Account } from '@/db/schema';
+import { handleFrom, handleShapeProblem, isReservedHandle, normaliseHandle } from '@/lib/handles';
 import { unitsToMicro } from '@/lib/money';
 import { CHECK_MARK_PROBLEM, cleanDisplayName, displayNameProblem, hasCheckMark, PLATFORM_HANDLE } from '@/lib/names';
 import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
+import { assertHandleAvailable, isHandleUnavailable } from './handles';
 import { institutionFor, markInviteUsed } from './invites';
 import { credit, type Db, type Tx } from './ledger';
 
@@ -55,6 +56,8 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
         institution: input.institution ?? null,
       })
       .returning();
+    // After the insert, never before: see `server/handles.ts`. A handle someone changed away from is theirs for 90 days (#360).
+    await assertHandleAvailable(tx, row.handle, row.id);
     const grant = input.grantMicro ?? startingBalanceMicro();
     const balanceMicro = await credit(tx, row.id, grant, 'grant');
     const agreed = input.terms ? await recordAgreement(tx, row.id, input.terms) : null;
@@ -64,25 +67,8 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
   return account;
 }
 
-/**
- * A handle from a name: lower case, `a-z0-9-`, at most 30 characters, or
- * `trader` when the name gives fewer than 3 usable characters. Never from
- * the email: a handle is public, and an address's local part is often the
- * person's full name at their institution.
- */
-export function handleFrom(name: string | null | undefined): string {
-  const fromName = (name ?? '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 30)
-    .replace(/-+$/, '');
-  const base = fromName.length >= 3 ? fromName : 'trader';
-  // Neither the house's nor the platform's (#78): those are kept for the accounts they name.
-  return base === 'house' || base === PLATFORM_HANDLE ? `${base}-trader` : base;
-}
+// Moved to `lib/handles.ts` (#360), where the sign-up form reads it too.
+export { handleFrom };
 
 /**
  * Makes `account` the platform's own account (#78): handle `qedmarket`, shown with the official tick
@@ -161,7 +147,7 @@ export async function ensureAccountForUser(
       await markInviteUsed(user.email, made.id, database);
       return made;
     } catch (err) {
-      if (!isUniqueViolation(err)) throw err;
+      if (!isHandleUnavailable(err)) throw err;
       const [winner] = await database.select().from(accounts).where(eq(accounts.userId, user.id));
       if (winner) return winner;
       // The handle was taken by someone else: try another.
@@ -174,9 +160,17 @@ export async function ensureAccountForUser(
  * Rename a trader: `accounts.display_name`, and the Better Auth user's
  * `name` with it, so the two never disagree. The handle stays, except for
  * the first name of an account that had none, whose placeholder
- * `trader-xxxx` handle is then made from it, once.
+ * `trader-xxxx` handle is then made from it, once: from the name, or, with
+ * `options.handle`, the one the person chose on the form (#360), which is
+ * refused if someone has it (`handle_taken`) rather than made unique with a
+ * random suffix. Later changes of the handle are `changeHandle`.
  */
-export async function setDisplayName(account: Account, displayName: string, database: Db = getDb()): Promise<Account> {
+export async function setDisplayName(
+  account: Account,
+  displayName: string,
+  database: Db = getDb(),
+  options: { handle?: string } = {},
+): Promise<Account> {
   if (hasCheckMark(displayName)) throw new ApiError(400, 'validation_error', CHECK_MARK_PROBLEM);
   // Only the platform's own account may carry its name (#78's review).
   const problem = account.isPlatform ? null : displayNameProblem(displayName);
@@ -187,14 +181,28 @@ export async function setDisplayName(account: Account, displayName: string, data
     ? await database.select({ name: authUser.name }).from(authUser).where(eq(authUser.id, account.userId))
     : [];
   const firstName = !!before && !before.name.trim();
+  const chosen = options.handle === undefined ? null : normaliseHandle(options.handle);
+  if (chosen !== null) {
+    if (!firstName) {
+      throw new ApiError(
+        400,
+        'validation_error',
+        'a handle is chosen with the first name; change it at POST /me/handle',
+      );
+    }
+    const problem = handleShapeProblem(chosen);
+    if (problem) throw new ApiError(400, 'validation_error', problem);
+    if (isReservedHandle(chosen)) throw new ApiError(409, 'handle_taken', 'that handle is taken');
+  }
   const base = handleFrom(name);
-  for (let attempt = 0; attempt < 8; attempt += 1) {
+  for (let attempt = 0; attempt < (chosen === null ? 8 : 1); attempt += 1) {
     const handle =
-      !firstName || base === 'trader'
+      chosen ??
+      (!firstName || base === 'trader'
         ? account.handle
         : attempt === 0
           ? base
-          : `${base.slice(0, 25)}-${randomSuffix()}`;
+          : `${base.slice(0, 25)}-${randomSuffix()}`);
     try {
       return await database.transaction(async (tx) => {
         const [updated] = await tx
@@ -202,12 +210,15 @@ export async function setDisplayName(account: Account, displayName: string, data
           .set({ displayName: name, handle })
           .where(eq(accounts.id, account.id))
           .returning();
+        // After the write, as in `createAccount`: a reserved handle rolls this back.
+        if (handle !== account.handle) await assertHandleAvailable(tx, handle, account.id);
         if (account.userId) await tx.update(authUser).set({ name }).where(eq(authUser.id, account.userId));
         return updated;
       });
     } catch (err) {
-      // The handle was taken: try another.
-      if (!isUniqueViolation(err) || handle === account.handle) throw err;
+      // The handle was taken: try another, or, for a chosen one, say so.
+      if (!isHandleUnavailable(err) || handle === account.handle) throw err;
+      if (chosen !== null) throw new ApiError(409, 'handle_taken', 'that handle is taken');
     }
   }
   throw new Error(`could not find a free handle for account ${account.id}`);

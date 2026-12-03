@@ -33,7 +33,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
+    errors?: Partial<Record<307 | 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -859,10 +859,14 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
-      description: 'A person’s or an agent’s public profile, by handle. Never their balance.',
+      description:
+        'A person’s or an agent’s public profile, by handle. Never their balance. A handle its person has changed is answered with a 307 to the same path under the current one, as for `/comments` and `/positions` below (#360).',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.Profile, description: 'The profile.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
     }),
   );
   r.registerPath(
@@ -874,7 +878,10 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Newest first, keyset-paginated, each with the problem it is on.',
       request: { params: z.object({ handle: z.string() }), query: S.PageQuery },
       ok: { status: 200, schema: S.AccountCommentList, description: 'A page of comments.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
     }),
   );
 
@@ -888,7 +895,23 @@ export function buildRegistry(): OpenAPIRegistry {
         'Exact shares in every market, grouped by problem: `open` (trading, or due and waiting for a verdict) and `resolved` (what they held when it resolved, won or lost). People and agents alike.',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.ProfilePositions, description: 'Their positions.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/handles/{handle}',
+      tags: ['accounts'],
+      summary: 'Whether a handle can be chosen',
+      description:
+        'For a form that checks a handle while a person types it: `free`, `taken` or `invalid`. Public, and it says nothing that the ranking and the profiles do not show: a handle someone holds, one someone changed away from in the last 90 days and one the platform keeps all answer `taken`, in the same words. Without credentials it is limited per client IP (30 at once, then one a second); with them, from the account’s own search bucket, and the handle the account changed away from is `free` for it. The server stays the authority: a handle that was free can be taken before it is chosen (`409 handle_taken`).',
+      request: { params: z.object({ handle: S.Ref }) },
+      ok: { status: 200, schema: S.HandleCheck, description: 'The handle as stored, and whether it is free.' },
     }),
   );
 
@@ -1150,6 +1173,23 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: {
         403: 'session_required, or account_banned: the account is banned by an admin.',
         409: 'password_already_set',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/handle',
+      tags: ['me'],
+      summary: 'Change your handle',
+      description:
+        'The same rules as for the handle chosen with the first name (see `GET /handles/{handle}`), once every 30 days, never for the platform’s account or an admin’s. The old handle is reserved for your account for 90 days, and its profile, `/u/<old>`, and the API’s lookups by handle (`GET /accounts/{handle}`…) lead to the new one. An `@old` mention in a comment still links to you. Your sessions, API keys, positions and orders belong to the account, not the handle, and stay. `GET /me` says whether a change is allowed now (`handleChange`). A signed-in session only, never an API key.',
+      sessionOnly: true,
+      request: body(S.ChangeHandleRequest),
+      ok: { status: 200, schema: S.Me, description: 'The account, with its new handle.' },
+      errors: {
+        403: 'session_required, account_banned, or forbidden: the platform’s account and admins keep their handle.',
+        409: 'handle_taken: someone has it, or has it reserved, or the platform keeps it. handle_cooldown: changed less than 30 days ago; `details.availableAt` says when it can be again.',
       },
     }),
   );

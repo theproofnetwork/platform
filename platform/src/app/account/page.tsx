@@ -5,8 +5,10 @@ import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
 import { AccountSummary } from './AccountSummary';
 import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
+import { ChangeHandle } from './ChangeHandle';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
+import { handleChangeState } from '@/server/handles';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
 
@@ -23,6 +25,13 @@ export default async function AccountPage() {
       <Suspense fallback={<BlockSkeleton className="h-16 w-full max-w-xl" />}>
         <Summary />
       </Suspense>
+
+      <section>
+        <h2 className="text-xl">Handle</h2>
+        <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
+          <HandleSettings />
+        </Suspense>
+      </section>
 
       <section>
         <h2 className="text-xl">Email</h2>
@@ -69,6 +78,19 @@ async function Summary() {
       email={email}
       institution={account.institution}
       institutionPublic={account.showInstitution}
+    />
+  );
+}
+
+async function HandleSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  const change = await handleChangeState(account);
+  return (
+    <ChangeHandle
+      handle={account.handle}
+      allowed={change.allowed}
+      availableAt={change.availableAt?.toISOString() ?? null}
+      reason={change.reason}
     />
   );
 }

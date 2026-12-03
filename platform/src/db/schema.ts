@@ -124,6 +124,8 @@ export const accounts = pgTable(
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
+    // For a handle looked up as typed, whatever its case (#360): the unique index above is exact.
+    index('accounts_handle_lower_idx').on(sql`lower(${t.handle})`),
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
@@ -133,6 +135,36 @@ export const accounts = pgTable(
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
     check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
+  ],
+);
+
+/**
+ * The handles an account had before it changed to its current one (#360), one row per change, never updated and never
+ * shown. Two jobs, both by the handle in lower case (`handle_lower`, as `accounts.handle` is):
+ *
+ * - **Reserved:** until `reserved_until` (90 days after the change) nobody but `account_id` can take the handle, so
+ *   no one can pick up a name people still associate with this account.
+ * - **Redirected:** while no account holds the handle, `/u/<handle>`, the API's lookups by handle and an
+ *   `@handle` mention in a comment still lead to `account_id`, for as long as nobody has the handle.
+ *
+ * The newest row of an account also tells when it last changed its handle (once in 30 days). Written only by
+ * `server/handles.ts`, in the transaction that changes `accounts.handle`.
+ */
+export const handleHistory = pgTable(
+  'handle_history',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    handleLower: text('handle_lower').notNull(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    changedAt: timestamp('changed_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    reservedUntil: timestamp('reserved_until', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('handle_history_handle_idx').on(t.handleLower, t.changedAt),
+    index('handle_history_account_idx').on(t.accountId, t.changedAt),
+    check('handle_history_reserved_after_change', sql`${t.reservedUntil} > ${t.changedAt}`),
   ],
 );
 

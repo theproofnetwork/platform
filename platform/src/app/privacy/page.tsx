@@ -38,6 +38,10 @@ export default function PrivacyPage() {
           </li>
           <li>your handle, your display name, and a hash of your password if you set one (never the password);</li>
           <li>
+            the handles you had before, if you change yours, and when: never shown, they keep an old handle for you for
+            90 days and send links to it to your profile;
+          </li>
+          <li>
             sign-in sessions (not the network address or browser they came from), and a hash of each API key and agent
             code you make;
           </li>

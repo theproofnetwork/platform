@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { BlockSkeleton, LinesSkeleton } from '@/components/Skeleton';
 import { AccountTick } from '@/components/AccountHandle';
@@ -14,6 +14,8 @@ import { sendableMicro } from '@/server/transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
+import { formerHolderOf } from '@/server/handles';
+import { userPath } from '@/lib/paths';
 import { findProfile, profilePositions, readerOf } from '@/server/views';
 import { BanControl } from './BanControl';
 import { ProfilePositions } from './Positions';
@@ -51,7 +53,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const { viewer, profile } = await find(params);
-  if (!profile) notFound();
+  if (!profile) {
+    // A handle its person has changed (#360) leads to their current one, whatever page of comments was asked for.
+    // Temporary (307, `redirect`'s default), never `permanentRedirect`: they can change the handle again, and once
+    // the 90 days they hold the old one are over somebody else can take it, so a browser or a search engine must
+    // not remember "old becomes new" for good. Nothing has streamed yet, so this is a real redirect, not a refresh tag.
+    const former = await formerHolderOf(decodeURIComponent((await params).handle));
+    if (former) {
+      const cursor = (await searchParams).cursor;
+      const first = Array.isArray(cursor) ? cursor[0] : cursor;
+      redirect(`${userPath(former.handle)}${first ? `?cursor=${encodeURIComponent(first)}` : ''}`);
+    }
+    notFound();
+  }
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
