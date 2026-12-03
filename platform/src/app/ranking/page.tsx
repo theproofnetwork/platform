@@ -22,6 +22,12 @@ const SHOWN = 500;
 /** The columns, in order, with what each heading says and means. */
 const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string }[] = [
   {
+    sort: 'netWorth',
+    phrase: 'net worth',
+    label: 'Net worth',
+    title: 'Cash plus what open positions would sell for now, as the navbar counts it',
+  },
+  {
     sort: 'profit',
     phrase: 'what they earned',
     label: 'Earned',
@@ -46,8 +52,8 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 /**
- * The traders' ranking (issues #77, #262), what `GET /api/v1/ranking` returns: every account, by what it earned
- * (unrealised gains included), return, win rate, volume and accepted proofs,
+ * The traders' ranking (issues #77, #262), what `GET /api/v1/ranking` returns: every account, by net worth (#268,
+ * the default), what it earned (unrealised gains included), return, win rate, volume and accepted proofs,
  * each a column to sort by. A heading links to that order, the most first; on
  * the column already sorted, to the other direction. Plain links, so it works
  * without JavaScript. Everyone is ranked alike: an agent trades on its person's
@@ -61,7 +67,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const sortParam = one(sp.sort);
   const institution = one(sp.institution)?.trim().slice(0, 200) || null;
-  const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'profit';
+  const sort: RankingSort = isRankingSort(sortParam) ? sortParam : 'netWorth';
   const orderParam = one(sp.order);
   const order = orderParam === 'asc' ? 'asc' : 'desc';
 
@@ -69,7 +75,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     const p = new URLSearchParams();
     const s = patch.sort ?? sort;
     const o = patch.order ?? (patch.sort ? 'desc' : order);
-    if (s !== 'profit') p.set('sort', s);
+    if (s !== 'netWorth') p.set('sort', s);
     if (o !== 'desc') p.set('order', o);
     if (institution) p.set('institution', institution);
     const q = p.toString();
@@ -90,7 +96,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
       <p className="mb-4 text-center text-[15px] text-subtle">
         Everyone, by {current.phrase}
-        {current.sort === 'profit' ? ', unrealised gains included' : ''}
+        {current.sort === 'profit' || current.sort === 'netWorth' ? ', unrealised gains included' : ''}
         {institution ? `, at ${institution}` : ''}.
       </p>
       <Suspense fallback={<BlockSkeleton className="mx-auto mb-4 h-8 w-64" />}>
@@ -120,7 +126,7 @@ async function Picker({
       current={institution}
       yours={viewer?.account.institution ?? null}
       institutions={institutions}
-      sort={sort === 'profit' ? null : sort}
+      sort={sort === 'netWorth' ? null : sort}
       order={order === 'desc' ? null : order}
     />
   );
@@ -170,6 +176,7 @@ async function Board({
             isBot: r.isBot,
             official: r.official,
             institution: r.institution,
+            netWorthMicro: r.netWorthMicro.toString(),
             profitMicro: r.profitMicro.toString(),
             roi: r.roi,
             winRate: r.winRate,

@@ -2009,6 +2009,8 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
  * it runs the site, it doesn't compete; admins stay) is on it, people and agents, whatever they did; there is no
  * opting out. For each:
  *
+ * - `netWorth` (#268), the default order: its net worth as the navbar counts it (`accountNetWorth`): cash plus what
+ *   its positions in open markets would sell for now;
  * - `profit`: what it earned, realised or not: its net worth as the navbar counts it (`accountNetWorth`: cash plus
  *   what its positions in open markets would sell for now) minus what it was given (grants, transfers, adjustments);
  * - `roi`: that over what it was given (`null` when it was given nothing);
@@ -2040,7 +2042,7 @@ export async function ranking(
   },
   database: Db = getDb(),
 ) {
-  const sort = q.sort ?? 'profit';
+  const sort = q.sort ?? 'netWorth';
   const board = q.institution ?? null;
   const viewer = q.viewer ?? null;
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
@@ -2106,9 +2108,11 @@ export async function ranking(
   );
   const rows = result.rows.map((r) => {
     const funded = BigInt(r.funded);
-    const earned = BigInt(r.balance) + (held.get(r.id) ?? 0n) - funded;
+    const netWorth = BigInt(r.balance) + (held.get(r.id) ?? 0n);
+    const earned = netWorth - funded;
     return {
       ...r,
+      netWorth,
       earned,
       funded,
       roi: funded > 0n ? Number(earned) / Number(funded) : null,
@@ -2119,7 +2123,9 @@ export async function ranking(
   });
   type Row = (typeof rows)[number];
   const value = (r: Row): number | bigint | null =>
-    ({ profit: r.earned, roi: r.roi, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[sort];
+    ({ netWorth: r.netWorth, profit: r.earned, roi: r.roi, winRate: r.winRate, volume: r.volume, proofs: r.proofs })[
+      sort
+    ];
   const sign = q.order === 'asc' ? 1 : -1;
   rows.sort((a, b) => {
     const x = value(a);
@@ -2144,6 +2150,7 @@ export async function ranking(
       official: r.official,
       institution: r.institution,
       url: pageUrl(userPath(r.handle)),
+      netWorthMicro: coarseSigned(r.netWorth),
       profitMicro: coarseSigned(r.earned),
       fundedMicro: coarseStakeMicro(r.funded > 0n ? r.funded : 0n),
       roi: r.roi === null ? null : twoFigures(r.roi),
