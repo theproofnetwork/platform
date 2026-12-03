@@ -8,16 +8,26 @@ import { cn, SectionHeading } from './ui';
 
 export function ProsePage({
   title,
+  subtitle,
   intro,
+  centered = false,
+  justified = false,
   children,
 }: {
   title: string;
+  /** A line under the title, small (`/about`). */
+  subtitle?: React.ReactNode;
   intro?: React.ReactNode;
+  /** The column in the middle of the page rather than at its left edge (`/about`). */
+  centered?: boolean;
+  /** Paragraphs justified, hyphenated where words would leave wide gaps (`/about`). */
+  justified?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <main className="max-w-[75ch]">
+    <main className={cn('max-w-[75ch]', centered && 'mx-auto', justified && '[&_p]:text-justify [&_p]:hyphens-auto')}>
       <h1 className="mt-2 font-serif text-[26px] leading-tight font-normal">{title}</h1>
+      {subtitle && <p className="mt-1 font-serif text-[15px] text-subtle italic">{subtitle}</p>}
       {intro && <p className="mt-4 leading-relaxed">{intro}</p>}
       {children}
     </main>
