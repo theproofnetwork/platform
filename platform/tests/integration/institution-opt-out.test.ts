@@ -73,19 +73,19 @@ describe('every institution shown, each person can hide theirs (#370)', () => {
   });
 
   it('F-370-AC4: people who hide still count in the institution’s total, though its board lists only those who show it', async () => {
-    const people = await Promise.all(['ada', 'bob', 'cy'].map((name) => personWithToken(name)));
+    const people = await Promise.all(['ada', 'bob', 'cyd'].map((name) => personWithToken(name)));
     for (const p of people) await at(p, 'Small College');
     const hide = (p: Person, on: boolean) => api('PATCH', '/me', { token: p.token, body: { showInstitution: on } });
     await hide(people[0], false);
     await hide(people[1], false);
     // Two of three hide: the institution still has three accounts, and a board with the one who shows it.
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([{ name: 'Small College', traders: 3 }]);
-    expect(Object.keys(await rows('/ranking?institution=Small%20College'))).toEqual(['cy']);
+    expect(Object.keys(await rows('/ranking?institution=Small%20College'))).toEqual(['cyd']);
     // The two are still ranked among everyone: it is their institution that is left out.
     const all = await rows();
-    expect(Object.keys(all).sort()).toEqual(['ada', 'bob', 'cy']);
+    expect(Object.keys(all).sort()).toEqual(['ada', 'bob', 'cyd']);
     expect(all.ada).toMatchObject({ institution: null, institutionHidden: true });
-    expect(all.cy).toMatchObject({ institution: 'Small College', institutionHidden: false });
+    expect(all.cyd).toMatchObject({ institution: 'Small College', institutionHidden: false });
     // All three hide: nobody shows it, so it has no board and is not listed, as before.
     await hide(people[2], false);
     expect((await api('GET', '/ranking/institutions')).body.items).toEqual([]);
