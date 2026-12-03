@@ -9,6 +9,8 @@ import { chromePath, openPage, type Page } from './chrome';
 const base = process.env.WORKERS_URL;
 
 const FUNNEL = `document.querySelector('[title="Filters and search syntax"]')`;
+/** The filter bar (#336): wide screens only, the funnel has the same choices on a phone. */
+const BAR = `document.querySelector('[role="group"][aria-label="Filter and order the markets"]')?.parentElement`;
 const shown = (selector: string) =>
   `(() => { const el = ${selector}; return !!el && getComputedStyle(el).display !== 'none'; })()`;
 
@@ -32,7 +34,7 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     await width(390);
     expect(await page.evaluate(shown(FUNNEL))).toBe(true);
     expect(await page.evaluate(shown(`document.querySelector('nav[aria-label="Status"]')`))).toBe(false);
-    expect(await page.evaluate(shown(`document.querySelector('select[name="sort"]').closest('label')`))).toBe(false);
+    expect(await page.evaluate(shown(BAR))).toBe(false);
     expect(await page.evaluate(shown(`document.querySelector('[aria-label="Search syntax"]')`))).toBe(false);
     // A status other than the default: the funnel says so.
     expect(await page.evaluate<string>(`${FUNNEL}.getAttribute('aria-label')`)).toContain('filtered');
@@ -60,7 +62,7 @@ describe.skipIf(!base || !chromePath)('the home page’s filters', () => {
     await width(1000);
     expect(await page.evaluate(shown(FUNNEL))).toBe(false);
     expect(await page.evaluate(shown(`document.querySelector('nav[aria-label="Status"]')`))).toBe(true);
-    expect(await page.evaluate(shown(`document.querySelector('select[name="sort"]').closest('label')`))).toBe(true);
+    expect(await page.evaluate(shown(BAR))).toBe(true);
     expect(await page.evaluate(shown(`document.querySelector('[aria-label="Search syntax"]')`))).toBe(true);
   });
 });

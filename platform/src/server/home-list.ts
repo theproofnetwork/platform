@@ -1,7 +1,9 @@
 import type { MarketListFilter } from '@/server/views';
+import { inOrder, many, matchOf } from '@/lib/filters';
 import { defaultSearchMode } from '@/lib/search-ranking';
 import { MARKET_SORTS, parseSearch, rankTerms, type MarketSort } from '@/lib/query';
 import { normalizeSearch } from '@/lib/search';
+import { normalizeTag, tagQuery } from '@/lib/tags';
 import { rankedSearchBudget, searchBudget } from '@/server/search-budget';
 
 /**
@@ -20,14 +22,38 @@ export function one(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
 }
 
-/** What the query string asks the list for: read without the database, so the page's frame can use it at once. */
+const isStatus = (s: string): s is Status => (STATUSES as readonly string[]).includes(s);
+
+/** Whether the search words have an `OR` of their own, which a filter added after them must not become part of. */
+const hasOr = (words: string) => /(^|[\s)])or($|[\s(])/i.test(words);
+
+/**
+ * What the query string asks the list for: read without the database, so the page's frame can use it at once.
+ *
+ * The filter bar's filters take several values (#336). `?status=open&status=resolved` is the markets in any of them;
+ * `?tag=a&tag=b` the problems with every one of the tags, or with any of them under `?match=any`. They are added to the
+ * search as terms, `tag:a tag:b`, `(tag:a OR tag:b)` and `(status:open OR status:resolved)`, so the list is read the
+ * one way it already is. `typed` is what the search box holds, without them. A tag that can't be one is left out.
+ */
 export function homeQuery(sp: Record<string, string | string[] | undefined>) {
-  const status: Status = (STATUSES as readonly string[]).includes(one(sp.status) ?? '')
-    ? (one(sp.status) as Status)
-    : 'open';
+  // `all` goes with no other status. None given is the page's own, open.
+  const given = many(sp.status).filter(isStatus);
+  const statuses: Status[] = given.includes('all') ? ['all'] : inOrder(given, STATUSES);
+  // One status filters the list as it always did; several are in the search, so the list itself has none.
+  const status: Status = statuses.length === 0 ? 'open' : statuses.length === 1 ? statuses[0] : 'all';
+  const typed = normalizeSearch(one(sp.q)) ?? undefined;
+  const tags = [...new Set(many(sp.tag).flatMap((t) => normalizeTag(t) ?? []))];
+  const match = matchOf(sp.match);
+  const filters = [
+    tags.length < 2 || match === 'and' ? tags.map(tagQuery).join(' ') : `(${tags.map(tagQuery).join(' OR ')})`,
+    statuses.length < 2 ? '' : `(${statuses.map((s) => `status:${s}`).join(' OR ')})`,
+  ].filter(Boolean);
   // The search syntax (`lib/query.ts`). A `status:` in the query says where to
   // look, so the page's own status filter steps aside.
-  const q = normalizeSearch(one(sp.q)) ?? undefined;
+  const q =
+    normalizeSearch(
+      [typed && filters.length > 0 && hasOr(typed) ? `(${typed})` : typed, ...filters].filter(Boolean).join(' '),
+    ) ?? undefined;
   const parsed = q ? parseSearch(q) : null;
   const statusFilter: Status = parsed?.fields.has('status') ? 'all' : status;
   // Without a `sort`, a search with words ranks by relevance, and browsing goes by volume.
@@ -40,7 +66,7 @@ export function homeQuery(sp: Record<string, string | string[] | undefined>) {
   const sort = sorts.find((s) => s === one(sp.sort));
   // The tag searched for alone, to mark it in the tag list.
   const tagFilter = parsed?.node?.kind === 'tag' && parsed.node.op === '=' ? parsed.node.value : undefined;
-  return { status, q, parsed, statusFilter, words, defaultSort, sorts, sort, tagFilter };
+  return { status, statuses, q, typed, tags, match, parsed, statusFilter, words, defaultSort, sorts, sort, tagFilter };
 }
 export type HomeQuery = ReturnType<typeof homeQuery>;
 
