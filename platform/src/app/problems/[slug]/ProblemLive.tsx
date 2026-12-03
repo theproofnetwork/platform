@@ -433,6 +433,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <Statement
               statement={statement}
               explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+              fileHref={(path) => challengeExplorerPath(problem, markets, market.challenge.id, path)}
             />
           ) : (
             market.challenge.locator.git && (
