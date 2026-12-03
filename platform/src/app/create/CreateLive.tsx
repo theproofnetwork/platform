@@ -94,15 +94,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
           </Link>
         </div>
       )}
-      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {another ? 'Add Due Date' : 'Open a market'}
-      </h1>
-      {!another && (
-        <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
-          A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can
-          then trade on it, and anyone can submit a proof.
-        </p>
-      )}
+      <CreateIntro add={another !== null} />
 
       {/* Signed out too: what is typed is kept through sign-in (#140's review). */}
       <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
@@ -640,5 +632,22 @@ function PendingTable({ items }: { items: PendingMarketJson[] }) {
         </Table>
       </ScrollArea>
     </div>
+  );
+}
+
+/** The page's heading and what a market is: the same while the page is read (#289) as once it is. */
+export function CreateIntro({ add }: { add: boolean }) {
+  return (
+    <>
+      <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
+        {add ? 'Add Due Date' : 'Open a market'}
+      </h1>
+      {!add && (
+        <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
+          A market asks whether a formal statement gets a proof that passes its verifier by the due date. Anyone can
+          then trade on it, and anyone can submit a proof.
+        </p>
+      )}
+    </>
   );
 }

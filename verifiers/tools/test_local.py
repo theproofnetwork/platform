@@ -18,9 +18,10 @@ def step(name, script, inputs, **more):
             "outputs": [], "limits": {"pids": 10}, **more}
 
 
+# `fetches`, `evidence` and `results` are left out: they have defaults, and a manifest may leave them out.
 SAYS = 'echo "{\\"status\\":\\"$1\\",\\"reason\\":\\"r\\"}" > /out/verdict.json'
 MANIFEST = {"version": 1, "name": "x", "groups": {}, "entrypoints": {"verify": {
-    "inputs": ["submission"], "fetches": [], "evidence": [], "results": {}, "steps": [
+    "inputs": ["submission"], "steps": [
         step("make", "mkdir /out/d; cp /in/job.submission /out/d/f; grep -q broken /out/d/f && exit 1; true", ["job.submission"],
              outputs=[{"name": "d", "maxBytes": 100, "tree": True}], rejectOnFailure="broken"),
         step("judge", f"set -- reject; grep -q good /in/make.d/f && set -- accept; {SAYS}", ["make.d"], check=True),

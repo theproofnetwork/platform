@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { track } from '@/lib/track';
 import { hasSubaddress, SUBADDRESS_REFUSED } from '@/lib/email-address';
+import { NOT_ADMITTED } from '@/lib/contact';
+import { ContactText } from './ContactText';
 import { Button, Input, Note } from './ui';
 
 /**
@@ -28,7 +30,7 @@ export async function sendSignUp(body: { email: string; next?: string }): Promis
   const json = await res.json().catch(() => null);
   const code = json?.error?.code;
   track('signup_refused', { reason: String(code ?? res.status) });
-  if (code === 'email_domain_not_allowed') return 'That address is not at an institution on our list.';
+  if (code === 'email_domain_not_allowed') return NOT_ADMITTED;
   // The budget is per address and refills over a day (`server/onboarding.ts`), not in a moment.
   if (code === 'rate_limited')
     return 'We have sent this address too many mails today. Open the link in the newest one, or try again in a few hours.';
@@ -85,7 +87,11 @@ export function SignUpEmail({
         className="mb-2"
       />
       <Button disabled={busy || !email.trim()}>{busy ? 'Sending…' : submit}</Button>
-      {error && <Note ok={false}>{error}</Note>}
+      {error && (
+        <Note ok={false}>
+          <ContactText text={error} />
+        </Note>
+      )}
       {footer}
     </form>
   );

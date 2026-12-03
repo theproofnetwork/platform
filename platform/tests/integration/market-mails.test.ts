@@ -4,24 +4,26 @@
  * Postgres; verdicts are made up (`scripts/stand-in.ts`).
  */
 import { randomUUID } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { user } from '@/db/auth-schema';
-import { accounts, follows, marketMailDeliveries, marketMails, markets } from '@/db/schema';
+import { accounts, follows, marketMailDeliveries, marketMailItems, marketMails, markets } from '@/db/schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { createAccount } from '@/server/accounts';
 import { createMarket, resolve } from '@/server/engine';
 import type { Db } from '@/server/ledger';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
 import {
+  MARKET_MAIL_BACKOFF_MS,
   MARKET_MAIL_BATCH,
   MARKET_MAIL_BUDGET,
+  MARKET_MAIL_QUIET_MS,
   MARKET_MAIL_TRIES,
   queueResolutionMail,
   sendMarketMails,
 } from '@/server/market-mails';
 import { consume } from '@/server/ratelimit';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { unsubscribeToken } from '@/server/unsubscribe';
 import { settleDue } from '@/server/verification/outcome';
 import { decide } from '../../scripts/stand-in';
@@ -29,6 +31,15 @@ import { api, personWithToken } from './api-client';
 import { closePool, db, makeMarket, resetDatabase } from './helpers';
 
 const DAY_MS = 86_400_000;
+const MINUTE = 60_000;
+
+/** How far the sender's clock is ahead of now: `send(ms)` moves it on. */
+let ahead = 0;
+/** A run of the sender, after the quiet time of what was resolved before it, `advance` later than the last. */
+const send = (advance = 0) => {
+  ahead += advance;
+  return sendMarketMails(db, new Date(Date.now() + MARKET_MAIL_QUIET_MS + 1_000 + ahead));
+};
 
 // Sending to an address in `failing` throws, as a provider's error would.
 const failing = vi.hoisted(() => new Map<string, number>());
@@ -72,6 +83,7 @@ beforeEach(async () => {
   await resetDatabase();
   clearDevOutbox();
   failing.clear();
+  ahead = 0;
   [alice, bob, carol, dave, robot, erin, prover] = await Promise.all(
     ['alice', 'bob', 'carol', 'dave', 'robot', 'erin', 'prover'].map((n) => personWithToken(n)),
   );
@@ -96,8 +108,11 @@ const locator = (): SubmissionLocator => ({
   git: { repoUrl: 'https://github.com/example/solution', commit: String(++commit).padStart(40, '0') },
   params: { module: 'Solution' },
 });
+/** Copied now, as the minute's `finishSnapshots` would: a submission is stored being copied (issue #144). */
 const submit = async (market = marketId) =>
-  (await createSubmission({ marketId: market, accountId: prover.account.id, locator: locator() })).submission;
+  copySubmission(
+    (await createSubmission({ marketId: market, accountId: prover.account.id, locator: locator() })).submission.id,
+  );
 const laterMarket = async () =>
   (
     await createMarket({
@@ -115,20 +130,20 @@ describe('#94 who is mailed', () => {
   it('#94 a submitted proof mails nobody before its verdict', async () => {
     await submit();
     expect(await db.select().from(marketMails)).toEqual([]);
-    expect(await sendMarketMails(db)).toBe(0);
+    expect(await send()).toBe(0);
     expect(devOutbox()).toEqual([]);
   });
 
   it('#94 a market resolving mails its holders and followers, never a bot, the opted-out or the uninvolved', async () => {
     await db.update(markets).set({ dueAt: new Date() }).where(eq(markets.id, marketId));
     expect(await settleDue(null, db)).toEqual([marketId]);
-    expect(await sendMarketMails(db)).toBe(3);
+    expect(await send()).toBe(3);
     expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
     const [mail] = mailTo('carol');
     expect(mail.subject).toMatch(/^“The Collatz conjecture” by \d+ \w{3} \d{4} resolved NO$/);
     expect(mail.text).toContain('http://test.local/problems/100');
     // Sent once only.
-    expect(await sendMarketMails(db)).toBe(0);
+    expect(await send()).toBe(0);
   });
 
   it('#94 a pass resolving several markets of the problem is one mail per account', async () => {
@@ -138,7 +153,7 @@ describe('#94 who is mailed', () => {
     const s = await submit();
     await decide(db, s.id, { verdict: 'passed', reason: 'ok' });
     expect((await db.select().from(markets)).every((m) => m.status === 'resolved')).toBe(true);
-    await sendMarketMails(db);
+    await send();
     // The holders as they were before resolving zeroed their positions, and the follower.
     expect(recipients().sort()).toEqual([
       'bob@example.org',
@@ -147,7 +162,7 @@ describe('#94 who is mailed', () => {
       'prover@example.org',
     ]);
     const [mail] = mailTo('bob');
-    expect(mail.subject).toBe('2 markets on “The Collatz conjecture” resolved');
+    expect(mail.subject).toBe('2 markets on “The Collatz conjecture” resolved YES');
     expect(mail.text).toMatch(/by \d+ \w{3} \d{4}: YES\n {2}by \d+ \w{3} \d{4}: YES/);
   });
 
@@ -156,7 +171,7 @@ describe('#94 who is mailed', () => {
     expect(on.body.marketMailOptIn).toBe(true);
     expect((await api('GET', '/me', { token: dave.token })).body.marketMailOptIn).toBe(true);
     await resolve(marketId, 'no', null, db);
-    await sendMarketMails(db);
+    await send();
     expect(recipients()).toContain('dave@example.org');
   });
 
@@ -164,24 +179,35 @@ describe('#94 who is mailed', () => {
     const rolledBack = db.transaction(async (tx) => {
       await resolve(marketId, 'no', null, tx as unknown as Db);
       // Another connection, as the sender is: it can't see what isn't committed.
-      expect(await sendMarketMails(db)).toBe(0);
+      expect(await send()).toBe(0);
       throw new Error('roll back');
     });
     await expect(rolledBack).rejects.toThrow('roll back');
     expect(await db.select().from(marketMails)).toEqual([]);
-    expect(await sendMarketMails(db)).toBe(0);
+    expect(await send()).toBe(0);
     expect(devOutbox()).toEqual([]);
   });
 });
 
 describe('#94 budget and caps', () => {
-  it('#94 nothing goes to an account over its daily budget for resolutions; the others still get theirs', async () => {
-    for (let i = 0; i < MARKET_MAIL_BUDGET.burst; i++) {
-      await consume(`market-mail:resolution:${bob.account.id}`, MARKET_MAIL_BUDGET);
-    }
+  it("#116-2 a mail over its recipient's budget waits for room and is never dropped; the others get theirs", async () => {
+    const bucket = `market-mail:resolution:${bob.account.id}`;
+    for (let i = 0; i < MARKET_MAIL_BUDGET.burst; i++) await consume(bucket, MARKET_MAIL_BUDGET);
     await resolve(marketId, 'no', null, db);
-    expect(await sendMarketMails(db)).toBe(2);
+    expect(await send()).toBe(2);
     expect(recipients().sort()).toEqual(['carol@example.org', 'prover@example.org']);
+    const [waiting] = await db
+      .select()
+      .from(marketMailDeliveries)
+      .where(eq(marketMailDeliveries.accountId, bob.account.id));
+    // Waiting, with no try counted, until the budget has room again (one mail every 72 minutes).
+    expect(waiting).toMatchObject({ status: 'pending', tries: 0, claimedAt: null, budgeted: false });
+    expect(waiting.nextTryAt.getTime()).toBeGreaterThan(Date.now() + 60 * MINUTE);
+    expect(await send(30 * MINUTE)).toBe(0);
+    // The budget refills (here by hand: its clock is the database's), and the mail goes.
+    await db.execute(sql`update rate_limit_buckets set tokens = 1 where key = ${bucket}`);
+    expect(await send(2 * 60 * MINUTE)).toBe(1);
+    expect(mailTo('bob')).toHaveLength(1);
     // Its budget is per kind of mail: another kind's bucket is untouched.
     expect((await consume(`market-mail:other:${bob.account.id}`, MARKET_MAIL_BUDGET)).allowed).toBe(true);
   });
@@ -190,17 +216,112 @@ describe('#94 budget and caps', () => {
     await resolve(marketId, 'no', null, db);
     await queueResolutionMail(db, problemId, marketId, [bob.account.id]);
     expect(await db.select().from(marketMails)).toHaveLength(1);
-    await sendMarketMails(db);
+    await send();
     await queueResolutionMail(db, problemId, marketId, [bob.account.id]);
-    await sendMarketMails(db);
+    await send();
     expect(mailTo('bob')).toHaveLength(1);
   });
 
   it('#94 two senders at once mail nobody twice', async () => {
     await resolve(marketId, 'no', null, db);
-    const counts = await Promise.all([sendMarketMails(db), sendMarketMails(db), sendMarketMails(db)]);
+    const counts = await Promise.all([send(), send(), send()]);
     expect(counts.reduce((a, b) => a + b, 0)).toBe(3);
     expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
+  });
+});
+
+describe('#116-2 one mail per account and problem a day, unless a proof passed', () => {
+  const quickMarket = async () => {
+    const id = await laterMarket();
+    await buy(bob, id);
+    return id;
+  };
+
+  it('#116-2 markets resolving within a day of the last mail wait, and go together in one', async () => {
+    const [second, third] = [await quickMarket(), await quickMarket()];
+    await resolve(marketId, 'no', null, db);
+    await send();
+    expect(mailTo('bob')).toHaveLength(1);
+    await resolve(second, 'no', null, db);
+    await send(MINUTE);
+    await resolve(third, 'no', null, db);
+    await send(60 * MINUTE);
+    expect(mailTo('bob')).toHaveLength(1);
+    expect(mailTo('carol')).toHaveLength(1);
+    await send(DAY_MS);
+    const [, later] = mailTo('bob');
+    expect(later.subject).toBe('2 markets on “The Collatz conjecture” resolved NO');
+    expect(mailTo('carol')).toHaveLength(2);
+    expect(await send(DAY_MS)).toBe(0);
+  });
+
+  it('#116-2 a market resolving YES by a proof is mailed at once, also within the day', async () => {
+    const second = await quickMarket();
+    await resolve(marketId, 'no', null, db);
+    await send();
+    const s = await submit(second);
+    await resolve(second, 'yes', s.id, db);
+    await send(MINUTE);
+    const [, yes] = mailTo('bob');
+    expect(yes.subject).toMatch(/resolved YES$/);
+    expect(mailTo('carol')).toHaveLength(2);
+  });
+
+  it("#116-2 markets opened to use up a follower's budget cost it one mail, and the YES still comes at once", async () => {
+    // Another account opens markets on the problem, each due seconds ahead, and gets its collateral back.
+    const real = await laterMarket();
+    const spam = [];
+    for (let i = 0; i < MARKET_MAIL_BUDGET.burst + 2; i++) {
+      const id = await laterMarket();
+      spam.push(id);
+      await resolve(id, 'no', null, db);
+      await send(MINUTE);
+    }
+    expect(mailTo('carol')).toHaveLength(1);
+    const s = await submit(real);
+    await resolve(real, 'yes', s.id, db);
+    await send(MINUTE);
+    // The YES takes along what was waiting, and says so in the subject.
+    const carols = mailTo('carol');
+    expect(carols).toHaveLength(2);
+    expect(carols[1].subject).toBe(
+      `${spam.length} markets on “The Collatz conjecture” resolved: 1 YES, ${spam.length - 1} NO`,
+    );
+    await send(DAY_MS);
+    expect(mailTo('carol')).toHaveLength(2);
+    // Two mails' worth of the budget.
+    const [bucket] = (
+      await db.execute<{ tokens: number }>(
+        sql`select tokens from rate_limit_buckets where key = ${`market-mail:resolution:${carol.account.id}`}`,
+      )
+    ).rows;
+    expect(bucket.tokens).toBeGreaterThan(MARKET_MAIL_BUDGET.burst - 2.1);
+  });
+
+  it('#116-small markets one pass resolves go in one mail, even if a sender runs between them', async () => {
+    const second = await quickMarket();
+    const s = await submit();
+    await resolve(marketId, 'yes', s.id, db);
+    // A sender right after the first resolution: the problem isn't quiet yet, so nothing is grouped.
+    expect(await sendMarketMails(db, new Date())).toBe(0);
+    expect(await db.select().from(marketMailItems)).toEqual([]);
+    await resolve(second, 'yes', s.id, db);
+    await send();
+    expect(mailTo('bob')).toHaveLength(1);
+    expect(mailTo('bob')[0].subject).toBe('2 markets on “The Collatz conjecture” resolved YES');
+  });
+
+  it("#116-small a mail with many recipients does not hold up another problem's", async () => {
+    for (let i = 0; i < 2 * MARKET_MAIL_BATCH; i++) await follower(i);
+    await resolve(marketId, 'no', null, db);
+    await send();
+    const other = await makeMarket(alice.account.id, 'goldbach', 'Goldbach');
+    await buy(erin, other.marketId);
+    clearDevOutbox();
+    await resolve(other.marketId, 'no', null, db);
+    // Erin's mail goes in the next run, ahead of the first problem's remaining followers.
+    await send();
+    expect(recipients()).toContain('erin@example.org');
   });
 });
 
@@ -211,16 +332,16 @@ describe('#94 recipients are filtered as for mentions', () => {
     expect((await api('PUT', `/problems/${problemId}/follow`, { token: unconfirmed.token })).status).toBe(200);
     await db.update(user).set({ emailVerified: false }).where(eq(user.email, 'frank@example.org'));
     await resolve(marketId, 'no', null, db);
-    await sendMarketMails(db);
+    await send();
     expect(recipients().sort()).toEqual(['carol@example.org', 'prover@example.org']);
   });
 
   it('#94 an account banned after the mail was grouped is skipped', async () => {
     failing.set('bob@example.org', 1);
     await resolve(marketId, 'no', null, db);
-    await sendMarketMails(db); // grouped; bob's send fails and waits for the next run
+    await send(); // grouped; bob's send fails and waits for its retry
     await db.update(accounts).set({ bannedAt: new Date(), banReason: 'spam' }).where(eq(accounts.id, bob.account.id));
-    await sendMarketMails(db);
+    await send(MARKET_MAIL_BACKOFF_MS[0]);
     expect(mailTo('bob')).toEqual([]);
     const [bobs] = await db
       .select()
@@ -245,32 +366,91 @@ describe('#94 sending in batches, and failures', () => {
     for (let i = 0; i < MARKET_MAIL_BATCH + 10; i++) await follower(i);
     await resolve(marketId, 'no', null, db);
     // The follower carol, bob and the prover, and the 60 above.
-    expect(await sendMarketMails(db)).toBe(MARKET_MAIL_BATCH);
-    expect(await sendMarketMails(db)).toBe(13);
-    expect(await sendMarketMails(db)).toBe(0);
+    expect(await send()).toBe(MARKET_MAIL_BATCH);
+    expect(await send()).toBe(13);
+    expect(await send()).toBe(0);
     expect(new Set(recipients()).size).toBe(MARKET_MAIL_BATCH + 13);
   });
 
   it('#94 a failed send is tried again for that recipient only, and the others are mailed', async () => {
     failing.set('carol@example.org', 1);
     await resolve(marketId, 'no', null, db);
-    expect(await sendMarketMails(db)).toBe(2);
+    expect(await send()).toBe(2);
     expect(recipients().sort()).toEqual(['bob@example.org', 'prover@example.org']);
-    expect(await sendMarketMails(db)).toBe(1);
+    expect(await send(MARKET_MAIL_BACKOFF_MS[0])).toBe(1);
     expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org', 'prover@example.org']);
   });
 
-  it('#94 a recipient whose mail failed three times is given up on', async () => {
+  const carolsDelivery = async () =>
+    (await db.select().from(marketMailDeliveries).where(eq(marketMailDeliveries.accountId, carol.account.id)))[0];
+  const carolsBudget = async () =>
+    (
+      await db.execute<{ tokens: number }>(
+        sql`select tokens from rate_limit_buckets where key = ${`market-mail:resolution:${carol.account.id}`}`,
+      )
+    ).rows[0].tokens;
+
+  it('#116-3 a failed send waits 1, 10 and 60 minutes before its retries, and takes budget once', async () => {
+    // A provider outage of an hour: three tries fail, the fourth goes.
+    failing.set('carol@example.org', 3);
+    await resolve(marketId, 'no', null, db);
+    await send();
+    expect(await carolsDelivery()).toMatchObject({ status: 'pending', tries: 1, budgeted: true });
+    for (const wait of MARKET_MAIL_BACKOFF_MS) {
+      // Not before its time.
+      expect(await send(wait - 5_000)).toBe(0);
+      await send(5_000);
+    }
+    expect(mailTo('carol')).toHaveLength(1);
+    expect(await carolsDelivery()).toMatchObject({ status: 'sent', tries: MARKET_MAIL_TRIES });
+    // Four tries, one mail from the budget.
+    expect(await carolsBudget()).toBeGreaterThan(MARKET_MAIL_BUDGET.burst - 1.1);
+    expect(await carolsBudget()).toBeLessThan(MARKET_MAIL_BUDGET.burst - 0.9);
+  });
+
+  it(`#94 a recipient whose mail failed ${MARKET_MAIL_TRIES} times is given up on`, async () => {
     failing.set('carol@example.org', 99);
     await resolve(marketId, 'no', null, db);
-    for (let i = 0; i < MARKET_MAIL_TRIES + 2; i++) await sendMarketMails(db);
-    const [carols] = await db
-      .select()
-      .from(marketMailDeliveries)
-      .where(eq(marketMailDeliveries.accountId, carol.account.id));
-    expect(carols).toMatchObject({ status: 'failed', tries: MARKET_MAIL_TRIES });
+    await send();
+    for (const wait of MARKET_MAIL_BACKOFF_MS) await send(wait);
+    await send(DAY_MS);
+    expect(await carolsDelivery()).toMatchObject({ status: 'failed', tries: MARKET_MAIL_TRIES });
     expect(failing.get('carol@example.org')).toBe(99 - MARKET_MAIL_TRIES);
     expect(mailTo('bob')).toHaveLength(1);
+  });
+
+  it('#116-small a send whose success could not be recorded is not sent again at once, and a stale last try is given up', async () => {
+    // The database refuses to mark carol's delivery sent, as if it went away just after the send.
+    await db.execute(
+      sql.raw(`
+      create or replace function px_refuse_sent() returns trigger language plpgsql as $$
+      begin
+        if new.status = 'sent' and new.account_id = '${carol.account.id}' then raise exception 'database gone'; end if;
+        return new;
+      end $$;
+      create trigger px_refuse_sent before update on market_mail_deliveries
+        for each row execute function px_refuse_sent();`),
+    );
+    try {
+      await resolve(marketId, 'no', null, db);
+      expect(await send()).toBe(3);
+      expect(mailTo('carol')).toHaveLength(1);
+      // Not counted as a failed send: no retry a minute later, nor any time while its claim is fresh.
+      expect(await send(MARKET_MAIL_BACKOFF_MS[0])).toBe(0);
+      expect(await send(5 * MINUTE)).toBe(0);
+      expect(mailTo('carol')).toHaveLength(1);
+    } finally {
+      await db.execute(sql`drop trigger if exists px_refuse_sent on market_mail_deliveries`);
+      await db.execute(sql`drop function if exists px_refuse_sent()`);
+    }
+    // A claim on the last try that went stale is never claimed again: it is given up on.
+    await db
+      .update(marketMailDeliveries)
+      .set({ tries: MARKET_MAIL_TRIES })
+      .where(eq(marketMailDeliveries.accountId, carol.account.id));
+    expect(await send(DAY_MS)).toBe(0);
+    expect(mailTo('carol')).toHaveLength(1);
+    expect(await carolsDelivery()).toMatchObject({ status: 'failed', tries: MARKET_MAIL_TRIES });
   });
 
   it('#94 a market held by 70,000 accounts is grouped without failing', async () => {
@@ -280,7 +460,7 @@ describe('#94 sending in batches, and failures', () => {
       .update(marketMails)
       .set({ holders: [...many, bob.account.id] })
       .where(eq(marketMails.marketId, marketId));
-    expect(await sendMarketMails(db)).toBe(2);
+    expect(await send()).toBe(2);
     expect(recipients().sort()).toEqual(['bob@example.org', 'carol@example.org']);
     expect(await db.select().from(marketMailDeliveries)).toHaveLength(2);
   });
@@ -297,7 +477,7 @@ describe('#94 unsubscribe link', () => {
     const later = await laterMarket();
     await buy(bob, later);
     await resolve(marketId, 'no', null, db);
-    await sendMarketMails(db);
+    await send();
     const [mail] = mailTo('bob');
     const token = tokenOf(mail.text);
     expect(mail.html).toContain(`/unsubscribe?token=${encodeURIComponent(token)}`);
@@ -317,7 +497,8 @@ describe('#94 unsubscribe link', () => {
 
     clearDevOutbox();
     await resolve(later, 'no', null, db);
-    await sendMarketMails(db);
+    // A day later, since carol was mailed about the problem today.
+    await send(DAY_MS);
     expect(recipients()).toEqual(['carol@example.org']);
   });
 

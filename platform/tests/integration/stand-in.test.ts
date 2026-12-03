@@ -5,7 +5,7 @@ import { jobs, runs } from '@/db/verify-schema';
 import type { SubmissionLocator } from '@/lib/locators';
 import { lease } from '@/server/compute/queue';
 import { createMarket } from '@/server/engine';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { registerNode } from '@/verify-worker/app';
 import { decide } from '../../scripts/stand-in';
 import { closePool, db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from './helpers';
@@ -36,7 +36,11 @@ const locator = (n: number): SubmissionLocator => ({
   git: { repoUrl: 'https://github.com/example/solution', commit: String(n).padStart(40, '0') },
   params: { module: 'Solution' },
 });
-const submit = (n: number) => createSubmission({ marketId, accountId, locator: locator(n) });
+/** Copied now, as the minute's `finishSnapshots` would: a submission is stored being copied (issue #144). */
+const submit = async (n: number) => {
+  const made = await createSubmission({ marketId, accountId, locator: locator(n) });
+  return { ...made, submission: await copySubmission(made.submission.id) };
+};
 const jobsOf = async (submissionId: string) =>
   db
     .select({ status: jobs.status })

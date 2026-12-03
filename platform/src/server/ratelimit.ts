@@ -45,6 +45,21 @@ export function rateLimitConfig(admin = false): RateLimitConfig {
   return { burst, perSecond };
 }
 
+/**
+ * The trader search's own bucket (`GET /accounts?q=`, the review of #97):
+ * smaller than an account's (20, refilling one every 2 seconds), and separate
+ * from it, so searching as one types never uses up what trades and transfers
+ * need. `API_SEARCH_RATE_LIMIT_BURST` and `_PER_SECOND` override it.
+ */
+export function searchRateLimitConfig(): RateLimitConfig {
+  const burst = Number(process.env.API_SEARCH_RATE_LIMIT_BURST ?? 20);
+  const perSecond = Number(process.env.API_SEARCH_RATE_LIMIT_PER_SECOND ?? 0.5);
+  if (!(burst >= 1) || !(perSecond > 0)) {
+    throw new Error('API_SEARCH_RATE_LIMIT_BURST must be >= 1 and API_SEARCH_RATE_LIMIT_PER_SECOND > 0');
+  }
+  return { burst, perSecond };
+}
+
 /** Take one request from `key`'s bucket, if there is one to take. */
 export async function consume(
   key: string,

@@ -44,12 +44,12 @@ describe('admins in the database (#244)', () => {
     const { account, cookie } = await devSession();
     expect(await scopesOf(cookie)).not.toContain('admin');
     expect(await tickOf(account.handle)).toBe(false);
-    expect((await api('GET', '/admin/backend', { cookie })).status).toBe(403);
+    expect((await api('GET', `/accounts/${account.handle}/ban`, { cookie })).status).toBe(403);
 
     await setAdmin(account, true, db);
     expect(await scopesOf(cookie)).toContain('admin');
     expect(await tickOf(account.handle)).toBe(true);
-    expect((await api('GET', '/admin/backend', { cookie })).status).toBe(200);
+    expect((await api('GET', `/accounts/${account.handle}/ban`, { cookie })).status).toBe(200);
   });
 
   it('F-244-AC2: revoking takes both away, on the session already signed in', async () => {
@@ -59,7 +59,7 @@ describe('admins in the database (#244)', () => {
     await setAdmin(account, false, db);
     expect(await scopesOf(cookie)).not.toContain('admin');
     expect(await tickOf(account.handle)).toBe(false);
-    expect((await api('GET', '/admin/backend', { cookie })).status).toBe(403);
+    expect((await api('GET', `/accounts/${account.handle}/ban`, { cookie })).status).toBe(403);
   });
 
   it('F-244-AC3: an admin’s API key never gets the admin scope from it', async () => {
@@ -67,7 +67,7 @@ describe('admins in the database (#244)', () => {
     await setAdmin(alice.account, true, db);
     const me = await api('GET', '/me', { token: alice.token });
     expect(me.body.scopes).not.toContain('admin');
-    expect((await api('GET', '/admin/backend', { token: alice.token })).status).toBe(403);
+    expect((await api('GET', `/accounts/${alice.account.handle}/ban`, { token: alice.token })).status).toBe(403);
   });
 
   it('F-244-AC4: alarms go to the confirmed addresses of admins who aren’t banned, read when raised', async () => {

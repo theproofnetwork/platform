@@ -55,7 +55,7 @@ function steps(example: Example, signedIn: boolean): Step[] {
       art: <MarketSketch example={example} />,
       body: (
         <>
-          Will this theorem be proved in Lean by the due date? Buy <b className={OUTCOME.yes.text}>YES</b> or{' '}
+          Will this theorem be proven in Lean by the due date? Buy <b className={OUTCOME.yes.text}>YES</b> or{' '}
           <b className={OUTCOME.no.text}>NO</b>.
         </>
       ),
@@ -343,7 +343,7 @@ function MarketSketch({ example }: { example: Example }) {
   return (
     <div className={cn(CARD, '-rotate-1 px-4 pt-3 pb-4')}>
       <ProblemLine example={example} />
-      <p className="font-sans text-xs text-muted">proved in Lean by 31 Dec 2027?</p>
+      <p className="font-sans text-xs text-muted">proven in Lean by 31 Dec 2027?</p>
       <div className="mt-2 flex items-end gap-3">
         <svg viewBox="0 0 200 60" className="h-14 flex-1 overflow-visible" aria-hidden="true">
           <path

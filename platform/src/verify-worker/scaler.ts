@@ -212,7 +212,14 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
       pool.pool === 'fetch'
         ? await waitingForFetch(tx, now)
         : await tx
-            .select({ n: count() })
+            // What a node could lease now (#298), as `lease()` hands it out: jobs that share an archive go one at a
+            // time, so they count once, and not at all while one of them is leased. Counting every queued job
+            // started a spare node for each one waiting behind a long job, which polled idle until it was retired.
+            .select({
+              n: sql<number>`(count(*) filter (where ${jobs.archiveKey} is null) + count(distinct ${jobs.archiveKey}))::int`.mapWith(
+                Number,
+              ),
+            })
             .from(jobs)
             .where(
               and(
@@ -220,6 +227,7 @@ async function grow(options: ScalerOptions, pool: PoolConfig, now: Date): Promis
                 sql`(${jobs.resources}->>'cpus')::int <= ${pool.capacity.cpus}`,
                 sql`(${jobs.resources}->>'memoryMb')::int <= ${pool.capacity.memoryMb}`,
                 sql`(${jobs.resources}->>'diskMb')::int <= ${pool.capacity.diskMb}`,
+                sql`not exists (select 1 from ${jobs} other where other.archive_key = ${jobs.archiveKey} and other.status = 'leased')`,
               ),
             );
     const mine = await tx

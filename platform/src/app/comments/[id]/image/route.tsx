@@ -4,6 +4,7 @@ import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, UUID } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
 import { getComment, getCommentEntry } from '@/server/comments';
+import { cachedPreview, trackUnfurl } from '@/server/og';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,11 +27,20 @@ const C = {
  * who wrote it, what they hold in the problem's markets (coarsened, as the
  * page shows it: `lib/stake.ts`) and the start of what they wrote, under the
  * problem's short id and title. Everything in it is public on the page; the
- * comment's text is drawn as text, never markup.
+ * comment's text is drawn as text, never markup. Counted in Umami when a
+ * service fetches it to show a link (`trackUnfurl`).
  */
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const id = (await params).id.toLowerCase();
-  const [entry, view] = UUID.test(id) ? await Promise.all([getCommentEntry(id), getComment(id, null)]) : [null, null];
+  if (!UUID.test(id)) return new Response('Not found', { status: 404 });
+  const res = await cachedPreview(req, `/comments/${id}`, () => draw(id));
+  if (res.ok) trackUnfurl(req, 'comment', `/comments/${id}`);
+  return res;
+}
+
+/** The image, read and drawn: only when the cache has none to serve (`cachedPreview`). */
+async function draw(id: string): Promise<Response> {
+  const [entry, view] = await Promise.all([getCommentEntry(id), getComment(id, null)]);
   if (!entry || !view) return new Response('Not found', { status: 404 });
 
   const stake = view.author.stake;
@@ -112,10 +122,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         <span style={{ color: C.muted }}>Lean Markets</span>
       </div>
     </div>,
-    {
-      ...COMMENT_IMAGE,
-      // A stake moves as its author trades: a crawler may keep it a while, not for good.
-      headers: { 'Cache-Control': 'public, max-age=600' },
-    },
+    COMMENT_IMAGE,
   );
 }

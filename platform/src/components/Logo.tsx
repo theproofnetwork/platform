@@ -38,9 +38,16 @@ export function Logo({ className }: { className?: string }) {
       ref={ref}
       role="img"
       aria-label="qedmarket"
-      // Roughly the measured box, so the navbar does not jump when it mounts.
-      viewBox="-2 -80 520 106"
+      // The measured box at rest, so the navbar does not jump when it mounts.
+      viewBox="-2 -80 565 106"
       className={className}
-    />
+    >
+      {/* Before the script runs, the animation's first frame, "qed ∎", in the HTML (#289): the wordmark shows with the
+          page rather than once JavaScript and Georgia have loaded. `mountLogo` replaces it and rolls on from there. */}
+      <text fontFamily="Georgia, 'Times New Roman', serif" fontSize={100} fill="currentColor" x={0} y={0}>
+        qed
+      </text>
+      <rect x={0} y={-56.3} width={56.3} height={56.3} fill="currentColor" transform="translate(166.7 0)" />
+    </svg>
   );
 }

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Suspense } from 'react';
+import { LinesSkeleton } from '@/components/Skeleton';
 import { Button, EmptyState, RuledList, SearchInput } from '@/components/ui';
 import { DueIn } from '@/components/DueIn';
 import { submitPickerPath } from '@/lib/nav';
@@ -26,7 +28,6 @@ export default async function SubmitPicker({
 }) {
   const raw = (await searchParams).q;
   const q = normalizeSearch(Array.isArray(raw) ? raw[0] : raw) ?? undefined;
-  const page = await listMarkets({ status: 'open', grouped: true, q, summary: true, limit: SHOWN });
   return (
     <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Submit a proof</h1>
@@ -46,29 +47,38 @@ export default async function SubmitPicker({
           Search
         </Button>
       </form>
-      {page.items.length === 0 ? (
-        <EmptyState>{q ? `No open problem matches “${q}”.` : 'No problem has an open market.'}</EmptyState>
-      ) : (
-        <RuledList className="mt-3 border-t-0">
-          {page.items.map((m) => (
-            <li
-              key={m.problem.id}
-              className="relative flex items-baseline gap-3 py-3 hover:bg-highlight/60 max-sm:flex-wrap"
-            >
-              <span className="w-12 shrink-0 font-mono text-xs text-faint">{shortId(m.problem.number)}</span>
-              <Link
-                href={submitPath(m.problem)}
-                className="min-w-0 flex-1 truncate after:absolute after:inset-0 hover:underline"
-              >
-                {m.problem.title}
-              </Link>
-              <span className="shrink-0 font-sans text-[13px] text-muted max-sm:w-full max-sm:pl-15">
-                <DueIn at={m.dueAt.toISOString()} />
-              </span>
-            </li>
-          ))}
-        </RuledList>
-      )}
+      {/* The heading and the search show at once (#289); the problems stream in, again for each search. */}
+      <Suspense key={q ?? ''} fallback={<LinesSkeleton lines={12} className="mt-5" />}>
+        <Problems q={q} />
+      </Suspense>
     </main>
+  );
+}
+
+/** The problems with an open market, those the search finds. */
+async function Problems({ q }: { q: string | undefined }) {
+  const page = await listMarkets({ status: 'open', grouped: true, q, summary: true, limit: SHOWN });
+  return page.items.length === 0 ? (
+    <EmptyState>{q ? `No open problem matches “${q}”.` : 'No problem has an open market.'}</EmptyState>
+  ) : (
+    <RuledList className="mt-3 border-t-0">
+      {page.items.map((m) => (
+        <li
+          key={m.problem.id}
+          className="relative flex items-baseline gap-3 py-3 hover:bg-highlight/60 max-sm:flex-wrap"
+        >
+          <span className="w-12 shrink-0 font-mono text-xs text-faint">{shortId(m.problem.number)}</span>
+          <Link
+            href={submitPath(m.problem)}
+            className="min-w-0 flex-1 truncate after:absolute after:inset-0 hover:underline"
+          >
+            {m.problem.title}
+          </Link>
+          <span className="shrink-0 font-sans text-[13px] text-muted max-sm:w-full max-sm:pl-15">
+            <DueIn at={m.dueAt.toISOString()} />
+          </span>
+        </li>
+      ))}
+    </RuledList>
   );
 }

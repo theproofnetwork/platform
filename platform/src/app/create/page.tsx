@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { BlockSkeleton } from '@/components/Skeleton';
 import { cardVerifier } from '@/lib/cards';
 import { CHECK_CHALLENGE } from '@/lib/contract';
 import { pickOrder, type CreateVerifier, type PendingMarketJson } from '@/lib/create-market';
@@ -9,7 +11,7 @@ import { viewerFromHeaders } from '@/server/auth';
 import { marketCollateralMicro } from '@/server/engine';
 import { pendingMarketsOf, presentPendingMarket } from '@/server/pending-markets';
 import { findProblem, findVerifier, listVerifiers, presentProblem } from '@/server/views';
-import { CreateLive, type AnotherTarget, type CreateInitial } from './CreateLive';
+import { CreateIntro, CreateLive, type AnotherTarget, type CreateInitial } from './CreateLive';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,6 +34,30 @@ async function checks(verifierId: string): Promise<boolean> {
  */
 export default async function CreatePage({ searchParams }: Props) {
   const query = await searchParams;
+  // A problem that isn't there is a 404, decided before anything is sent; the rest streams in (#289).
+  const ref = typeof query.problem === 'string' ? query.problem : null;
+  const found = ref ? await findProblem(ref).catch(() => null) : null;
+  if (ref && !found) notFound();
+  return (
+    <main>
+      <Suspense
+        fallback={
+          <>
+            <CreateIntro add={found !== null} />
+            <div className="mt-8 grid grid-cols-[minmax(0,1fr)_minmax(0,300px)] gap-10 max-md:grid-cols-1">
+              <BlockSkeleton className="h-96 w-full" />
+              <BlockSkeleton className="h-48 w-full" />
+            </div>
+          </>
+        }
+      >
+        <Create found={found} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>> }) {
   const viewer = await viewerFromHeaders(await headers());
   const account = viewer?.account ?? null;
 
@@ -58,10 +84,7 @@ export default async function CreatePage({ searchParams }: Props) {
   );
 
   let another: CreateInitial['another'] = null;
-  const ref = typeof query.problem === 'string' ? query.problem : null;
-  if (ref) {
-    const found = await findProblem(ref).catch(() => null);
-    if (!found) notFound();
+  if (found) {
     const problem = await presentProblem(found);
     // One target per statement the problem's markets are on.
     const targets = new Map<string, AnotherTarget>();
@@ -98,9 +121,5 @@ export default async function CreatePage({ searchParams }: Props) {
     },
     pending: toWire(pending) as PendingMarketJson[],
   };
-  return (
-    <main>
-      <CreateLive initial={initial} />
-    </main>
-  );
+  return <CreateLive initial={initial} />;
 }

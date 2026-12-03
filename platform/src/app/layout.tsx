@@ -8,15 +8,37 @@ import { TermsBanner } from '@/components/TermsBanner';
 import { termsPrompt } from '@/lib/terms';
 import { viewerFromHeaders } from '@/server/auth';
 import { headers } from 'next/headers';
+import { Suspense } from 'react';
 import 'katex/dist/katex.min.css';
 import './globals.css';
+import { pageUrl } from '@/server/site';
 
-export const metadata: Metadata = {
-  title: 'qedmarket',
-  description: 'Prediction markets on mathematical statements, resolved by machine-checked proofs.',
-  // Agents find the machine-readable docs from any page.
-  alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
-};
+const DESCRIPTION = 'Prediction markets on mathematical statements, resolved by machine-checked proofs.';
+
+/** Per request, like the page: the preview's URL needs the origin, read from the env at runtime. */
+export function generateMetadata(): Metadata {
+  // The site's link preview (`app/preview`), for every page without its own.
+  const preview = {
+    url: pageUrl('/preview'),
+    width: 1200,
+    height: 630,
+    alt: 'qedmarket: prediction markets for math problems',
+  };
+  return {
+    title: 'qedmarket',
+    description: DESCRIPTION,
+    openGraph: {
+      type: 'website',
+      siteName: 'qedmarket',
+      title: 'qedmarket',
+      description: DESCRIPTION,
+      images: [preview],
+    },
+    twitter: { card: 'summary_large_image', title: 'qedmarket', description: DESCRIPTION, images: [preview] },
+    // Agents find the machine-readable docs from any page.
+    alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
+  };
+}
 
 /**
  * Page analytics, when `UMAMI_URL` and `UMAMI_WEBSITE_ID` are both set: read
@@ -35,17 +57,29 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Render per request, so the env above is read at runtime, not baked in at build.
   await connection();
   const tracker = analytics();
-  const viewer = await viewerFromHeaders(await headers());
   return (
     <html lang="en">
       <body>
-        <ConfirmBanner signedIn={viewer !== null} />
-        <TermsBanner prompt={viewer ? termsPrompt(viewer.account.termsVersion) : null} />
+        {/* The banners need the viewer, a read of the database: they follow the frame rather than hold it (#289). */}
+        <Suspense fallback={null}>
+          <ViewerBanners />
+        </Suspense>
         <Navbar />
         <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">{children}</div>
         <Footer />
         {tracker && <Analytics {...tracker} />}
       </body>
     </html>
+  );
+}
+
+/** The banners a signed-in viewer may see: confirm the email address, agree to the current terms. */
+async function ViewerBanners() {
+  const viewer = await viewerFromHeaders(await headers());
+  return (
+    <>
+      <ConfirmBanner signedIn={viewer !== null} />
+      <TermsBanner prompt={viewer ? termsPrompt(viewer.account.termsVersion) : null} />
+    </>
   );
 }

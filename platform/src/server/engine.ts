@@ -1,9 +1,18 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
-import { accounts, challenges, marketAdminEvents, markets, orders, outcomes, positions } from '@/db/schema';
+import {
+  accounts,
+  challenges,
+  marketAdminEvents,
+  markets,
+  orders,
+  outcomes,
+  positions,
+  submissions,
+} from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { EngineError } from './errors';
@@ -182,6 +191,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   if (input.verifierId && input.verifierId !== challenge.verifierId) {
     throw new EngineError('invalid_market', 'the challenge is for another verifier');
   }
+  await requireUnsolved(database, challenge.id, challenge.verifierId);
 
   const problemId = input.problemId ?? (await problemForChallenge(challenge, input.creatorId, database)).id;
 
@@ -208,6 +218,30 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     }
   }
   throw new EngineError('slug_taken', 'could not find a free slug');
+}
+
+/**
+ * A solved challenge takes no new markets: once a submission on it has passed, by any due date, the answer is
+ * known and public (issue #144), and a market on it could only resolve YES. Its open markets resolve YES by
+ * themselves (`verification/outcome.ts`) and stop trading (`requireUndecided`).
+ */
+export async function requireUnsolved(database: Executor, challengeId: string, verifierId: string): Promise<void> {
+  const [passed] = await database
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, challengeId),
+        eq(submissions.verifierId, verifierId),
+        eq(submissions.status, 'passed'),
+      ),
+    )
+    .limit(1);
+  if (passed) {
+    throw new EngineError('challenge_solved', 'this challenge is already solved: a submission on it has passed', {
+      submissionId: passed.id,
+    });
+  }
 }
 
 async function insertMarket(
@@ -321,6 +355,7 @@ export async function quote(
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
   requireTradable(market, new Date());
+  await requireUndecided(database, market);
   const board = await readBoard(database, market);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
@@ -361,6 +396,28 @@ function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
   if (now.getTime() >= market.dueAt.getTime()) {
     throw new EngineError('market_closed', `market ${market.id} closed for trading at its due date`);
   }
+}
+
+/**
+ * Trading also stops once a submission that counts for the market has passed,
+ * before the market is resolved YES (`verification/outcome.ts`): a pass is
+ * public from then on (issue #144), and nobody may buy on it. Read in the
+ * order's transaction, after its market lock.
+ */
+async function requireUndecided(database: Executor, market: typeof markets.$inferSelect): Promise<void> {
+  const [passed] = await database
+    .select({ id: submissions.id })
+    .from(submissions)
+    .where(
+      and(
+        eq(submissions.challengeId, market.challengeId),
+        eq(submissions.verifierId, market.verifierId),
+        eq(submissions.status, 'passed'),
+        lte(submissions.createdAt, market.dueAt),
+      ),
+    )
+    .limit(1);
+  if (passed) throw new EngineError('market_not_open', `a submission for market ${market.id} has passed`);
 }
 
 /**
@@ -422,6 +479,7 @@ async function runTrade(
       if (replay) return sameOrder(replay, marketId, outcomeId, sharesMicro);
     }
     requireTradable(market, new Date());
+    await requireUndecided(tx, market);
 
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const account = (await lockAccounts(tx, [accountId, market.makerAccountId])).find((a) => a.id === accountId);
@@ -560,10 +618,32 @@ export async function resolve(
   submissionId: string | null,
   database: Db = getDb(),
 ): Promise<boolean> {
+  return resolveIf(marketId, async () => ({ verdict, submissionId }), database);
+}
+
+/** How a market resolves: the verdict, and on YES the submission that solved it. */
+export interface Resolution {
+  verdict: Verdict;
+  submissionId: string | null;
+}
+
+/**
+ * Resolve a market as `decide` says, or leave it open when it says `null`. `decide` runs inside
+ * the transaction, after the market's lock and only on an open, unpaused market, so what it reads is
+ * what the market resolves on (`verification/outcome.ts`). Idempotent as `resolve`.
+ */
+export async function resolveIf(
+  marketId: string,
+  decide: (tx: Executor, market: schema.Market) => Promise<Resolution | null>,
+  database: Db = getDb(),
+): Promise<boolean> {
   const resolved = await database.transaction(async (tx) => {
     const market = await lockMarket(tx, marketId);
     // Checked under the lock: a pause or void that committed first wins.
     if (market.status !== 'open' || market.pausedAt) return false;
+    const decided = await decide(tx, market);
+    if (!decided) return false;
+    const { verdict, submissionId } = decided;
 
     const board = await readBoard(tx, market);
     const winner = board.rows.find((r) => r.label === verdict);
@@ -607,7 +687,7 @@ export async function resolve(
         headline: verdict === 'yes' ? 1 : 0,
       })
       .where(eq(markets.id, marketId));
-    await queueResolutionMail(tx, market.problemId, marketId, holders);
+    await queueResolutionMail(tx, market.problemId, marketId, holders, verdict === 'yes' && submissionId !== null);
     return true;
   });
 

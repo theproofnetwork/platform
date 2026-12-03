@@ -29,7 +29,7 @@ describe('#94 market mails', () => {
       ],
       url: 'https://proofexchange.org/problems/101',
     });
-    expect(two.subject).toBe('2 markets on “Twin primes” resolved');
+    expect(two.subject).toBe('2 markets on “Twin primes” resolved YES');
     expect(two.text).toContain('  by 31 Jan 2027: YES\n  by 31 Jan 2028: YES');
     expect(two.text).toContain(footer.unsubscribeUrl);
   });
@@ -100,8 +100,81 @@ describe('#94 text someone else wrote', () => {
     expect(t).not.toContain('www.phish.com');
     expect(t).toContain('https[:]//evil[.]example/login');
     expect(untrustedText('x'.repeat(300), 50)).toHaveLength(50);
-    // Mathematics stays as written.
-    expect(untrustedText('Theorem 3.1 holds, e.g. for n > 2', 100)).toBe('Theorem 3.1 holds, e.g. for n > 2');
+    // Every dot inside a word is broken, mathematics too; a full stop before a space is not.
+    expect(untrustedText('Theorem 3.1 holds, e.g. for n > 2.', 100)).toBe('Theorem 3[.]1 holds, e[.]g. for n > 2.');
+  });
+
+  // Review of #116, item 1: no title may become a link, in our HTML or in a mail client's autolinker.
+  const autolinkable = /[a-z0-9-]\.[a-z0-9-]|:\/\/|www\./i;
+  const titleMail = (title: string) =>
+    renderResolutionMail({
+      ...footer,
+      title,
+      problemId: 'P1',
+      markets: [{ label: 'by 31 Jan 2027', outcome: 'yes' }],
+      url: 'https://proofexchange.org/problems/1',
+    });
+  const ourLinks = new Set([
+    'https://proofexchange.org',
+    'https://proofexchange.org/problems/1',
+    footer.unsubscribeUrl,
+    footer.settingsUrl,
+  ]);
+  const hrefsOf = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+
+  it('#116-1 www.a.com and _https://evil%2Ecom/login are no links anywhere in the mail', () => {
+    for (const title of [
+      'www.a.com',
+      '_https://evil%2Ecom/login',
+      'see www.evil.com/login now',
+      'xhttps://a.b',
+      'a..b.c',
+      'evil。com evil｡com evil．com',
+      'ｈｔｔｐｓ：／／evil．com', // full-width, made plain by NFKC
+      'mailto:x@evil.com',
+    ]) {
+      const broken = untrustedText(title, 500);
+      expect(broken, title).not.toMatch(autolinkable);
+      expect(broken, title).not.toMatch(/[。｡．]/);
+      const mail = titleMail(title);
+      expect(
+        hrefsOf(mail.html).every((h) => ourLinks.has(h)),
+        title,
+      ).toBe(true);
+      for (const part of [mail.subject, mail.text.split('\n')[0], mail.html.replace(/href="[^"]*"/g, '')]) {
+        expect(part.replace(/https:\/\/proofexchange\.org\S*/g, ''), title).not.toMatch(/evil\.com|a\.com|:\/\/evil/i);
+      }
+    }
+    expect(untrustedText('_https://evil%2Ecom/login', 500)).toBe('_https[:]//evil%2Ecom/login');
+    expect(untrustedText('www.a.com', 500)).toBe('www[.]a[.]com');
+  });
+
+  it('#116-1 bidi controls and zero-width characters are taken out', () => {
+    const t = untrustedText('evil​.‍com ‮gnp.exe‬ ⁦x⁩ soft­hyphen ﻿bom', 500);
+    expect(t).toBe('evil[.]com gnp[.]exe x softhyphen bom');
+    expect(t).not.toMatch(/\p{Cf}/u);
+    const mail = titleMail('‮evil​.com');
+    expect(mail.subject).not.toMatch(/\p{Cf}/u);
+    expect(mail.html).not.toMatch(/\p{Cf}/u);
+    expect(mail.text).not.toMatch(/\p{Cf}/u);
+  });
+
+  it('#116-1 the cut counts code points and never splits an emoji', () => {
+    const wellFormed = (s: string) => !/\p{Cs}/u.test(s);
+    // 89 letters, then emoji that are two UTF-16 units each, and one with a skin-tone modifier.
+    for (const tail of ['😀😀😀', '👍🏽👍🏽', '🇩🇪🇩🇪']) {
+      const title = 'a'.repeat(88) + tail;
+      const cut = untrustedText(title, 90);
+      expect(wellFormed(cut), tail).toBe(true);
+      expect(Array.from(cut).length, tail).toBeLessThanOrEqual(90);
+      expect(cut.endsWith('…'), tail).toBe(true);
+      expect(wellFormed(titleMail(title).subject), tail).toBe(true);
+    }
+    // 90 emoji are 90 code points (180 UTF-16 units): not cut.
+    expect(untrustedText('😀'.repeat(90), 90)).toBe('😀'.repeat(90));
+    expect(untrustedText('😀'.repeat(91), 90)).toBe(`${'😀'.repeat(89)}…`);
+    // A lone surrogate is taken out.
+    expect(untrustedText('a\ud83db', 10)).toBe('ab');
   });
 
   it('#94 a hostile problem title makes no link and no header in the resolution mail', () => {

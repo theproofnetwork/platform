@@ -12,5 +12,6 @@ export default async function Dashboard({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const sp = await searchParams;
+  // The page sends what needs no database at once and streams the rest in, part by part (#289).
   return <MarketsView searchParams={Promise.resolve(sp)} mode="dashboard" />;
 }

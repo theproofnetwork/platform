@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cloudSpend, fetches, nodes, outbox, pools as poolLimits } from '@/db/verify-schema';
+import { cloudSpend, fetches, jobs, nodes, outbox, pools as poolLimits } from '@/db/verify-schema';
 import { Manifest } from '@/lib/contract';
 import { askForFetch } from '@/server/compute/fetches';
 import { processOutbox } from '@/server/compute/outbox';
@@ -142,6 +142,33 @@ describe('scaling', () => {
     expect((await db.select().from(nodes))[0].pool).toBe('fetch');
     await db.update(fetches).set({ status: 'done' });
     expect((await tick(1)).started).toHaveLength(0);
+  });
+
+  it('F-298-AC1: counts jobs that share an archive once, and not at all while one of them is leased', async () => {
+    for (let i = 0; i < 3; i++) await addWork();
+    await db.update(jobs).set({ archiveKey: 'deps-8' });
+    // Three jobs, one archive: one node can take one of them now, the others wait for it.
+    expect((await tick(0)).started).toHaveLength(1);
+    const [node] = await db.select().from(nodes);
+    const [first] = await db.select().from(jobs).limit(1);
+    await db
+      .update(jobs)
+      .set({ status: 'leased', nodeId: node.id, paidUntil: at(60) })
+      .where(eq(jobs.id, first.id));
+    await seen(1);
+    // The other two wait behind the leased one: no spare node for them, however many ticks.
+    expect((await tick(1)).started).toHaveLength(0);
+    expect((await tick(2)).started).toHaveLength(0);
+    expect(await db.select().from(nodes)).toHaveLength(1);
+  });
+
+  it('F-298-AC2: jobs on different archives, or on none, each count', async () => {
+    await addWork();
+    await addWork();
+    const [one] = await db.select().from(jobs).limit(1);
+    await db.update(jobs).set({ archiveKey: 'deps-8' }).where(eq(jobs.id, one.id));
+    // One on an archive, one on none: two nodes, as before #298.
+    expect((await tick(0)).started).toHaveLength(2);
   });
 
   it('starts nothing for work no machine can do', async () => {

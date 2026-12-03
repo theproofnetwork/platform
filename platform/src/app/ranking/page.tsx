@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
+import { Suspense } from 'react';
+import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { EmptyState, Th } from '@/components/ui';
 import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
@@ -86,18 +88,9 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
     (orderParam !== undefined && orderParam !== 'asc' && orderParam !== 'desc')
   )
     redirect(href({}));
-  const viewer = (await viewerFromHeaders(await headers()))?.account;
-  // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
-  const [rows, institutions] = await Promise.all([
-    ranking({ limit: SHOWN, agents: true, sort, order, viewer: viewer?.id, institution: institution ?? undefined }),
-    rankedInstitutions(),
-  ]);
-  const me = viewer?.handle ?? null;
-  // A column of institutions on everyone's board; on an institution's own, every row would say the same.
-  const withInstitution = institution === null;
-  const yours = viewer?.institution ?? null;
   const current = COLUMNS.find((c) => c.sort === sort)!;
 
+  // The heading needs no read and shows at once (#289); the picker and the table stream in, each when read.
   return (
     <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Ranking</h1>
@@ -106,13 +99,67 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         {current.sort === 'profit' || current.sort === 'netWorth' ? ', unrealised gains included' : ''}
         {institution ? `, at ${institution}` : ''}.
       </p>
-      <InstitutionPicker
-        current={institution}
-        yours={yours}
-        institutions={institutions}
-        sort={sort === 'netWorth' ? null : sort}
-        order={order === 'desc' ? null : order}
-      />
+      <Suspense fallback={<BlockSkeleton className="mx-auto mb-4 h-8 w-64" />}>
+        <Picker institution={institution} sort={sort} order={order} />
+      </Suspense>
+      {/* Keyed by the order and the board: another one shows the placeholder rather than the old table. */}
+      <Suspense key={`${sort}|${order}|${institution ?? ''}`} fallback={<TableSkeleton rows={15} />}>
+        <Board institution={institution} sort={sort} order={order} href={href} />
+      </Suspense>
+    </main>
+  );
+}
+
+/** The board's picker: the institutions with anyone ranked, the viewer's first. */
+async function Picker({
+  institution,
+  sort,
+  order,
+}: {
+  institution: string | null;
+  sort: RankingSort;
+  order: 'asc' | 'desc';
+}) {
+  const [viewer, institutions] = await Promise.all([viewerFromHeaders(await headers()), rankedInstitutions()]);
+  return (
+    <InstitutionPicker
+      current={institution}
+      yours={viewer?.account.institution ?? null}
+      institutions={institutions}
+      sort={sort === 'netWorth' ? null : sort}
+      order={order === 'desc' ? null : order}
+    />
+  );
+}
+
+/** The table itself. */
+async function Board({
+  institution,
+  sort,
+  order,
+  href,
+}: {
+  institution: string | null;
+  sort: RankingSort;
+  order: 'asc' | 'desc';
+  href: (patch: { sort?: RankingSort; order?: 'asc' | 'desc' }) => string;
+}) {
+  const viewer = (await viewerFromHeaders(await headers()))?.account;
+  // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
+  const rows = await ranking({
+    limit: SHOWN,
+    agents: true,
+    sort,
+    order,
+    viewer: viewer?.id,
+    institution: institution ?? undefined,
+  });
+  const me = viewer?.handle ?? null;
+  // A column of institutions on everyone's board; on an institution's own, every row would say the same.
+  const withInstitution = institution === null;
+
+  return (
+    <>
       {rows.length === 0 ? (
         <EmptyState>
           {institution ? `No one at ${institution} is on the ranking yet.` : 'No one to rank yet.'}
@@ -171,6 +218,6 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
           }
         />
       )}
-    </main>
+    </>
   );
 }

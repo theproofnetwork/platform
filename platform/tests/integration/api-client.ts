@@ -62,6 +62,7 @@ const ROUTES = [
   'challenges/[id]/source/archive',
   'submissions/[id]/retry',
   'submissions/[id]/give-up',
+  'exports',
   'me',
   'me/mentions',
   'me/positions',
@@ -86,12 +87,8 @@ const ROUTES = [
   'ranking/institutions',
   'problems/[id]/forecast',
   'markets/[id]/history',
-  'admin/backend',
-  'admin/backend/nodes',
-  'admin/backend/jobs',
-  'admin/backend/archives',
-  'admin/backend/snapshots',
-  'admin/backend/images',
+  'admin/invites',
+  'admin/invites/[id]/revoke',
 ];
 
 export const ROUTE_FILES = ROUTES;

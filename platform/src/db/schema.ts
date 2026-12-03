@@ -199,6 +199,38 @@ export const agentCodes = pgTable(
 );
 
 /**
+ * Addresses an admin let in one by one (issue #276), beside the domain
+ * allowlist (`server/institution-domains.ts`): `server/invites.ts` alone
+ * writes it. One row per address, stored as `normalizeEmail` spells it.
+ * An invite admits its address while it is neither revoked nor expired, and
+ * for good once used; the account then shows `institution`, which the admin
+ * set. Inviting an address again renews its row unless it was used.
+ */
+export const invites = pgTable(
+  'invites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    email: text('email').notNull(),
+    /** What the account shows as its institution (`accounts.institution`), as the admin wrote it. */
+    institution: text('institution').notNull(),
+    invitedBy: uuid('invited_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    /** `null`: it doesn't expire. Ignored once used. */
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }),
+    /** When an account was made with it, and which. */
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'date' }),
+    usedBy: uuid('used_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+    revokedBy: uuid('revoked_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
+  },
+  (t) => [
+    uniqueIndex('invites_email_key').on(t.email),
+    check('invites_email_normal', sql`${t.email} = lower(trim(${t.email}))`),
+    check('invites_institution_length', sql`char_length(${t.institution}) between 1 and 200`),
+  ],
+);
+
+/**
  * Sign-in links an AI agent asks for (`server/agent-links.ts`, which alone
  * writes it): the person opens `/agent/connect/<id>` in their browser, signs
  * in there (or signs up), and approves; the agent, holding the secret, then
@@ -769,11 +801,19 @@ export const submissions = pgTable(
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id),
-    ...gitCommit(),
-    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots. */
+    /** The repository at a commit, or null for an uploaded export (issue #33). */
+    repoUrl: text('repo_url'),
+    commit: text('commit'),
+    /** The commit's tree digest; of an uploaded export, the sha256 of the file as uploaded. */
+    sha256: text('sha256').notNull(),
+    /** The snapshot's bundle, as on `challenges`. Null for submissions from before snapshots, and for exports. */
     bundleSha256: text('bundle_sha256'),
     /** The browsable copy of its text files, as on `challenges`. */
     sourcesSha256: text('sources_sha256'),
+    /** An uploaded export (issue #33): its size as uploaded, zstd-compressed. Null for a repository. */
+    exportBytes: bigint('export_bytes', { mode: 'number' }),
+    /** Where its submitter says the export's source is. Never checked, and shown as such. */
+    exportSource: text('export_source'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
     status: submissionStatus('status').notNull().default('queued'),
@@ -788,8 +828,8 @@ export const submissions = pgTable(
       .default(sql`clock_timestamp()`),
     /**
      * The submission time that counts against a market's due date: its `createdAt`, except for the
-     * same code submitted again after a `couldnt_finish`, within 7 days of that result, which keeps
-     * the earlier one's (issue #85, `server/verification/outcome.ts`).
+     * same code submitted again after a `couldnt_finish`, within 2 days of that result
+     * (`RESUBMIT_WINDOW_MS`), which keeps the earlier one's (issue #85, `server/verification/outcome.ts`).
      */
     countsAt: timestamp('counts_at', { withTimezone: true, mode: 'date' })
       .notNull()
@@ -817,18 +857,26 @@ export const submissions = pgTable(
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
+    // The same for exports, which have no repository: one live submission per account, file and pair.
+    uniqueIndex('submissions_export_key')
+      .on(t.challengeId, t.verifierId, t.accountId, t.sha256)
+      .where(sql`export_bytes is not null and status not in ('couldnt_finish', 'stalled')`),
+    check(
+      'submissions_repository_or_export',
+      sql`(${t.repoUrl} is not null and ${t.commit} is not null and ${t.exportBytes} is null) or (${t.repoUrl} is null and ${t.commit} is null and ${t.exportBytes} is not null)`,
+    ),
   ],
 );
 
 /**
  * The resolutions to mail to the holders and followers of a problem (`server/market-mails.ts`,
  * issue #94): one row per resolved market, written in the transaction that resolved it, so a
- * rollback leaves nothing to send. At most one per market, so a market mails an account once.
+ * rollback leaves nothing to send. At most one per market.
  *
  * `holders` are the accounts that held shares of the market when it resolved: resolving zeroes the
- * positions, so who held them is only known in that transaction. Followers are read when the rows
- * are grouped into a mail: the rows of one problem queued together get one `mail_id`, the id of
- * the first of them, and a row in {@link marketMailDeliveries} per recipient.
+ * positions, so who held them is only known in that transaction. Followers are read when the row is
+ * grouped (`grouped_at`): each recipient gets a {@link marketMailItems} row in its next
+ * {@link marketMailDeliveries} for the problem. `by_proof`: it resolved YES by a passing proof.
  */
 export const marketMails = pgTable(
   'market_mails',
@@ -844,35 +892,38 @@ export const marketMails = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::uuid[]`),
-    /** Set when grouped into a mail; null while waiting. */
-    mailId: bigint('mail_id', { mode: 'bigint' }),
+    byProof: boolean('by_proof').notNull().default(false),
+    /** Set when grouped into deliveries; null while waiting. */
+    groupedAt: timestamp('grouped_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('market_mails_market_key').on(t.marketId),
     index('market_mails_waiting_idx')
-      .on(t.id)
-      .where(sql`mail_id is null`),
-    index('market_mails_mail_idx').on(t.mailId),
+      .on(t.problemId, t.createdAt)
+      .where(sql`grouped_at is null`),
   ],
 );
 
 /**
- * One mail to one account: the unique (mail, recipient) row is written before anything is sent,
- * so two senders can never mail it twice. `pending` until sent, `failed` after three tries
- * (`MARKET_MAIL_TRIES`), `skipped` when its recipient could no longer be mailed or was
- * over its budget. A sender claims a row (`claimed_at`, counting a try) before sending; a claim
- * older than ten minutes is taken to have crashed.
+ * One mail to one account about one problem, listing the markets in its {@link marketMailItems}.
+ * While it is `pending` and not claimed, new resolutions of the problem join it, so an account gets at
+ * most one mail per problem a day (`MARKET_MAIL_GAP_MS`) unless a proof passed: `next_try_at` is when
+ * it may go. A sender claims it (`claimed_at`, counting a try) before sending; a claim older than ten
+ * minutes is taken to have crashed. `pending` until sent, `failed` after its last try
+ * (`MARKET_MAIL_TRIES`, waiting longer after each), `skipped` when its recipient could no longer be
+ * mailed. Over its budget it waits; `budgeted` once it took its one mail from the budget.
  */
 export const marketMailDeliveries = pgTable(
   'market_mail_deliveries',
   {
-    mailId: bigint('mail_id', { mode: 'bigint' })
-      .notNull()
-      .references(() => marketMails.id, { onDelete: 'cascade' }),
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
     accountId: uuid('account_id')
       .notNull()
       .references(() => accounts.id, { onDelete: 'cascade' }),
+    problemId: uuid('problem_id')
+      .notNull()
+      .references(() => problems.id, { onDelete: 'cascade' }),
     /** What the mail is, for its budget. Only `resolution` so far. */
     kind: text('kind', { enum: ['resolution'] })
       .notNull()
@@ -881,16 +932,17 @@ export const marketMailDeliveries = pgTable(
       .notNull()
       .default('pending'),
     tries: integer('tries').notNull().default(0),
+    budgeted: boolean('budgeted').notNull().default(false),
+    nextTryAt: timestamp('next_try_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }),
     sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
     createdAt: createdAt(),
   },
   (t) => [
-    primaryKey({ columns: [t.mailId, t.accountId] }),
     index('market_mail_deliveries_pending_idx')
-      .on(t.mailId, t.accountId)
+      .on(t.problemId, t.id)
       .where(sql`status = 'pending'`),
-    index('market_mail_deliveries_account_idx').on(t.accountId),
+    index('market_mail_deliveries_account_idx').on(t.accountId, t.problemId),
     check('market_mail_deliveries_kind', sql`${t.kind} in ('resolution')`),
     check('market_mail_deliveries_status', sql`${t.status} in ('pending', 'sent', 'failed', 'skipped')`),
   ],
@@ -899,7 +951,7 @@ export const marketMailDeliveries = pgTable(
 /**
  * A market that waited past its due date for a `couldnt_finish` to be submitted again (issue #85), from
  * the moment it started to: admins are told once per market and can look it over. Written by
- * `verification/outcome.ts` (`settleDue`), never changed. Whether it still waits is
+ * `verification/outcome.ts` (`settleDue`); `notified_at` is set once they were told. Whether it still waits is
  * `Market.resubmitUntil`, worked out from the submissions.
  */
 export const marketHolds = pgTable('market_holds', {
@@ -911,7 +963,47 @@ export const marketHolds = pgTable('market_holds', {
     .notNull()
     .references(() => submissions.id),
   createdAt: createdAt(),
+  /** When admins were told, set only once the alarm went out; until then each settling pass tries again. */
+  notifiedAt: timestamp('notified_at', { withTimezone: true, mode: 'date' }),
 });
+
+/**
+ * A market in a delivery. Unique per (market, account), so a market mails an account at most once,
+ * however often it is queued or grouped.
+ */
+export const marketMailItems = pgTable(
+  'market_mail_items',
+  {
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    deliveryId: bigint('delivery_id', { mode: 'bigint' })
+      .notNull()
+      .references(() => marketMailDeliveries.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.marketId, t.accountId] }), index('market_mail_items_delivery_idx').on(t.deliveryId)],
+);
+
+/**
+ * Uploads of exports an account asked for (issue #33): what its quota counts. The file itself is in the store
+ * (`server/exports.ts`), under its hash, for a few days.
+ */
+export const exportUploads = pgTable(
+  'export_uploads',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    sha256: text('sha256').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('export_uploads_account_created_idx').on(t.accountId, t.createdAt)],
+);
 
 /**
  * The global log, never a source of truth. No payload and no foreign keys, as

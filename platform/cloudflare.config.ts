@@ -15,6 +15,12 @@ const env = prod
       verify: 'proofexchange-verify-prod',
       // proofexchange-prod-app: the role `app` on pg-prod, through the tunnel pg-prod (infra/cloudflare/prod).
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
+      // The starting grant of a new account: 10,000 credits, in micro-units (issue #311).
+      startingBalanceMicro: '10000000000',
+      // Near the database, as staging (below), where it cut page times by three to five (#280).
+      placement: { mode: 'smart' } as const,
+      // Public since 2026-12-02: no site password, and no secret for one (a declared secret must be set to deploy).
+      siteGate: false,
     }
   : {
       name: 'proofexchange-web-dev',
@@ -25,15 +31,25 @@ const env = prod
       verify: 'proofexchange-verify-dev',
       // proofexchange-dev-app: the role `app` on pg-dev, through the tunnel pg-dev.
       hyperdrive: 'f757f61923a647b08388096266f36a8d',
+      // Unset: the default of `startingBalanceMicro()` (server/accounts.ts), 1,000 credits.
+      startingBalanceMicro: null,
+      // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
+      // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
+      placement: { mode: 'smart' } as const,
+      // Behind the shared login (server/site-gate.ts) until it opens.
+      siteGate: true,
     };
 
+// The account proofmarket; never whichever account the login defaults to.
+const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
+
 export default defineConfig({
-  // The account proofmarket; never whichever account the login defaults to.
-  accountId: 'a5919e89cd62948d92e662cacb7f7efa',
+  accountId: ACCOUNT_ID,
   worker: defineWorker({
     name: env.name,
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
+    ...(env.placement ? { placement: env.placement } : {}),
     // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
     domains: env.domains,
     // One host per environment: no workers.dev host, no per-version preview hosts.
@@ -62,6 +78,8 @@ export default defineConfig({
       // verified there; its DNS records are in infra/cloudflare/mail.
       RESEND_API_KEY: bindings.secret(),
       MAIL_FROM: bindings.text('qedmarket <accounts@qedmarket.com>'),
+      // The starting grant of a new account, in micro-units. Only prod sets it; staging keeps the default.
+      ...(env.startingBalanceMicro ? { STARTING_BALANCE_MICRO: bindings.text(env.startingBalanceMicro) } : {}),
       // Page analytics and browser errors. Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
       ...(env.umamiWebsiteId
         ? {
@@ -69,9 +87,11 @@ export default defineConfig({
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
         : {}),
+      // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
+      EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
-      SITE_USER: bindings.text('qed'),
-      SITE_PASSWORD: bindings.secret(),
+      ...(env.siteGate ? { SITE_USER: bindings.text('qed'), SITE_PASSWORD: bindings.secret() } : {}),
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
       DB: bindings.hyperdrive({ id: env.hyperdrive }),

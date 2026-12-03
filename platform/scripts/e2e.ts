@@ -21,7 +21,7 @@ import { requireChecked } from '@/server/compute/challenge';
 import { processOutbox } from '@/server/compute/outbox';
 import { createMarket } from '@/server/engine';
 import { setSnapshotter } from '@/server/snapshots';
-import { createSubmission } from '@/server/submissions';
+import { copySubmission, createSubmission } from '@/server/submissions';
 import { MemoryAlarms } from '@/server/verification/alarms';
 import { registerNode } from '@/verify-worker/app';
 
@@ -199,7 +199,7 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
         submodule: null,
       }),
     });
-    await createSubmission({
+    const { submission } = await createSubmission({
       marketId: market.marketId,
       accountId: prover.id,
       locator: {
@@ -207,6 +207,8 @@ async function begin(manifest: Manifest, challengeSource: Source & { theorem: st
         params: { module: source.module },
       },
     });
+    // Copied now, with this source's snapshotter: the minute's `finishSnapshots` would see the last one.
+    await copySubmission(submission.id);
   }
 }
 

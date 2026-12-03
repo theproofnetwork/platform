@@ -12,6 +12,7 @@ export type EngineErrorCode =
   | 'void_shortfall'
   | 'admin_has_stake'
   | 'challenge_blocked'
+  | 'challenge_solved'
   | 'market_exists'
   | 'idempotency_conflict'
   | 'invalid_due_date'
