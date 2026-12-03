@@ -1,3 +1,4 @@
+import { nameMatches } from '@/lib/filters';
 import { semanticParts } from '@/lib/semantic-search';
 import type { SearchMode } from '@/lib/search-ranking';
 import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
@@ -2065,14 +2066,20 @@ export async function institutionIsPublic(institution: string | null, database: 
  * An account's institution is shown (#262) only once more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it
  * (#343). Until then the row has `institution: null`, and the institution has no board: its board is empty, as for
  * one that doesn't exist. `institution` ranks only that institution's accounts, among
- * themselves; the viewer's own row comes too when the viewer is from it.
+ * themselves; given several, the accounts from any of them, among themselves. The viewer's own row comes too when the
+ * viewer is from one.
  */
 export async function ranking(
   q: {
     limit: number;
     agents: boolean;
-    /** Only this institution's board (#239). */
-    institution?: string;
+    /** Only this institution's board (#239), or the boards of any of these (#336): the accounts from one of them. */
+    institution?: string | readonly string[];
+    /**
+     * Only the traders whose handle or name has every one of these words (#336). Ranks stay what they are without
+     * it: a trader found is still where it ranks among everyone (on the board), not first of those found.
+     */
+    trader?: string;
     sort?: RankingSort;
     order?: 'asc' | 'desc';
     /**
@@ -2084,12 +2091,15 @@ export async function ranking(
   database: Db = getDb(),
 ) {
   const sort = q.sort ?? 'netWorth';
-  const board = q.institution ?? null;
+  const boards = q.institution === undefined ? [] : typeof q.institution === 'string' ? [q.institution] : q.institution;
   const viewer = q.viewer ?? null;
-  const onBoard = sql`(a.institution = ${board} and a.institution in ${PUBLIC_INSTITUTIONS})`;
+  const onBoard = sql`(a.institution in (${sql.join(
+    boards.map((b) => sql`${b}`),
+    sql`, `,
+  )}) and a.institution in ${PUBLIC_INSTITUTIONS})`;
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
-        and ${board === null ? sql`true` : onBoard})`;
-  const isViewer = sql`(a.id = ${viewer} ${board === null ? sql`` : sql`and ${onBoard}`})`;
+        and ${boards.length === 0 ? sql`true` : onBoard})`;
+  const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
   const result = await database.execute<{
     id: string;
     handle: string;
@@ -2181,10 +2191,15 @@ export async function ranking(
     return a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0;
   });
   const out = [];
+  const trader = q.trader?.trim() ?? '';
   let listedSoFar = 0;
+  let found = 0;
   for (const r of rows) {
     if (r.listed) listedSoFar++;
-    if (!((r.listed && listedSoFar <= q.limit) || r.id === viewer)) continue;
+    // Rows are ranked before they are searched, so a trader found keeps its rank.
+    if (trader && !nameMatches(trader, r.handle, r.display_name)) continue;
+    if (r.listed) found++;
+    if (!((r.listed && found <= q.limit) || r.id === viewer)) continue;
     out.push({
       // Among the listed; an unlisted viewer where it would be, after the listed ones it ties with.
       rank: listedSoFar + (r.listed ? 0 : 1),

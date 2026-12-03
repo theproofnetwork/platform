@@ -3,7 +3,7 @@
 import { AccountTick } from '@/components/AccountHandle';
 import Link from 'next/link';
 import { useState } from 'react';
-import { Button, cn, ScrollArea, SearchInput, Table, TableBody, Td, Tip } from '@/components/ui';
+import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/ui';
 import { compactMoney, pct, showsAsZero, signedCompactMoney, signedPctTwoFigures } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionBoardPath } from '@/lib/nav';
@@ -74,13 +74,14 @@ function tone(v: number): string {
 
 /**
  * The ranking's table (#78): every trader, those after the top ten folded except around the viewer, whose row is
- * marked; above it, a search for a trader by handle, which shows every match. `head` is the server's header row,
- * whose headings sort the page by plain links.
+ * marked. `all` shows every row, none folded: the page has searched for a trader (#336), and what it sends is what
+ * was found. `head` is the server's header row, whose headings sort the page by plain links.
  */
 export function RankingTable({
   rows,
   me,
   withInstitution = false,
+  all = false,
   columns,
   head,
 }: {
@@ -88,28 +89,16 @@ export function RankingTable({
   me: string | null;
   /** An institution column, each name linking to its board (#239). */
   withInstitution?: boolean;
+  all?: boolean;
   columns: number;
   head: React.ReactNode;
 }) {
   const [opened, setOpened] = useState<Set<number>>(new Set());
-  const [query, setQuery] = useState('');
-  const q = query.trim().replace(/^@/, '').toLowerCase();
-  const list = q ? rows.filter((r) => r.handle.toLowerCase().includes(q)) : rows;
-  const mine = q ? -1 : list.findIndex((r) => r.handle === me);
-  const parts = q ? list.map((_, i) => ({ i })) : shownRows(list.length, mine, opened);
+  const mine = all ? -1 : rows.findIndex((r) => r.handle === me);
+  const parts = all ? rows.map((_, i) => ({ i })) : shownRows(rows.length, mine, opened);
 
   return (
     <>
-      <form role="search" onSubmit={(e) => e.preventDefault()} className="mt-2 max-w-xs">
-        <SearchInput
-          live="submit"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Find a trader"
-          aria-label="Find a trader"
-          className="text-sm"
-        />
-      </form>
       <ScrollArea>
         <Table>
           {head}
@@ -125,12 +114,12 @@ export function RankingTable({
                         className="font-sans text-xs"
                         onClick={() => setOpened((s) => new Set(s).add(p.from))}
                       >
-                        show {p.to - p.from} more (#{list[p.from].rank}–{list[p.to - 1].rank})
+                        show {p.to - p.from} more (#{rows[p.from].rank}–{rows[p.to - 1].rank})
                       </Button>
                     </td>
                   </tr>
                 );
-              const r = list[p.i];
+              const r = rows[p.i];
               const you = r.handle === me;
               return (
                 <tr
@@ -205,13 +194,6 @@ export function RankingTable({
                 </tr>
               );
             })}
-            {q && list.length === 0 && (
-              <tr>
-                <td colSpan={columns} className="py-4 text-center font-sans text-sm text-muted">
-                  No trader matches “{query.trim()}”.
-                </td>
-              </tr>
-            )}
           </TableBody>
         </Table>
       </ScrollArea>

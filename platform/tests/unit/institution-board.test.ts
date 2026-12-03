@@ -1,45 +1,91 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import PrivacyPage from '@/app/privacy/page';
-import { InstitutionPicker } from '@/app/ranking/InstitutionPicker';
+import { FilterBar, type FilterField, type OrderBy } from '@/components/FilterBar';
 import { institutionBoardPath } from '@/lib/nav';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push() {} }) }));
 
 /** Issue #239: an institution's board on the ranking. */
 
-const picker = (props: Partial<Parameters<typeof InstitutionPicker>[0]> = {}) =>
-  renderToStaticMarkup(
-    createElement(InstitutionPicker, {
-      current: null,
-      yours: null,
-      institutions: [
-        { name: 'ETH Zurich', traders: 3 },
-        { name: 'Example University', traders: 2 },
-      ],
-      sort: null,
-      order: null,
-      ...props,
-    }),
-  );
+const ORDER: OrderBy = {
+  sortKey: 'sort',
+  value: 'netWorth',
+  defaultValue: 'netWorth',
+  options: [
+    { value: 'netWorth', label: 'Net worth' },
+    { value: 'roi', label: 'Return' },
+  ],
+  direction: { key: 'order', value: 'desc', default: 'desc', labels: { desc: 'Most first', asc: 'Least first' } },
+};
 
-const options = (html: string) => [...html.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)</g)].map((m) => m[2]);
+const INSTITUTIONS = [
+  { value: 'Example University', label: 'Example University', hint: 'yours, 2' },
+  { value: 'ETH Zurich', label: 'ETH Zurich', hint: '3' },
+];
+
+/** The ranking page's bar: the boards (any number), the trader and the order. */
+const bar = (institutions: string[], order: Partial<OrderBy> = {}, trader: string | null = null) => {
+  const fields: FilterField[] = [
+    {
+      kind: 'choice',
+      key: 'institution',
+      label: 'Institution',
+      values: institutions,
+      combine: { value: 'or' },
+      options: INSTITUTIONS,
+    },
+    { kind: 'text', key: 'trader', label: 'Trader', value: trader },
+  ];
+  return renderToStaticMarkup(createElement(FilterBar, { path: '/ranking', fields, order: { ...ORDER, ...order } }));
+};
+
+/** What a person reads: the markup without its tags. */
+const text = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 describe('institution boards (#239)', () => {
-  it('F-239-AC4: the picker offers everyone, then your institution, then the others, as a plain GET form', () => {
-    const html = picker({ yours: 'Example University' });
-    expect(options(html)).toEqual(['Everyone', 'Example University (yours, 2)', 'ETH Zurich (3)']);
-    expect(html).toContain('action="/ranking"');
-    expect(html).toContain('method="get"');
-    expect(html).toContain('name="institution"');
+  it('F-239-AC4, #336: the board is a filter: a chip names it, with a cross that leads back to everyone', () => {
+    const html = bar(['ETH Zurich']);
+    expect(text(html)).toContain('Institution: ETH Zurich');
+    expect(html).toContain('href="/ranking"');
+    expect(html).toContain('aria-label="Remove the institution filter"');
+    // Everyone's board: no chip, and the bar still offers the filter.
+    expect(text(bar([]))).not.toContain('Institution:');
+    expect(text(bar([]))).toContain('Filter by');
   });
 
-  it('F-239-AC4: keeps the sort, and an institution with no board stays chosen', () => {
-    const html = picker({ current: 'Nowhere', sort: 'roi', order: 'asc' });
-    expect(html).toContain('name="sort" value="roi"');
-    expect(html).toContain('name="order" value="asc"');
-    expect(options(html)).toContain('Nowhere');
-    // No boards and none chosen: no picker.
-    expect(picker({ institutions: [] })).toBe('');
+  it('F-239-AC4, #336: keeps the order when the board is taken off, and an institution not in the list stays chosen', () => {
+    const html = bar(['Nowhere'], { value: 'roi', direction: { ...ORDER.direction!, value: 'asc' } });
+    expect(text(html)).toContain('Institution: Nowhere');
+    expect(html).toContain('href="/ranking?sort=roi&amp;order=asc"');
+  });
+
+  it('F-239-AC4, #336: without JavaScript the bar is a plain GET form to the ranking, with the board offered', () => {
+    const html = bar(['ETH Zurich'], { value: 'roi' });
+    expect(html).toMatch(/<form[^>]*action="\/ranking"[^>]*method="get"/);
+    expect(html).toContain('name="institution"');
+    expect(html).toContain('name="trader"');
+    expect(html).toContain('<input type="hidden" name="sort" value="roi"/>');
+    expect(html).toMatch(/<option value="ETH Zurich" selected=""/);
+  });
+
+  it('F-336-AC5: several boards are one chip that says "or", and each one is in the address', () => {
+    const html = bar(['Example University', 'ETH Zurich']);
+    // Any of them: an account is from one institution.
+    expect(text(html)).toContain('Institution: Example University or ETH Zurich');
+    expect(html.match(/aria-label="Remove the institution filter"/g)).toHaveLength(1);
+    // Taking the trader's filter off keeps both boards, each written once.
+    const withTrader = bar(['Example University', 'ETH Zurich'], {}, 'ada');
+    expect(withTrader).toContain('href="/ranking?institution=Example+University&amp;institution=ETH+Zurich"');
+    // Without JavaScript both are chosen in the one list.
+    expect(withTrader).toMatch(/<select[^>]*name="institution"[^>]*multiple/);
+    expect(withTrader).toMatch(/<option value="Example University" selected=""/);
+    expect(withTrader).toMatch(/<option value="ETH Zurich" selected=""/);
   });
 
   it('F-239-AC4: an institution links to its own board', () => {
