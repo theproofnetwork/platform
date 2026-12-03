@@ -45,7 +45,19 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   and, as a column, by realised profit (#356: only resolved markets count, so trading against the market maker can't
   raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
   profile.
-  `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **An institution is shown once enough confirmed accounts are from it, and a person can hide theirs** (#370,
+  replacing #343's fixed "more than 5"). The minimum is a setting in the database, not a constant: the `settings`
+  table (key, jsonb value, who and when), read by `server/settings.ts`, which alone knows the keys and defaults
+  (`institution_min_accounts`, 1 until an admin changes it at `PATCH /api/v1/admin/settings`, from the dashboard).
+  The rule is a subquery that reads the setting in the same statement as the ranking (`PUBLIC_INSTITUTIONS` in
+  `views.ts`), so a change applies at once, on every Worker, with no cache and no deploy, and a hidden institution
+  still never leaves the database. The setting changes are in the `events` log (`settings.changed`, under the
+  admin; no payload, as for every event), and the row keeps who and when. `accounts.showInstitution` (on by default)
+  is read again: off, the institution is not beside the person's handle (the row shows a grey box saying so) and they
+  are not on its board, but they **still count** in every institution total and in the minimum above: hiding is the
+  person's, it must not shrink an institution's numbers or make it fall under the minimum. With the minimum at 1 an
+  institution with one account shows who it is, which the switch answers for those who find it; raise the minimum
+  when that is not enough. The migration set every existing account to shown.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every

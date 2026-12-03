@@ -288,6 +288,13 @@
       "when": 1796298740255,
       "tag": "0040_comment_removal",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796316785252,
+      "tag": "0041_institution_settings",
+      "breakpoints": true
     }
   ]
 }

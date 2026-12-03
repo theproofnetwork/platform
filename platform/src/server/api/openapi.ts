@@ -481,7 +481,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution more than 5 confirmed accounts are from (#343), with how many. `GET /ranking?institution=` ranks one among itself; an institution with fewer has no board.',
+        'Each institution at least `institutionMinAccounts` confirmed accounts are from (#343, #370; 1 at the start, set by the admins), with how many, those who hide their institution included. `GET /ranking?institution=` ranks one among itself, without the accounts that hide it; an institution with fewer has no board.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );
@@ -1322,6 +1322,33 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found', 409: 'invite_used: an account was made with it.' },
     }),
   );
+  // -- admin: settings (issue #370) --------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/settings',
+      tags: ['accounts'],
+      summary: 'Settings',
+      description:
+        'Admins only. The settings the admins change without a deploy, as they are now, and who last changed one. A setting nobody changed has its default.',
+      scope: 'admin',
+      ok: { status: 200, schema: S.AdminSettings, description: 'The settings.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'patch',
+      path: '/admin/settings',
+      tags: ['accounts'],
+      summary: 'Change settings',
+      description:
+        'Admins only. `institutionMinAccounts` is how many confirmed accounts an institution needs to be shown: with fewer, its accounts show only their name and handle on the ranking, and it has no board. 1 at the start, so every institution shows; raise it when a small institution says too much about who is in it. People who hide their institution (`showInstitution` in `PATCH /me`) count too. The setting is read on every request, so a change applies at once. The setting not given stays. Recorded in the event log under the admin.',
+      scope: 'admin',
+      request: { ...body(S.AdminSettingsRequest) },
+      ok: { status: 200, schema: S.AdminSettings, description: 'The settings after the change.' },
+      errors: { 400: 'validation_error: not a whole number from 1 to 1000, or an unknown setting.' },
+    }),
+  );
   r.registerPath(
     op({
       method: 'delete',
@@ -1353,7 +1380,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #370): an institution is shown once at least `institutionMinAccounts` confirmed accounts are from it, a setting the admins change at `GET`/`PATCH /admin/settings` (1 at the start, was a fixed `more than 5`); `showInstitution` in `GET`/`PATCH /me` is on by default and decides whether the account’s institution is shown and the account listed on its board; `GET /ranking` items carry `institutionHiddenReason` and the response `institutionMinAccounts`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

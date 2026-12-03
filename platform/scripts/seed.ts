@@ -341,6 +341,13 @@ async function seedDevAccounts() {
     db,
   );
   await db.update(accounts).set({ proLayout: true }).where(eq(accounts.id, pro.id));
+  // Both from one institution (#370): the dev trader shows it, the pro trader hides it (a grey box on the ranking, and
+  // not on the institution's board), and both count in its totals. `settings` is empty: the minimum is 1.
+  await db.update(accounts).set({ institution: 'Example University' }).where(eq(accounts.id, dev.id));
+  await db
+    .update(accounts)
+    .set({ institution: 'Example University', showInstitution: false })
+    .where(eq(accounts.id, pro.id));
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };

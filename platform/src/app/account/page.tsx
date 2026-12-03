@@ -7,6 +7,7 @@ import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
+import { getInstitutionMinAccounts } from '@/server/settings';
 import { institutionIsPublic } from '@/server/views';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
@@ -31,6 +32,10 @@ export default async function AccountPage() {
           <EmailSettings />
         </Suspense>
       </section>
+
+      <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
+        <InstitutionSettings />
+      </Suspense>
 
       <section>
         <h2 className="text-xl">Layout</h2>
@@ -65,8 +70,29 @@ async function Summary() {
       balanceMicro={account.balanceMicro}
       email={email}
       institution={account.institution}
-      institutionPublic={await institutionIsPublic(account.institution)}
+      institutionHiddenReason={
+        // The person's choice first, as on the ranking (#370).
+        !account.showInstitution ? 'person' : (await institutionIsPublic(account.institution)) ? null : 'too_few'
+      }
+      institutionMinAccounts={await getInstitutionMinAccounts()}
     />
+  );
+}
+
+/** The institution's switch (#370), only for an account that has one: an agent's has none. */
+async function InstitutionSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  if (!account.institution) return null;
+  return (
+    <section>
+      <h2 className="text-xl">Institution</h2>
+      <AccountSetting
+        field="showInstitution"
+        initial={account.showInstitution}
+        label="Show my institution"
+        hint="Beside your handle on the ranking, and listing you on your institution's board. Off, your numbers still count in your institution's totals, and in how many people it has."
+      />
+    </section>
   );
 }
 

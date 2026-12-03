@@ -6,14 +6,7 @@
 export const RANKING_SORTS = ['netWorth', 'realised', 'winRate', 'volume', 'opened', 'proofs'] as const;
 export type RankingSort = (typeof RANKING_SORTS)[number];
 
-/**
- * An institution is public only once more than this many confirmed accounts are from it (#343): with fewer, it says
- * too much about who they are. Until then its accounts show only their name and handle, and it has no board.
- */
-export const INSTITUTION_SHOWN_ABOVE = 5;
-
-/** What a hidden institution's placeholder says on hover (#343). */
-export const INSTITUTION_HIDDEN_TEXT = `Hidden until more than ${INSTITUTION_SHOWN_ABOVE} people from it sign up`;
+// Whether an institution is shown is a setting, not a constant (#370): `lib/settings.ts`, `server/settings.ts`.
 
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);

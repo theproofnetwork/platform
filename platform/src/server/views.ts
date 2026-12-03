@@ -67,7 +67,9 @@ import {
   type SearchNode,
 } from '@/lib/query';
 import type { Db, Executor } from './ledger';
-import { INSTITUTION_SHOWN_ABOVE, type RankingSort } from '@/lib/ranking';
+import { type RankingSort } from '@/lib/ranking';
+import type { InstitutionHiddenReason } from '@/lib/settings';
+import { institutionMinAccountsSql } from './settings';
 import { user as authUser } from '@/db/auth-schema';
 import { coarseNearestMicro, coarseStakeMicro } from '@/lib/stake';
 import { cleanVersions } from '@/lib/verifier-versions';
@@ -2042,14 +2044,20 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
 }
 
 /**
- * The institutions that may be shown (#343): those more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from,
- * the house's and the platform's own not counted. A subquery, so a hidden institution never leaves the database.
+ * The institutions that may be shown (#343, #370): those at least `institutionMinAccounts` (`settings`, 1 until an
+ * admin raises it) confirmed accounts are from, the house's and the platform's own not counted. Every account counts,
+ * those who hide their institution (`accounts.show_institution`) too: hiding is the person's, not a way to make an
+ * institution small. A subquery that reads the setting in the same statement, so a change applies at once and a
+ * hidden institution never leaves the database.
  */
 const PUBLIC_INSTITUTIONS = sql`(select pa.institution from ${accounts} pa join ${authUser} pu on pu.id = pa.user_id
   where pu.email_verified and not pa.is_house and not pa.is_platform and pa.institution is not null
-  group by pa.institution having count(*) > ${INSTITUTION_SHOWN_ABOVE})`;
+  group by pa.institution having count(*) >= ${institutionMinAccountsSql})`;
 
-/** Whether `institution` is shown to others yet (#343): more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it. */
+/**
+ * Whether `institution` is shown to others yet (#343, #370): at least the minimum number of confirmed accounts are
+ * from it. Not whether the person shows it: that is `accounts.showInstitution`.
+ */
 export async function institutionIsPublic(institution: string | null, database: Db = getDb()): Promise<boolean> {
   if (institution === null) return false;
   const result = await database.execute<{ shown: boolean }>(
@@ -2080,11 +2088,13 @@ export async function institutionIsPublic(institution: string | null, database: 
  * `agents: false` leaves out agents' accounts. Sorted by `sort`, the most first (`order: 'asc'`, the least), ties by
  * handle; a trader without the sorted figure (no resolved market for `winRate`) comes last.
  *
- * An account's institution is shown (#262) only once more than `INSTITUTION_SHOWN_ABOVE` confirmed accounts are from it
- * (#343). Until then the row has `institution: null`, and the institution has no board: its board is empty, as for
- * one that doesn't exist. `institution` ranks only that institution's accounts, among
- * themselves; given several, the accounts from any of them, among themselves. The viewer's own row comes too when the
- * viewer is from one.
+ * An account's institution is shown (#262) only when at least `institutionMinAccounts` confirmed accounts are from it
+ * (#343, #370, a setting) and the person has not turned `showInstitution` off. Otherwise the row has
+ * `institution: null` and `institutionHiddenReason` says which: `person` (their choice, which wins when both hold)
+ * or `too_few`. An institution with too few has no board: its board is empty, as for one that doesn't exist; a person
+ * who hides theirs is not on it either. Their numbers still count in the institution's totals (`rankedInstitutions`).
+ * `institution` ranks only that institution's accounts, among themselves; given several, the accounts from any of
+ * them, among themselves. The viewer's own row comes too when the viewer is on one.
  */
 export async function ranking(
   q: {
@@ -2110,10 +2120,11 @@ export async function ranking(
   const sort = q.sort ?? 'netWorth';
   const boards = q.institution === undefined ? [] : typeof q.institution === 'string' ? [q.institution] : q.institution;
   const viewer = q.viewer ?? null;
+  // A person who hides their institution is not on its board (#370).
   const onBoard = sql`(a.institution in (${sql.join(
     boards.map((b) => sql`${b}`),
     sql`, `,
-  )}) and a.institution in ${PUBLIC_INSTITUTIONS})`;
+  )}) and a.show_institution and a.institution in ${PUBLIC_INSTITUTIONS})`;
   const listed = sql`(${q.agents ? sql`true` : sql`not a.is_bot`}
         and ${boards.length === 0 ? sql`true` : onBoard})`;
   const isViewer = sql`(a.id = ${viewer} ${boards.length === 0 ? sql`` : sql`and ${onBoard}`})`;
@@ -2124,7 +2135,7 @@ export async function ranking(
     is_bot: boolean;
     official: boolean;
     institution: string | null;
-    institution_hidden: boolean;
+    institution_hidden_reason: InstitutionHiddenReason | null;
     balance: string;
     funded: string;
     realised: string | null;
@@ -2136,8 +2147,11 @@ export async function ranking(
   }>(sql`
     with ranked_accounts as (
       select a.id, a.handle, a.display_name, a.is_bot, (a.is_platform or a.is_admin) as official,
-        case when a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
-        (a.institution is not null and a.institution not in ${PUBLIC_INSTITUTIONS}) as institution_hidden,
+        case when a.show_institution and a.institution in ${PUBLIC_INSTITUTIONS} then a.institution end as institution,
+        -- Why it isn't shown, never which institution it is (#370): the person's choice first.
+        case when a.institution is null then null
+          when not a.show_institution then 'person'
+          when a.institution not in ${PUBLIC_INSTITUTIONS} then 'too_few' end as institution_hidden_reason,
         a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
       where not a.is_house and not a.is_platform and not a.is_admin and (${listed} or ${isViewer})
@@ -2172,7 +2186,8 @@ export async function ranking(
       select account_id, count(*)::int as proofs from ${submissions}
       where status = 'passed' and account_id in (select id from ranked_accounts) group by account_id
     )
-    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.institution_hidden, p.listed, p.balance,
+    select p.id, p.handle, p.display_name, p.is_bot, p.official, p.institution, p.institution_hidden_reason, p.listed,
+      p.balance,
       coalesce(f.funded, 0) as funded,
       r.realised,
       case when coalesce(r.markets, 0) > 0 then r.wins::float8 / r.markets end as win_rate,
@@ -2242,7 +2257,8 @@ export async function ranking(
       isBot: r.is_bot,
       official: r.official,
       institution: r.institution,
-      institutionHidden: r.institution_hidden,
+      institutionHidden: r.institution_hidden_reason !== null,
+      institutionHiddenReason: r.institution_hidden_reason,
       url: pageUrl(userPath(r.handle)),
       netWorthMicro: coarseNearestMicro(r.netWorth),
       profitMicro: coarseNearestMicro(r.earned),
@@ -2293,8 +2309,9 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 }
 
 /**
- * The institutions with a board on the ranking (#239, #262): every institution more than `INSTITUTION_SHOWN_ABOVE`
- * confirmed accounts are from (#343), with how many accounts, the most first, then by name.
+ * The institutions with a board on the ranking (#239, #262): every institution at least `institutionMinAccounts`
+ * confirmed accounts are from (#343, #370), with how many accounts, the most first, then by name. Those who hide their
+ * institution count, as in every total: their board has fewer people than the number says.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`

@@ -1,6 +1,6 @@
 import { Tip } from '@/components/ui';
 import { balance } from '@/lib/format';
-import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
+import { INSTITUTION_MIN_ACCOUNTS, ownInstitutionHiddenText, type InstitutionHiddenReason } from '@/lib/settings';
 
 /**
  * The settings page's head (#78): the account's name and handle, and beside them, in a column of their own, its
@@ -12,16 +12,22 @@ export function AccountSummary({
   balanceMicro,
   email,
   institution,
-  institutionPublic = true,
+  institutionHiddenReason = null,
+  institutionMinAccounts = INSTITUTION_MIN_ACCOUNTS.default,
 }: {
   displayName: string;
   handle: string;
   balanceMicro: bigint;
   email: string;
   institution: string | null;
-  /** Whether others see it yet (#343); when not, hovering it says why. */
-  institutionPublic?: boolean;
+  /** Why others don't see it (#343, #370): you hide it, or too few are from it. Hovering it says so. `null`: they do. */
+  institutionHiddenReason?: InstitutionHiddenReason | null;
+  /** The setting a hover text names when too few are from it. */
+  institutionMinAccounts?: number;
 }) {
+  const hidden = institutionHiddenReason
+    ? ownInstitutionHiddenText(institutionHiddenReason, institutionMinAccounts)
+    : null;
   return (
     <section className="flex flex-wrap items-start gap-x-10 gap-y-5">
       <div className="min-w-0">
@@ -42,14 +48,14 @@ export function AccountSummary({
           <>
             <dt className="text-muted">Institution</dt>
             <dd>
-              {institutionPublic ? (
+              {hidden === null ? (
                 institution
               ) : (
-                <Tip content={`Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}>
+                <Tip content={hidden}>
                   <span
                     tabIndex={0}
-                    data-institution-hidden
-                    aria-label={`${institution}. Others don't see it yet: ${INSTITUTION_HIDDEN_TEXT.toLowerCase()}`}
+                    data-institution-hidden={institutionHiddenReason}
+                    aria-label={`${institution}. ${hidden}`}
                     className="cursor-help underline decoration-dotted underline-offset-2"
                   >
                     {institution}

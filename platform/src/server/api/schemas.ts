@@ -11,6 +11,7 @@ import {
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
+import { INSTITUTION_MIN_ACCOUNTS } from '@/lib/settings';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
@@ -654,6 +655,10 @@ export const Ranking = z
       .string()
       .nullable()
       .meta({ description: 'The institution whose board this is; `null` for everyone.' }),
+    institutionMinAccounts: z.number().int().meta({
+      description:
+        'How many confirmed accounts an institution needs to be shown (#370, set by the admins; 1 at the start). With fewer, its accounts have `institutionHiddenReason: "too_few"`.',
+    }),
     items: z.array(
       z.object({
         rank: z.number().int().meta({ description: 'Its place under `sort` and `order`, from 1.' }),
@@ -663,11 +668,15 @@ export const Ranking = z
         official: OfficialAccount,
         institution: z.string().nullable().meta({
           description:
-            'The institution of the address it signed up with, once more than 5 confirmed accounts are from it (#343); `null` until then, and for an agent’s account.',
+            'The institution of the address it signed up with, when at least `institutionMinAccounts` confirmed accounts are from it (#343, #370) and the person shows it (`showInstitution` in `GET /me`, on by default); `null` otherwise, and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
           description:
-            'Whether the account has an institution that isn’t shown yet, because 5 or fewer confirmed accounts are from it (#343). Never which one.',
+            'Whether the account has an institution that isn’t shown: see `institutionHiddenReason`. Never which institution.',
+        }),
+        institutionHiddenReason: z.enum(['person', 'too_few']).nullable().meta({
+          description:
+            'Why the account’s institution isn’t shown (#370): `person` hides it (their choice comes first when both hold), or `too_few` confirmed accounts are from it (fewer than `institutionMinAccounts`). `null` when it is shown, and for an agent’s account. Never which institution.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -706,14 +715,16 @@ export const RankedInstitutions = z
     items: z.array(
       z.object({
         name: z.string(),
-        traders: z.number().int().meta({ description: 'Its accounts on the ranking.' }),
+        traders: z.number().int().meta({
+          description: 'Its accounts on the ranking, including those who hide their institution (#370).',
+        }),
       }),
     ),
   })
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those more than 5 confirmed accounts are from (#343), the most accounts first. An institution with fewer has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those at least `institutionMinAccounts` (#370, the admins’ setting, 1 at the start) confirmed accounts are from (#343), the most accounts first. `traders` counts every confirmed account from it, those who hide their institution too. An institution with fewer has no board and isn’t listed.',
   });
 
 export const HistoryQuery = z.object({
@@ -1418,7 +1429,7 @@ export const Me = z
       .meta({ description: 'The institution of the confirmed address you signed up with; `null` for a bot.' }),
     institutionPublic: z.boolean().meta({
       description:
-        'Whether others see your `institution` yet (#343): only once more than 5 confirmed accounts are from it. Until then the ranking shows only your name and handle.',
+        'Whether others see your `institution` (#343, #370): `showInstitution` is on, and at least as many confirmed accounts as the admins’ minimum (1 at the start) are from it. Otherwise the ranking shows only your name and handle.',
     }),
     mentionMailOptIn: z
       .boolean()
@@ -1433,7 +1444,7 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). Off by default.',
+        'Whether your `institution` may be shown: next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370). Off, your numbers still count in your institution’s totals.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
@@ -1832,6 +1843,33 @@ export const InviteState = z.enum(['open', 'used', 'revoked', 'expired']).meta({
   description:
     '`open`: admits its address now. `used`: an account was made with it, and it admits that address for good. `revoked` or `expired`: admits nobody.',
 });
+
+const InstitutionMinAccounts = z
+  .number()
+  .int()
+  .min(INSTITUTION_MIN_ACCOUNTS.min)
+  .max(INSTITUTION_MIN_ACCOUNTS.max)
+  .meta({
+    description:
+      'How many confirmed accounts an institution needs for its accounts to be shown with it, and for it to have a board (#370). 1 at the start, so every institution shows. Counts every confirmed account from it, those who hide their institution too. A change applies at once.',
+    example: 3,
+  });
+
+export const AdminSettingsRequest = z
+  .object({ institutionMinAccounts: InstitutionMinAccounts.optional() })
+  .strict()
+  .meta({
+    id: 'AdminSettingsRequest',
+    description: 'The settings to change; the ones left out stay as they are.',
+  });
+
+export const AdminSettings = z
+  .object({
+    institutionMinAccounts: InstitutionMinAccounts,
+    updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),
+    updatedBy: z.string().nullable().meta({ description: 'The handle of the admin who last changed one.' }),
+  })
+  .meta({ id: 'AdminSettings', description: 'The settings the admins change without a deploy, as they are now.' });
 
 export const AdminInviteRequest = z
   .object({

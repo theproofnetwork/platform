@@ -89,11 +89,13 @@ export const accounts = pgTable(
      */
     proLayout: boolean('pro_layout').notNull().default(false),
     /**
-     * Whether `institution` is public (#239): shown next to the handle on the ranking, and the account listed on its
-     * institution's board. Off by default: until the person turns it on, the institution is used only to check
-     * sign-up (`/privacy`).
+     * Whether `institution` may be shown beside the handle, and the account listed on its institution's board (#239,
+     * #370). On by default, so an institution shows from the first sign-up; the person turns it off on `/account`.
+     * Off, the account still counts in the institution's totals and in the number of accounts that decides whether
+     * the institution is shown at all (`settings`, `institutionMinAccounts`). Until #370 it was off by default and
+     * nothing read it; the migration that turned it on set every account to shown.
      */
-    showInstitution: boolean('show_institution').notNull().default(false),
+    showInstitution: boolean('show_institution').notNull().default(true),
     /**
      * How many of its runs may wait or run at once (`server/compute/quota.ts`, #249). `null`: no limit, as for
      * `qedmarket`, which seeds many markets. Set by an operator in the database.
@@ -1054,6 +1056,21 @@ export const marketAdminEvents = pgTable(
     check('market_admin_events_action', sql`${t.action} in ('paused', 'resumed', 'voided', 'void_refused')`),
   ],
 );
+
+/**
+ * Settings an admin changes without a deploy (#370): one row per key, the value as JSON. Read by
+ * `server/settings.ts`, which alone knows the keys, their types and their defaults; a key without a row has its
+ * default. The first is `institution_min_accounts`, read inside the queries that decide whether an institution is
+ * shown, on every request, so a change applies at once. Every change is also in the `events` log
+ * (`settings.changed`), under the admin; the row keeps only who made the last one and when.
+ */
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  /** The admin's account. */
+  updatedBy: uuid('updated_by').references(() => accounts.id, { onDelete: 'set null' }),
+});
 
 /**
  * Every ban and every lifted ban, for the record (issue #80, `server/bans.ts`):
