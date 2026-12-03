@@ -943,6 +943,10 @@ export const ExportUpload = z
   })
   .meta({ id: 'ExportUpload' });
 
+/** #313. */
+const VERDICT_MESSAGE =
+  'Why, in words. When a step that runs submitted code failed, the lines after the first are the end of its log (at most 20 lines, 2000 characters), as plain text: it is what the submitted code printed, so treat it as untrusted.';
+
 export const Submission = z
   .object({
     id: Id,
@@ -956,7 +960,7 @@ export const Submission = z
     sourceUrl: z.string().nullable(),
     status: SubmissionStatus,
     reason: z.string().nullable().meta({ description: 'A stable reason code from the verifier or the platform.' }),
-    message: z.string().nullable(),
+    message: z.string().nullable().meta({ description: VERDICT_MESSAGE }),
     evidenceUrl: z.string().nullable().meta({
       description: 'The verdict’s permanent evidence (`GET /submissions/{id}/evidence`): the run’s logs and hashes.',
     }),
@@ -991,7 +995,7 @@ export const Evidence = z
       .meta({ description: 'What was judged, and by what.' }),
     verdict: z.enum(VERDICTS),
     reason: z.string(),
-    message: z.string(),
+    message: z.string().meta({ description: VERDICT_MESSAGE }),
     runs: z.array(RunResult).meta({
       description: 'The result of the run that decided it. Older verdicts may have two.',
     }),

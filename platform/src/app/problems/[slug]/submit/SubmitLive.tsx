@@ -42,6 +42,7 @@ import {
   HELD_TEXT,
   isExport,
   locatorName,
+  messageParts,
   STATUS_LABEL,
   statusClass,
   SUBMIT_MESSAGES,
@@ -539,7 +540,7 @@ function SubmissionsTable({
                     <span className="font-mono">{locatorName(s.locator)}</span>
                   )}
                 </Td>
-                <Td className={statusClass(s.status)} title={s.message ?? undefined}>
+                <Td className={statusClass(s.status)} title={s.message ? messageParts(s.message).words : undefined}>
                   {STATUS_LABEL[s.status]}
                   {s.held && (
                     <span className="text-faint" title={HELD_TEXT}>
