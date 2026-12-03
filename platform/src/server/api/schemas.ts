@@ -474,7 +474,10 @@ export const MarketList = z
     nextCursor: Cursor,
     semantic: z.boolean(),
     searchMode: z.enum(SEARCH_MODES),
-    fallbackReason: z.string().optional(),
+    fallbackReason: z.string().optional().meta({
+      description:
+        'Why a ranked search answered differently than asked: `ranked_budget_unavailable` (keyword instead of ranked), `semantic_budget_unavailable` (the per-caller search rate), `semantic_quota_exhausted` (a daily or concurrency quota on search by meaning, per caller or site-wide), `semantic_budget_exhausted` (the month’s budget for it), `index_pending`, `embedding_service_unavailable` or `vector_retrieval_unavailable`; then `semantic` is false and BM25 or keywords answered.',
+    }),
     candidateCount: z.number().int().optional().meta({
       description:
         'Size of the ranked result set, including keyword matches awaiting indexing. Not an exhaustive semantic total.',

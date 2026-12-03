@@ -1,7 +1,8 @@
 import { semanticParts } from '@/lib/semantic-search';
 import type { SearchMode } from '@/lib/search-ranking';
 import { SEARCH_VERSION, defaultSearchMode } from '@/lib/search-ranking';
-import { queryEmbedding, searchAIAvailable } from './embeddings';
+import { searchAIAvailable } from './embeddings';
+import { embedQuery } from './search-quota';
 import { retrieveChallenges, lexicalCandidateIds } from './search-retrieval';
 import {
   and,
@@ -593,6 +594,8 @@ export interface MarketListFilter {
   sort?: MarketSort;
   search?: SearchMode;
   semanticAllowed?: boolean;
+  /** Who the search's paid inference counts against (`searchIdentity`, `search-quota.ts`). */
+  searchIdentity?: string;
   /** A query in the search syntax (`lib/query.ts`), already normalized (`normalizeSearch`). */
   q?: string;
   /** Only markets on a problem with this tag (normalized, `lib/tags.ts`). */
@@ -888,8 +891,9 @@ async function rankedSearchPage(
     if (q.semanticAllowed === false) fallbackReason = 'semantic_budget_unavailable';
     else if (!available.rows.length) fallbackReason = 'index_pending';
     else {
-      vector = await queryEmbedding(parts.text);
-      if (!vector) fallbackReason = 'embedding_service_unavailable';
+      const embedded = await embedQuery(parts.text, q.searchIdentity, database);
+      vector = embedded.vector;
+      if (!embedded.vector) fallbackReason = embedded.reason;
     }
   }
   let ranked;

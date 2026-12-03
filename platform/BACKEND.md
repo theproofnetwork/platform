@@ -36,6 +36,17 @@ The roles are the point of the split: `verify` writes only its own schema, so wh
 - **Machines per pool** (`verify.pools`, #255): set in the database with `npm run pool:max -- --pool compute --max 6`, read by the scaler on every tick, so a change needs no deploy (a deploy also restarts the nodes). A pool without a row uses the Worker's `MAX_COMPUTE_NODES` / `MAX_FETCH_NODES`, and nothing goes above `MAX_MACHINES` (20). Lowering it only stops new starts. The AWS account's vCPU quota is the real ceiling (an `m7i-flex.large` is 2 vCPUs); this is a cost control, and a way to leave vCPUs to the other pool.
 - **Platform:** $80 a month, of it $15 for fetching; at 80% nothing new is accepted of the free quota (503 `budget_exhausted`), and what was accepted runs; operators hear at 50%.
 
+## Search by meaning: quotas (#26)
+
+Embeddings are off (`SEARCH_EMBEDDINGS_ENABLED=false`). Once on, every call to the embedding model (`@cf/qwen/qwen3-embedding-0.6b`, $0.012 per million tokens) is admitted first by `server/search-quota.ts`, in one Postgres transaction under one advisory lock, so all Worker instances share the counts. Without admission there is no call: search answers by BM25 or keywords with `semantic: false` and a `fallbackReason` (`semantic_quota_exhausted`, `semantic_budget_exhausted`). Nothing else is refused.
+
+- **Per identity** (the account, whatever key it uses, or the IP when signed out; the same identity as the per-second search bucket in `server/search-budget.ts`): 1,000 attempts a UTC day (`SEARCH_IDENTITY_DAILY_ATTEMPTS`), 2 calls at once (`SEARCH_IDENTITY_CONCURRENCY`).
+- **Site-wide:** 10,000 query attempts a day (`SEARCH_SITE_DAILY_QUERY_ATTEMPTS`), 1,000 document attempts (`SEARCH_SITE_DAILY_DOCUMENT_ATTEMPTS`, the minute cron's backfill), 16 calls at once (`SEARCH_SITE_CONCURRENCY`).
+- **Budget:** $3 a month (`SEARCH_MONTHLY_BUDGET_USD`), counted in estimated tokens per UTC month. Operators are told once at 50% (an alarm by mail from the minute cron, `search_budget_half_spent`, kept until a mail went out); document embeddings stop at 80%, all inference at 100%. The free daily allowance of Workers AI isn't counted, so the real bill is lower.
+- **Input:** a query is cut to 256 tokens, a document to 4,096, before the call. Tokens are estimated without the tokenizer, meant to be at or above the real count: a digit or a non-ASCII character is one token (Qwen splits numbers into digits), other ASCII a third of one (English averages about four characters a token). Documents over 14,000 characters stay lexical-only, as before.
+- **What counts:** an attempt counts when admitted, whether the model answers or not; a refusal doesn't. A query vector from the isolate's one-minute cache costs nothing and isn't counted. A call holds a slot (`search_inference_slots`) until it ends; a slot a crashed request never gave back runs out after 30 s. The daily cron drops past days' counts.
+- **Why in Postgres:** the counts must hold across Worker instances and survive restarts, and the database is already in every request; at these rates one short locked transaction per paid call costs less than the call (a query vector takes ~400 ms).
+
 ## Reuse
 
 - **Archives** (`grows` outputs, `compute/archive.ts`): kept between runs, only ever get more files. The key is a hash of everything the step can read, so nothing that differs can share one. One job at a time adds. A whole one is served without a node.

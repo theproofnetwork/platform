@@ -3,7 +3,8 @@ import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import type { Db } from './ledger';
 import { documentText, SEARCH_VERSION, termCounts, type SearchDocument } from '@/lib/search-ranking';
-import { embed, searchAIAvailable } from './embeddings';
+import { searchAIAvailable } from './embeddings';
+import { embedDocument } from './search-quota';
 
 /** Rebuild a bounded batch of dirty lexical documents. AI is never called in a transaction. */
 export async function indexSearchDocuments(database: Db = getDb(), limit = 100): Promise<number> {
@@ -59,7 +60,10 @@ export async function indexSearchDocuments(database: Db = getDb(), limit = 100):
   });
 }
 
-/** Claim before calling AI, then compare lease + content hash when publishing. */
+/**
+ * Claim before calling AI, then compare lease + content hash when publishing. Each call is admitted against the
+ * site-wide document quota and 80% of the monthly budget (`search-quota.ts`); a refusal ends the batch.
+ */
 export async function indexEmbeddings(database: Db = getDb(), limit = 10): Promise<number> {
   if (!searchAIAvailable()) return 0;
   const { rows } = await database.execute<{
@@ -75,9 +79,24 @@ export async function indexEmbeddings(database: Db = getDb(), limit = 10): Promi
       order by next_attempt_at, challenge_id limit ${limit} for update skip locked)
     returning challenge_id, content_hash, document, lease`);
   let done = 0;
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     try {
-      const vector = await embed(row.document);
+      const embedded = await embedDocument(row.document, database);
+      if (!embedded.ok) {
+        // A quota or the budget is used up: the rest waits for the next tick, not five minutes.
+        const left = rows.slice(i);
+        await database.execute(sql`update search_documents set next_attempt_at = now(), lease = null
+          where (challenge_id, lease) in (select * from unnest(
+            array[${sql.join(
+              left.map((r) => sql`${r.challenge_id}::uuid`),
+              sql`, `,
+            )}], array[${sql.join(
+              left.map((r) => sql`${r.lease}::uuid`),
+              sql`, `,
+            )}]))`);
+        break;
+      }
+      const vector = embedded.vector;
       const result =
         await database.execute(sql`update search_documents set embedding = ${JSON.stringify(vector)}::halfvec,
         embedding_status = 'ready' where challenge_id = ${row.challenge_id}
