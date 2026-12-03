@@ -386,7 +386,7 @@ describe('the pages of institutions (#362)', () => {
     expect(one).toContain('Pick two to compare');
     expect(one).toMatch(/<option value="ETH Zurich" selected=""/);
     expect(one).toContain('name="d"');
-    // No gain over time is drawn.
-    expect(two).not.toContain('<svg');
+    // No gain over time is drawn: no chart (the pickers' chevrons are the only icons).
+    expect(two).not.toMatch(/<(polyline|canvas)|over time/i);
   });
 });
