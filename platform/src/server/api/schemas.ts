@@ -667,8 +667,7 @@ export const Ranking = z
             'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
-          description:
-            'Whether the account has an institution its person chose to hide (#370). Never which one.',
+          description: 'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
