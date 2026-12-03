@@ -7,7 +7,6 @@ import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
-import { institutionIsPublic } from '@/server/views';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
 
@@ -39,6 +38,10 @@ export default async function AccountPage() {
         </Suspense>
       </section>
 
+      <Suspense fallback={null}>
+        <RankingSettings />
+      </Suspense>
+
       <section>
         <h2 className="text-xl">API tokens</h2>
         <Tokens />
@@ -65,7 +68,7 @@ async function Summary() {
       balanceMicro={account.balanceMicro}
       email={email}
       institution={account.institution}
-      institutionPublic={await institutionIsPublic(account.institution)}
+      institutionPublic={account.showInstitution}
     />
   );
 }
@@ -85,6 +88,23 @@ async function EmailSettings() {
         label="Mail me when markets I hold or follow resolve"
       />
     </>
+  );
+}
+
+/** Whether the ranking shows the account's institution (#370): on by default; none to choose without one. */
+async function RankingSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  if (!account.institution) return null;
+  return (
+    <section>
+      <h2 className="text-xl">Ranking</h2>
+      <AccountSetting
+        field="showInstitution"
+        initial={account.showInstitution}
+        label={`Show ${account.institution} on the ranking`}
+        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden."
+      />
+    </section>
   );
 }
 

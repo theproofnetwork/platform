@@ -7,13 +7,13 @@ export const RANKING_SORTS = ['netWorth', 'realised', 'winRate', 'volume', 'open
 export type RankingSort = (typeof RANKING_SORTS)[number];
 
 /**
- * An institution is public only once more than this many confirmed accounts are from it (#343): with fewer, it says
- * too much about who they are. Until then its accounts show only their name and handle, and it has no board.
+ * The institution the team's own accounts are invited with (#299): they run the site, so they aren't listed on the
+ * ranking or on any board, though they may trade, and each still sees its own row.
  */
-export const INSTITUTION_SHOWN_ABOVE = 5;
+export const TEAM_INSTITUTION = 'qedmarket';
 
-/** What a hidden institution's placeholder says on hover (#343). */
-export const INSTITUTION_HIDDEN_TEXT = `Hidden until more than ${INSTITUTION_SHOWN_ABOVE} people from it sign up`;
+/** What a hidden institution's placeholder says on hover (#370): the person chose not to show it. */
+export const INSTITUTION_HIDDEN_TEXT = 'Hidden by its owner';
 
 export function isRankingSort(v: unknown): v is RankingSort {
   return typeof v === 'string' && (RANKING_SORTS as readonly string[]).includes(v);
