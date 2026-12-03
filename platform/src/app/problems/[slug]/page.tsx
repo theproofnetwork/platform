@@ -13,7 +13,7 @@ import { cardsFor } from '@/server/cards';
 import { ProblemSkeleton } from '@/components/Skeleton';
 import { pageUrl } from '@/server/site';
 import { highlightedStatements } from '@/server/statements';
-import type { SubmissionJson } from '@/lib/submissions';
+import { MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import {
   accountPositions,
   findProblem,
@@ -193,7 +193,9 @@ async function ProblemContent({
     viewerRead.then((v) => listSubmissions({ problemId: found.id, status: 'passed', limit: 100 }, readerOf(v))),
     // The viewer's own submissions on it (#78), for the list under their positions.
     viewerRead.then((v) =>
-      v?.account ? listSubmissions({ problemId: found.id, accountId: v.account.id, limit: 50 }, readerOf(v)) : null,
+      v?.account
+        ? listSubmissions({ problemId: found.id, accountId: v.account.id, limit: MY_SUBMISSIONS_SHOWN }, readerOf(v))
+        : null,
     ),
   ]);
   const account = viewer?.account ?? null;

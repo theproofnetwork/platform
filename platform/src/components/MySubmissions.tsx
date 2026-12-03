@@ -1,10 +1,11 @@
 import Link from 'next/link';
 import { ExactTime } from '@/components/ExactTime';
-import { ScrollArea, Table, TableBody, Td, Th, Tip } from '@/components/ui';
+import { cn, ScrollArea, Table, TableBody, Td, Th, Tip } from '@/components/ui';
 import { day } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { submissionPath } from '@/lib/paths';
 import { shortId } from '@/lib/problem-numbers';
+import { currentStepText } from '@/lib/run-progress';
 import {
   isExport,
   isPending,
@@ -21,8 +22,8 @@ export type MySubmission = SubmissionJson & { problem?: { number: number; slug: 
 
 /**
  * The viewer's own submissions (#78), newest first: when (to its page), the problem with `showProblem`, the commit
- * and the status, a pending one first in ink. On the portfolio and on a problem's page, so a person can follow
- * their proofs while they wait for a verdict.
+ * and the status (also to its page), a pending one in ink with the step its run is at (#301). On the portfolio and on
+ * a problem's page, so a person can follow their proofs while they wait for a verdict.
  */
 export function MySubmissions({ items, showProblem = false }: { items: MySubmission[]; showProblem?: boolean }) {
   return (
@@ -39,11 +40,13 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
         <TableBody>
           {items.map((s) => {
             const git = isExport(s.locator) ? null : s.locator.git;
+            // While it waits: the step its run is at (#301). The status links to its page, which has all the steps.
+            const step = isPending(s.status) && s.status !== 'stalled' ? currentStepText(s.progress) : null;
             const status = (
-              <span className={statusClass(s.status)}>
-                {STATUS_LABEL[s.status]}
+              <Link href={submissionPath(s.id)} className={cn(statusClass(s.status), 'hover:underline')}>
+                {step ?? STATUS_LABEL[s.status]}
                 {s.reason && !isPending(s.status) && <span className="text-faint"> ({s.reason})</span>}
-              </span>
+              </Link>
             );
             return (
               <tr key={s.id}>
@@ -81,13 +84,7 @@ export function MySubmissions({ items, showProblem = false }: { items: MySubmiss
                   )}
                 </Td>
                 <Td className="pl-4">
-                  {s.message && !isPending(s.status) ? (
-                    <Tip content={s.message}>
-                      <span tabIndex={0}>{status}</span>
-                    </Tip>
-                  ) : (
-                    status
-                  )}
+                  {s.message && !isPending(s.status) ? <Tip content={s.message}>{status}</Tip> : status}
                 </Td>
               </tr>
             );

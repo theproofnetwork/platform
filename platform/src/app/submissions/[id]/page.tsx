@@ -27,6 +27,7 @@ import { findSubmission, marketsOnPair, readerOf } from '@/server/views';
 import { MarketContract } from '@/app/problems/[slug]/MarketContract';
 import { OperatorActions } from './OperatorActions';
 import { RefreshWhile } from './RefreshWhile';
+import { RunSteps } from './RunSteps';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,8 +58,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  * A submission's own page, its permalink (issue #68): what was submitted, by
  * whom and when, its status or verdict, and the markets it counts for.
  * `GET /api/v1/submissions/{id}` is the same, and its evidence is linked.
- * Reloads itself while the submission waits for a verdict. Until it passes,
- * only its submitter and admins see it; to anyone else it is not found.
+ * Reloads itself while the submission waits for a verdict, and shows its
+ * run's steps meanwhile (#301). Until it passes, only its submitter and
+ * admins see it; to anyone else it is not found.
  */
 export default async function SubmissionPage({ params, searchParams }: Props) {
   const s = await find(params);
@@ -226,6 +228,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           />
         )}
       </Panel>
+      {s.progress && <RunSteps progress={s.progress} />}
       {operator && <OperatorActions id={s.id} />}
 
       <div className="mt-6 font-sans text-sm">

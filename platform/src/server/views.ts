@@ -75,6 +75,8 @@ import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
+import { progressOf } from './progress';
+import type { RunProgress } from '@/lib/run-progress';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -1858,8 +1860,11 @@ function publicSubmission(): SQL {
     where solved.resolved_submission_id = ${submissions.id}))`;
 }
 
-/** A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`). */
-export function presentSubmission(s: Submission, handle: string, v: Verifier) {
+/**
+ * A submission as `GET /submissions/{id}` shows it, to a reader allowed to see it (`visibleSubmissions`), with the
+ * progress of its run while it waits for a verdict (`progressOf`, #301).
+ */
+export function presentSubmission(s: Submission, handle: string, v: Verifier, progress: RunProgress | null = null) {
   return {
     id: s.id,
     url: pageUrl(submissionPath(s.id)),
@@ -1884,6 +1889,7 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier) {
     countsAt: s.countsAt,
     decidedAt: s.decidedAt,
     held: s.heldAt !== null,
+    progress,
   };
 }
 
@@ -1902,7 +1908,9 @@ export async function findSubmission(
     .innerJoin(accounts, eq(accounts.id, submissions.accountId))
     .innerJoin(verifiers, eq(verifiers.id, submissions.verifierId))
     .where(and(eq(submissions.id, id), visibleSubmissions(reader)));
-  return row ? presentSubmission(row.submission, row.handle, row.verifier) : null;
+  if (!row) return null;
+  const progress = await progressOf([row.submission], database);
+  return presentSubmission(row.submission, row.handle, row.verifier, progress.get(row.submission.id) ?? null);
 }
 
 /**
@@ -1971,10 +1979,14 @@ export async function listSubmissions(
     )
     .orderBy(desc(submissions.createdAt), desc(submissions.id))
     .limit(q.limit + 1);
+  const progress = await progressOf(
+    rows.slice(0, q.limit).map((r) => r.submission),
+    database,
+  );
   return page(
     rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.submission.id })),
     q.limit,
-    (r) => presentSubmission(r.submission, r.handle, r.verifier),
+    (r) => presentSubmission(r.submission, r.handle, r.verifier, progress.get(r.submission.id) ?? null),
   );
 }
 

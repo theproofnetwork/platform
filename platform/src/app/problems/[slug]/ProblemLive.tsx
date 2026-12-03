@@ -2,7 +2,7 @@
 
 import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
-import { isPending, type SubmissionJson } from '@/lib/submissions';
+import { isPending, MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
 import { Plus, UserRound } from 'lucide-react';
 import Link from 'next/link';
@@ -191,6 +191,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
   const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
+  // A proof of theirs waits for a verdict: the poll reads their submissions too, for the step its run is at (#301).
+  const waiting = useRef(initial.viewer.submissions.some((s) => isPending(s.status)));
 
   const refresh = useCallback(async () => {
     try {
@@ -202,14 +204,22 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       setFills((f) => ({ ...f, ...Object.fromEntries(live.map((m, i) => [m.id, tapes[i]])) }));
       if (initial.viewer.signedIn) {
         const ids = new Set(p.markets.map((m) => m.id));
-        const [me, pos] = await Promise.all([
+        const [me, pos, mine] = await Promise.all([
           json<{ balanceMicro: string }>('/api/v1/me', 'same-origin'),
           json<{ items: PositionJson[] }>('/api/v1/me/positions', 'same-origin'),
+          waiting.current
+            ? json<{ items: SubmissionJson[] }>(
+                `/api/v1/me/submissions?problemId=${problemId}&limit=${MY_SUBMISSIONS_SHOWN}`,
+                'same-origin',
+              )
+            : null,
         ]);
+        if (mine) waiting.current = mine.items.some((s) => isPending(s.status));
         setViewer((v) => ({
           ...v,
           balanceMicro: me.balanceMicro,
           positions: pos.items.filter((x) => ids.has(x.marketId)),
+          ...(mine && { submissions: mine.items }),
         }));
       }
     } catch {

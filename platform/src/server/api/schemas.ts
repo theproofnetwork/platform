@@ -11,6 +11,7 @@ import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
+import { STEP_STATUSES } from '@/lib/run-progress';
 import { RunResult } from '@/lib/runner';
 import { MAX_TAGS, TAG_MAX_LENGTH } from '@/lib/tags';
 import { TOKEN_NAME_MAX } from '@/lib/token-name';
@@ -942,6 +943,29 @@ export const ExportUpload = z
   })
   .meta({ id: 'ExportUpload' });
 
+const StepProgress = z
+  .object({
+    name: z.string().meta({ description: 'The step’s name in the verifier’s manifest, or the name of a fetch.' }),
+    status: z.enum(STEP_STATUSES).meta({
+      description:
+        '`done`: it ran and exited 0 (a check that rejects is done too). `failed`: it ran and ended otherwise. `running`: a machine has its group now; a group’s steps run together and report at its end, so all of them are `running`. `queued`: its group waits for a machine. `waiting`: its group waits for earlier ones. `stalled`: it failed on our side too often. `skipped`: the run ended without it.',
+    }),
+    done: z.number().int().meta({ description: 'How many of its items ended, done or failed.' }),
+    total: z.number().int().nullable().meta({
+      description: 'How many items it has: 1, or the length of a fan-out’s list; null while that list isn’t made yet.',
+    }),
+  })
+  .meta({ id: 'StepProgress' });
+
+const RunProgress = z
+  .object({ steps: z.array(StepProgress).meta({ description: 'The entry point’s steps, in the manifest’s order.' }) })
+  .nullable()
+  .meta({
+    id: 'RunProgress',
+    description:
+      'How far its run is, while it waits for a verdict (`queued`, `verifying` or `stalled`): which steps are done, running, queued or still to come (issue #301). Null before it has a run (being copied, held) and once it is decided; the evidence then tells what ran. Seen by whoever sees the submission: its submitter and admins, as it isn’t public before it passes.',
+  });
+
 export const Submission = z
   .object({
     id: Id,
@@ -969,6 +993,7 @@ export const Submission = z
       description:
         'Stored but not yet run, because every open market it counts for is paused. It runs once one is resumed. Ends as `couldnt_finish` (`market_voided`) if they are all voided instead.',
     }),
+    progress: RunProgress,
   })
   .meta({ id: 'Submission' });
 
@@ -977,6 +1002,11 @@ export const SubmissionList = z
   .meta({ id: 'SubmissionList' });
 
 export const SubmissionListQuery = PageQuery.extend({ status: SubmissionStatus.optional() });
+
+/** `GET /me/submissions`: also those on one problem only, as its page lists them (#301). */
+export const MySubmissionsQuery = SubmissionListQuery.extend({
+  problemId: Id.optional().meta({ description: 'Only those on this problem’s markets (its id).' }),
+});
 
 export const Evidence = z
   .object({

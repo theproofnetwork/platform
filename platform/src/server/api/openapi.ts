@@ -643,7 +643,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'A submission',
       description:
-        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist.',
+        'Public once it has `passed`. Until then, and if it ends otherwise, only its submitter and admins see it; to anyone else it is a 404, as if it didn’t exist. While it waits for a verdict, `progress` shows its run’s steps: which are done, running, queued or still to come. Its page reloads every 10 seconds meanwhile; poll no more often than that.',
       request: { params: idParam },
       ok: { status: 200, schema: S.Submission, description: 'The submission.' },
       errors: { 404: 'not_found' },
@@ -1077,8 +1077,10 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/me/submissions',
       tags: ['me'],
       summary: 'Your submissions',
+      description:
+        'Every submission of yours, in any status, with the progress of the run of each that waits for a verdict (`progress`). `problemId` keeps those on one problem’s markets, as its page lists them.',
       scope: 'read',
-      request: { query: S.PageQuery },
+      request: { query: S.MySubmissionsQuery },
       ok: { status: 200, schema: S.SubmissionList, description: 'Newest first.' },
     }),
   );
