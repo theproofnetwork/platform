@@ -7,7 +7,7 @@ import {
   challengeForecasts,
   openMarkets,
   priceChange,
-  shiftArrow,
+  shiftLabel,
   totalVolumeMicro,
   type CardJson,
   type CardMarket,
@@ -202,7 +202,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
 
 /**
  * A problem with several open markets (issue #77): the expected solve date 𝔼
- * from all of them and how it moved in a day (in days; later is ▼ red, as the prices behind it sank), the
+ * from all of them and how it moved in a day (in days, signed, in no colour: a later date is not a falling price), the
  * verifier, the total volume; `wide` and `large` add the prediction plot. In
  * `narrow`, without a forecast, the next market and its price stand in.
  */
@@ -229,14 +229,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
         }
       >
         <span className="font-mono text-[15px] whitespace-nowrap">
-          {shift ? (
-            <>
-              <Arrow up={shiftArrow(shift) === 'up'} />
-              {Math.abs(shift)}d
-            </>
-          ) : (
-            <span className="text-faint">±0d</span>
-          )}
+          {shift ? shiftLabel(shift) : <span className="text-faint">{shiftLabel(0)}</span>}
         </span>
       </CardTip>
     ) : (

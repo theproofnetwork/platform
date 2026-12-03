@@ -4,7 +4,7 @@ import {
   cardVerifier,
   challengeForecasts,
   priceChange,
-  shiftArrow,
+  shiftLabel,
   totalVolumeMicro,
   verifierShortName,
   type CardJson,
@@ -68,10 +68,10 @@ describe('I77-AC5: the market and challenge cards', () => {
     expect(expectedShiftDays(now, dayAgo)!).toBeGreaterThan(0);
   });
 
-  it('𝔼 moving later shows ▼ red (the prices sank), earlier ▲ green', () => {
-    expect(shiftArrow(5)).toBe('down');
-    expect(shiftArrow(-3)).toBe('up');
-    expect(shiftArrow(0)).toBeNull();
+  it('𝔼 moving shows as signed days, with no arrow', () => {
+    expect(shiftLabel(5)).toBe('+5d');
+    expect(shiftLabel(-3)).toBe('−3d');
+    expect(shiftLabel(0)).toBe('±0d');
   });
 
   it('the market card shows a price change of half a point or more, and none for a market never traded', () => {

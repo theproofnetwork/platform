@@ -120,10 +120,10 @@ export function cardVerifier(v: {
 }
 
 /**
- * How a challenge card shows 𝔼's move (`shift` days, later positive): later is
- * ▼ red, since a later expected solve date means the prices sank; earlier ▲
- * green (the user, on #77).
+ * How a challenge card shows 𝔼's move (`shift` days, later positive): signed
+ * days, `+3d`, `−3d` or `±0d`, with no arrow and no colour. A red ▼ on every
+ * card read as all markets falling.
  */
-export function shiftArrow(shift: number): 'up' | 'down' | null {
-  return shift > 0 ? 'down' : shift < 0 ? 'up' : null;
+export function shiftLabel(shift: number): string {
+  return shift > 0 ? `+${shift}d` : shift < 0 ? `−${-shift}d` : '±0d';
 }
