@@ -393,9 +393,15 @@ export const verifiers = pgTable(
      * `lib/verifier-versions.ts`). Declared at registration, never changed after.
      */
     versions: jsonb('versions').$type<Record<string, string>>().notNull().default({}),
+    /**
+     * An earlier verifier whose archives its jobs may start from, read-only (issue #41): set by an admin at
+     * registration, never changed after. Only sensible for the same repository and toolchain, which the admin decides.
+     */
+    reusesArchivesOf: uuid('reuses_archives_of').references((): AnyPgColumn => verifiers.id, { onDelete: 'set null' }),
   },
   (t) => [
     uniqueIndex('verifiers_slug_key').on(t.slug),
+    check('verifiers_reuses_other', sql`${t.reusesArchivesOf} <> ${t.id}`),
     check('verifiers_manifest_object', sql`jsonb_typeof(${t.manifest}) = 'object'`),
     check('verifiers_versions_object', sql`jsonb_typeof(${t.versions}) = 'object'`),
     uniqueIndex('verifiers_locator_key').on(t.repoUrl, t.commit, t.folder),

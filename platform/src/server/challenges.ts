@@ -167,6 +167,8 @@ export interface CreateVerifierInput {
   official?: boolean;
   /** What it checks with at its commit (issue #79), already validated (`VerifierVersions`). */
   versions?: Record<string, string>;
+  /** An earlier verifier whose archives it reuses, read-only (issue #41). Who may, the route checks: admins. */
+  reusesArchivesOf?: string;
 }
 
 /** Register a verifier. Who may, the route checks (`requireAuthor`). */
@@ -177,6 +179,13 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
   if (refused) throw new ApiError(400, 'validation_error', refused);
   if (images.length > MAX_IMAGES || JSON.stringify(input.manifest).length > MAX_MANIFEST) {
     throw new ApiError(400, 'validation_error', `at most ${MAX_IMAGES} images and ${MAX_MANIFEST} characters`);
+  }
+  if (input.reusesArchivesOf) {
+    const [earlier] = await database
+      .select({ id: verifiers.id })
+      .from(verifiers)
+      .where(eq(verifiers.id, input.reusesArchivesOf));
+    if (!earlier) throw new ApiError(400, 'validation_error', 'reusesArchivesOf: no such verifier');
   }
   try {
     const verifier = await withFreeSlug(input.slug ?? slugify(input.name, 'verifier'), !!input.slug, async (slug) => {
@@ -195,6 +204,7 @@ export async function createVerifier(input: CreateVerifierInput, database: Db = 
           createdBy: input.createdBy,
           official: input.official ?? false,
           versions: input.versions ?? {},
+          reusesArchivesOf: input.reusesArchivesOf ?? null,
         })
         .returning();
       return row;

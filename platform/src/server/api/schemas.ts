@@ -254,6 +254,10 @@ export const Verifier = z
       description:
         'What it checks with at its pinned commit, by tool, e.g. `{"lean": "v4.34.0-rc2"}`, as its registrant declared it. Never changes. Empty when none was declared.',
     }),
+    reusesArchivesOf: Id.nullable().meta({
+      description:
+        'The earlier verifier whose archives (dependencies it compiled) its jobs start from, read-only, when they have none of their own yet: what they add is kept apart. Chosen by an admin at registration; null for none.',
+    }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Verifier' });
@@ -343,6 +347,10 @@ export const CreateVerifierRequest = z
     }),
     versions: VerifierVersions.optional().meta({
       description: `What it checks with at the pinned commit, by tool, e.g. \`{"lean": "v4.34.0-rc2"}\`: at most ${MAX_VERSIONS}, names lower case \`a-z0-9-\`, versions only letters, digits and \`.-+_\` (at most 40). Shown on its card and page; it can't be changed later, so it must be what the commit uses.`,
+    }),
+    reusesArchivesOf: Id.optional().meta({
+      description:
+        "Admins only: the id of an earlier verifier whose archives its jobs start from, read-only, when they have none of their own yet (e.g. a new release of the same verifier, so it doesn't compile Mathlib again). Only for the same repository and toolchain, which the admin is responsible for; it can't be changed later.",
     }),
   })
   .meta({ id: 'CreateVerifierRequest' });

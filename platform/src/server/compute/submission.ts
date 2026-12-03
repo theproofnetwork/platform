@@ -5,6 +5,7 @@ import { VERIFY, VERIFY_EXPORT, type Manifest } from '@/lib/contract';
 import { exportKey } from '@/lib/exports';
 import type { Executor, Tx } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
+import { reusedArchives } from './archive';
 import { challengeInput, checkedInputs, describeChallenge } from './challenge';
 import { reserveSlice } from './quota';
 import { startRun } from './queue';
@@ -36,6 +37,7 @@ export async function runSubmission(
       ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
     },
     resources: {},
+    reuses: await reusedArchives(tx, submission.verifierId),
   };
   const run = {
     accountId: submission.accountId,
@@ -74,6 +76,7 @@ async function runExport(
     // Only what it reads.
     inputs: Object.fromEntries(Object.entries(given).filter(([name]) => entry.inputs.includes(name))),
     resources: {},
+    reuses: await reusedArchives(tx, submission.verifierId),
   };
   const run = {
     accountId: submission.accountId,

@@ -19,7 +19,20 @@ import { AGAIN, atLeast, fetchGroup, heldOf, type Resources, type StepReport } f
 import { baseGroup, plan, type Plan, type PlannedStep } from '@/lib/contract/expand';
 import { decide, nextGroups, problem, rejection } from '@/lib/contract/verdict';
 import type { Db, Executor, Tx } from '../ledger';
-import { archiveKey, archiveOf, groupKey, growArchive, isShared, keepResults, resultsOf } from './archive';
+import {
+  archiveKey,
+  archiveOf,
+  groupKey,
+  growArchive,
+  homeOf,
+  isShared,
+  keepResults,
+  resultsOf,
+  reusedKey,
+  startOf,
+  type Archive,
+  type Reused,
+} from './archive';
 import { copyAgain, digestOf } from './images';
 import { isolated } from './isolated';
 import { askAll, settled } from './sources';
@@ -280,6 +293,8 @@ export interface Leased {
   job: Job & { paidUntil: Date };
   run: Run;
   reports: StepReport[];
+  /** What its archive starts from: its own key's, or an earlier verifier's (issue #41, `archive_base`). */
+  archive?: Archive;
 }
 
 /**
@@ -431,14 +446,16 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     return 'next' as const;
   }
   const paidUntil = new Date(now.getTime() + SLICE_MS);
-  const [archive] = job.archiveKey
-    ? await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, job.archiveKey)).returning()
-    : [];
+  const archive = job.archiveKey ? await startOf(tx, job.archiveKey, reusedKeyOf(run, job, earlier)) : undefined;
+  // An earlier verifier's is only read (issue #41).
+  if (archive?.key === job.archiveKey)
+    await tx.update(archives).set({ usedAt: now }).where(eq(archives.key, archive.key));
   const [leased] = await tx
     .update(jobs)
     .set({
       status: 'leased',
       archiveFrom: archive?.sha256 ?? null,
+      archiveBase: archive && homeOf(archive) !== job.archiveKey ? homeOf(archive) : null,
       nodeId,
       startedAt: now,
       leaseNo: job.leaseNo + 1,
@@ -451,7 +468,18 @@ async function take(tx: Tx, run: Run, job: Job, nodeId: string, now: Date): Prom
     })
     .where(eq(jobs.id, job.id))
     .returning();
-  return { job: { ...leased, paidUntil }, run, reports: earlier };
+  return { job: { ...leased, paidUntil }, run, reports: earlier, archive };
+}
+
+/** The key a job's archive has under the earlier verifier whose archives its run reuses (issue #41), if any. */
+function reusedKeyOf(run: Run, job: Job, reports: StepReport[]): string | null {
+  const step = planOf(run, reports).steps.find((s) => s.group === job.group && s.outputs.some((o) => o.grows));
+  return step ? reusedKey(run, step, reports) : null;
+}
+
+/** How a job started from another key's archive, for `growArchive`. */
+function reusedBy(job: Job, checked: boolean): Reused | undefined {
+  return job.archiveBase ? { base: job.archiveBase, checked } : undefined;
 }
 
 /**
@@ -528,6 +556,8 @@ async function wholeArchive(
   // Saved half way once, it isn't any more.
   const complete = archive.complete || isShared(step);
   await tx.update(archives).set({ usedAt: now, complete }).where(eq(archives.key, archive.key));
+  // Where later steps read it, if its object is another key's (issue #41).
+  await tx.update(jobs).set({ archiveFrom: archive.sha256, archiveBase: archive.base }).where(eq(jobs.id, job.id));
   const output = { name: step.outputs[0].name, sha256: archive.sha256, bytes: Number(archive.bytes), has: [] };
   return { step: step.name, end: { kind: 'exited', code: 0 }, outputs: [output] };
 }
@@ -635,7 +665,9 @@ export async function report(
     const stopped = reports.find((r) => r.end.kind === 'limit' && r.end.limit === 'quota');
     if (stopped) {
       const part = partOf(stopped);
-      if (part && job.archiveKey) await growArchive(tx, job.archiveKey, job.archiveFrom, part, now, false);
+      if (part && job.archiveKey) {
+        await growArchive(tx, job.archiveKey, job.archiveFrom, part, now, false, reusedBy(job, false));
+      }
       await countFailures(tx, job, false, now);
       await tx
         .update(jobs)
@@ -653,7 +685,7 @@ export async function report(
       job.leaseNo <= MAX_HALVES &&
       halfBytes <= MAX_RUN_ARCHIVE_BYTES
     ) {
-      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false);
+      await growArchive(tx, job.archiveKey, job.archiveFrom, half, now, false, reusedBy(job, false));
       await countFailures(tx, job, true, now);
       await tx
         .update(jobs)
@@ -682,7 +714,8 @@ export async function report(
       const step = entry.steps.find((s) => s.name === r.step);
       if (grown && step && job.archiveKey) {
         const hasAll = step.item?.wants.every((w) => grown.has?.includes(w)) ?? false;
-        await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now, isShared(step) && ranWell(r) && hasAll);
+        const complete = isShared(step) && ranWell(r) && hasAll;
+        await growArchive(tx, job.archiveKey, job.archiveFrom, grown, now, complete, reusedBy(job, ranWell(r)));
       }
       // What an archive has is kept with the archive.
       const kept = { ...r, outputs: r.outputs.map((o) => (o.has ? { ...o, has: [] } : o)) };
