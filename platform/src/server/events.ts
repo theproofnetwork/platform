@@ -38,6 +38,8 @@ export type EventKind =
   | 'verifier.created'
   | 'verifier.official'
   | 'verifier.replaced'
+  | 'verifier.deprecated'
+  | 'verifier.undeprecated'
   | 'submission.created'
   | 'submission.decided'
   | 'comment.posted'

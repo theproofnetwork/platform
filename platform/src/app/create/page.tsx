@@ -61,11 +61,13 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
   const viewer = await viewerFromHeaders(await headers());
   const account = viewer?.account ?? null;
 
+  // A deprecated verifier takes no new challenges or markets (issue #154): it isn't offered.
   const listed = (await listVerifiers()).items;
-  const ready = listed.filter((v) => v.state === 'ready');
+  const current = listed.filter((v) => !v.deprecated);
+  const ready = current.filter((v) => v.state === 'ready');
   // Ready ones, and those being prepared, which take markets in a few minutes.
   const usable = pickOrder(
-    listed.filter(
+    current.filter(
       (v): v is typeof v & { state: 'ready' | 'preparing' } => v.state === 'ready' || v.state === 'preparing',
     ),
   );
@@ -95,6 +97,7 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
         title: m.challenge.title,
         verifier: m.verifier.name,
         ready: ready.some((v) => v.id === m.verifier.id),
+        deprecated: listed.some((v) => v.id === m.verifier.id && v.deprecated),
         checks: await checks(m.verifier.id),
         dues: [],
       };

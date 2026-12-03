@@ -253,13 +253,25 @@ export const Verifier = z
       description:
         'What it checks with at its pinned commit, by tool, e.g. `{"lean": "v4.34.0-rc2"}`, as its registrant declared it. Never changes. Empty when none was declared.',
     }),
+    deprecated: z
+      .object({
+        at: Timestamp,
+        reason: z.string().nullable(),
+        successorId: Id.nullable().meta({ description: 'The verifier to use instead (`GET /verifiers/{id}`).' }),
+      })
+      .nullable()
+      .meta({
+        description:
+          'Added 2026-12-03 (issue #154). Deprecated by an admin, usually for a newer version: it takes no new challenges and no new markets (`verifier_deprecated`), but its markets go on as before, trading, taking submissions and resolving. `null` when not deprecated.',
+      }),
     createdAt: Timestamp,
   })
   .meta({ id: 'Verifier' });
 
 export const VerifierDetail = Verifier.extend({
   state: z.enum(['ready', 'preparing', 'failed', 'blocked']).meta({
-    description: 'Only a `ready` verifier takes new markets. `preparing`: its images are being copied.',
+    description:
+      'Only a `ready` verifier takes new markets, and only while it isn’t `deprecated`. `preparing`: its images are being copied.',
   }),
   stateReason: z.string().nullable(),
   parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
@@ -310,6 +322,26 @@ export const BlockVerifierRequest = z
       }),
   })
   .meta({ id: 'BlockVerifierRequest' });
+
+export const DeprecateVerifierRequest = z
+  .object({
+    deprecated: z.boolean().meta({ description: '`true` deprecates it; `false` undoes a deprecation.' }),
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .optional()
+      .meta({ description: 'Why, shown with it. Only with `deprecated: true`.' }),
+    successor: Ref.nullable().optional().meta({
+      description:
+        'The verifier to use instead, by id or slug: usually its newer version. Not itself, nor a deprecated one. Only with `deprecated: true`.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'DeprecateVerifierRequest' });
 
 export const ChallengeBlock = z
   .object({

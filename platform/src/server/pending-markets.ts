@@ -21,6 +21,7 @@ import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
 import { sendMail } from './mail';
+import { requireCurrent } from './verifier-deprecation';
 import { pageUrl, siteOrigin } from './site';
 
 /**
@@ -60,6 +61,7 @@ export async function askForMarket(
   if (!(input.dueAt.getTime() > now.getTime())) {
     throw new EngineError('invalid_due_date', 'the due date must be in the future');
   }
+  await requireCurrent(database, input.verifier.id);
   await requireUnsolved(database, input.challenge.id, input.verifier.id);
   const [existing] = await database
     .select({ id: markets.id })
@@ -188,6 +190,15 @@ async function settleOne(row: PendingMarket, database: Db, now: Date): Promise<D
   }
   if (verifier.blockedReason) {
     return fail(row, 'verifier_unusable', `the verifier was blocked: ${verifier.blockedReason}`, database, now);
+  }
+  // Deprecated before it opened: it isn't opened, as a new market wouldn't be (issue #154).
+  if (verifier.deprecatedAt) {
+    try {
+      await requireCurrent(database, verifier.id);
+    } catch (err) {
+      if (err instanceof EngineError) return fail(row, err.code, err.message, database, now);
+      throw err;
+    }
   }
   // Asked for before its creator was banned (issue #80): a banned account opens no markets.
   const [creator] = await database

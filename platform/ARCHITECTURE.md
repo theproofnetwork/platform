@@ -79,6 +79,26 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
 
+### Deprecated, not blocked, when a new version comes (issue #154)
+
+An admin deprecates a verifier (`PUT /api/v1/verifiers/{id}/deprecate`, `server/verifier-deprecation.ts`), usually
+naming the newer version that replaces it (`successor_id`). A deprecated verifier takes no new challenges and no new
+markets (`verifier_deprecated`); everything already on it goes on as before: its markets trade, take submissions and
+resolve, and nothing is paused. That is the difference from a block (#16), which pauses all its markets: a market's
+verifier is part of what was traded, so a newer release doesn't take over old markets, it only takes the new ones.
+
+- The refusal (`requireCurrent`) sits where something new is made: in `createChallenge` (even one that exists
+  already), in `createMarket`, so no path around the API opens a market, and in `POST /markets` before a pending
+  market is asked for.
+- A pending market that hasn't opened when its verifier is deprecated fails (`verifier_deprecated`) instead of
+  opening, as a blocked verifier's does: opening it is making a new market. Its creator is mailed and charged nothing.
+- The columns are `deprecated_at`, `deprecated_by`, `deprecated_reason` and `successor_id`. Deprecating again keeps
+  the first time and admin and changes only the reason and the successor; undoing it clears all four. Each change
+  is an event (`verifier.deprecated`, `verifier.undeprecated`) with the admin, and a JSON line in the logs. The API
+  shows `deprecated` (when, why, the successor) on every verifier, but not who.
+- It is not a `state`: `state` says whether the verifier can run (copied images, not blocked), which submissions
+  to its markets still need. The create flow offers only verifiers that are `ready` and not deprecated.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

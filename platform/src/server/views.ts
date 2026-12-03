@@ -75,6 +75,7 @@ import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
+import { presentDeprecation } from './verifier-deprecation';
 
 /**
  * Read models for the API and the pages. Reads only: every write goes through
@@ -213,6 +214,7 @@ export function presentVerifier(v: Verifier) {
     },
     official: v.official,
     versions: cleanVersions(v.versions),
+    deprecated: presentDeprecation(v),
     createdAt: v.createdAt,
   };
 }

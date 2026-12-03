@@ -18,6 +18,7 @@ import type { Db } from './ledger';
 import { insertChallengeLinks, linkedProblems } from './links';
 import { siteOrigin } from './site';
 import { snapshot } from './snapshots';
+import { requireCurrent } from './verifier-deprecation';
 
 /**
  * Challenges and verifiers: immutable locators with a human name. A new
@@ -82,6 +83,8 @@ export async function createChallenge(
   const git = parsed.data.git && canonical(parsed.data.git);
   const [verifier] = await database.select().from(verifiers).where(eq(verifiers.id, input.verifierId));
   if (!verifier) throw new ApiError(404, 'not_found', 'no such verifier');
+  // Not even an existing one: a deprecated verifier takes no new challenges, and no markets on old ones (#154).
+  await requireCurrent(database, verifier.id);
   const { source, fields } = parametersOf(verifier).challenge;
   if (source === 'required' && !git)
     throw new ApiError(400, 'validation_error', 'git: the verifier needs a repository');
