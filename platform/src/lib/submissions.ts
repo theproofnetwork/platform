@@ -1,5 +1,6 @@
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import type { Fields, Values } from './contract/parameters';
+import type { RunProgress } from './run-progress';
 import type { SubmissionStatus } from './submission-summary';
 
 /**
@@ -11,6 +12,9 @@ import type { SubmissionStatus } from './submission-summary';
 
 /** Submissions per page of a problem's table. */
 export const SUBMISSIONS_PAGE = 50;
+
+/** The viewer's own submissions a problem's page lists (#78), and reads again while one waits (#301). */
+export const MY_SUBMISSIONS_SHOWN = 50;
 
 /**
  * How long after a `couldnt_finish` its author may submit the same code again, also past the due
@@ -72,6 +76,8 @@ export interface SubmissionJson {
   decidedAt: string | null;
   /** Not run yet: every open market it counts for is paused by an admin (issue #16). */
   held?: boolean;
+  /** Its run's steps while it waits for a verdict (#301); null before it has a run and once it is decided. */
+  progress?: RunProgress | null;
 }
 
 /** What a held submission waits for, to a person. */

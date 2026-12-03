@@ -900,7 +900,7 @@ export const getMySettlements = route(async (req) => {
 
 export const getMySubmissions = route(async (req) => {
   const principal = await requireAuth(req, 'read');
-  const q = parseQuery(req, S.SubmissionListQuery);
+  const q = parseQuery(req, S.MySubmissionsQuery);
   const page = await views.listSubmissions({ ...q, accountId: principal.account.id }, views.readerOf(principal));
   return respond(S.SubmissionList, page, { principal });
 });
