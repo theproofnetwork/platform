@@ -33,7 +33,7 @@ import {
 } from '@/components/ui';
 import { hrefWith, joinWords } from '@/lib/filters';
 import { shares } from '@/lib/format';
-import { problemPath } from '@/lib/links';
+import { problemPath, REPOSITORY_URL } from '@/lib/links';
 import { createPath } from '@/lib/paths';
 import { asTextNote, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
@@ -834,9 +834,6 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
     </>
   );
 }
-
-/** The platform's source; private until launch, so the link 404s for visitors until then. */
-const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
 
 /** The strip under the headline: the institutions traders are from, the ranking's boards (#239). */
 async function Institutions() {
