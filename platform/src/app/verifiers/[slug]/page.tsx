@@ -43,6 +43,11 @@ export default async function VerifierPage({ params }: Props) {
   const tree = `${v.locator.git.repoUrl}/tree/${v.locator.git.commit}/${v.locator.folder}`;
 
   const allMarkets = `/?${new URLSearchParams({ q: verifierMarketsQuery(v.name), status: 'all' })}`;
+  // The verifier to use instead of a deprecated one (issue #154), usually one of its other versions.
+  const successorId = v.deprecated?.successorId;
+  const successor = successorId
+    ? (v.otherVersions.find((o) => o.id === successorId) ?? (await findVerifier(successorId)))
+    : null;
 
   return (
     <main>
@@ -85,7 +90,25 @@ export default async function VerifierPage({ params }: Props) {
       <p className="mt-1 font-mono text-[13px] text-muted">
         {v.name} · {official ? 'official, by qedmarket' : 'third-party'} · {v.state}
         {v.stateReason && `: ${v.stateReason}`}
+        {v.deprecated && ' · deprecated'}
       </p>
+      {v.deprecated && (
+        <Panel className="mt-4 font-sans text-[13px] leading-relaxed">
+          <strong className="font-semibold">Deprecated</strong> since {day(v.deprecated.at)}
+          {v.deprecated.reason && `: ${v.deprecated.reason.replace(/\.$/, '')}`}. It takes no new challenges or markets;
+          its markets go on as before.
+          {successor && (
+            <>
+              {' '}
+              Use{' '}
+              <Link href={verifierPath(successor.slug)} className="text-accent underline">
+                {successor.name} ({successor.slug})
+              </Link>{' '}
+              instead.
+            </>
+          )}
+        </Panel>
+      )}
       {v.description && <p className="mt-4 text-[15px] leading-[1.6]">{v.description}</p>}
 
       <Panel className="mt-6 space-y-3">
@@ -156,7 +179,12 @@ export default async function VerifierPage({ params }: Props) {
                 </span>
                 <span className="flex-1" />
                 <span className="text-muted">
-                  {day(o.createdAt)} · {o.state === 'ready' ? 'takes markets' : o.state}
+                  {day(o.createdAt)} ·{' '}
+                  {o.deprecated && o.state !== 'blocked'
+                    ? 'deprecated'
+                    : o.state === 'ready'
+                      ? 'takes markets'
+                      : o.state}
                 </span>
               </li>
             ))}

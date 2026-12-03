@@ -22,6 +22,7 @@ import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
+import { requireCurrent } from './verifier-deprecation';
 
 /**
  * The engine. **The only module that writes market state** (`markets`,
@@ -196,6 +197,8 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   if (input.verifierId && input.verifierId !== challenge.verifierId) {
     throw new EngineError('invalid_market', 'the challenge is for another verifier');
   }
+  // A deprecated verifier takes no new markets; those on it go on (issue #154).
+  await requireCurrent(database, challenge.verifierId);
   await requireUnsolved(database, challenge.id, challenge.verifierId);
 
   const problemId = input.problemId ?? (await problemForChallenge(challenge, input.creatorId, database)).id;

@@ -54,6 +54,7 @@ import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
+import { setDeprecated } from '@/server/verifier-deprecation';
 import { postComment, react, removeComment } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
@@ -376,18 +377,27 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     // What it checks with at its commit, as the admin declares it (issue #79).
     versions,
   });
-  // An earlier version of it, from the same folder at an older commit, now closed to new markets: the verifier's
-  // page lists it under "Other versions" (#78).
+  // An earlier version of it, from the same folder at an older commit: the verifier's page lists it under "Other
+  // versions" (#78).
   const earlier = await createVerifier({ ...lean('verifier:lean:v4.21', { lean: 'v4.21.0' }), slug: 'lean-v4-21' }, db);
   await db
     .update(verifiers)
-    .set({ createdAt: new Date(Date.now() - 120 * DAY), blockedReason: 'Replaced by a newer version.' })
+    .set({ createdAt: new Date(Date.now() - 120 * DAY) })
     .where(eq(verifiers.id, earlier.id));
   // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
-  return createVerifier(
+  const current = await createVerifier(
     { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
     db,
   );
+  // The earlier one is deprecated for it (issue #154): no new challenges or markets on it.
+  await setDeprecated(
+    earlier.id,
+    { reason: 'Replaced by a newer version.', successorId: current.id },
+    admin.id,
+    db,
+    new Date(Date.now() - 30 * DAY),
+  );
+  return current;
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
