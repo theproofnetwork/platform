@@ -383,6 +383,23 @@ describe('ranking', () => {
       expect(view).toContain(label);
   });
 
+  it('F-354-AC1: volume lists the most traded first; grouped, a problem by all its markets together', async () => {
+    const alice = await personWithToken('alice');
+    const at = async (m: Body, volume: bigint) =>
+      db.update(markets).set({ volumeMicro: volume }).where(eq(markets.id, m.id));
+    const big = await open(alice.token, { title: 'Big' });
+    const small = await open(alice.token, { title: 'Small' });
+    const pair = await open(alice.token, { title: 'Pair' });
+    const pair2 = await open(alice.token, { challenge: pair.challenge.slug, dueInDays: 60 });
+    await at(big, 500_000_000n);
+    await at(small, 10_000_000n);
+    await at(pair, 300_000_000n);
+    await at(pair2, 300_000_000n);
+    expect(titlesOf(await get('/markets?sort=volume&status=all'))).toEqual(['Big', 'Pair', 'Pair', 'Small']);
+    // Grouped: the pair's two markets together (600) outrank Big (500).
+    expect(titlesOf(await get('/markets?sort=volume&status=all&grouped=true'))).toEqual(['Pair', 'Big', 'Small']);
+  });
+
   it('I18-AC12: ending puts the closest to being decided first, active the latest trade or comment', async () => {
     const alice = await personWithToken('alice');
     const in20 = await open(alice.token, { title: 'In 20 days', dueInDays: 20 });

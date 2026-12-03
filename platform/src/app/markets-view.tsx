@@ -70,6 +70,7 @@ const SORT_LABELS: Record<MarketSort, string> = {
   likely: 'Most likely',
   unlikely: 'Least likely',
   resolved: 'Recently resolved',
+  volume: 'Most volume',
 };
 
 /** Markets per page in the main list, and in each section pinned above it. */

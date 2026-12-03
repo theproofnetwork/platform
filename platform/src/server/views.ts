@@ -771,6 +771,8 @@ function sortKeys(sort: MarketSort, terms: string[], hours: number = TRENDING_DA
       ];
     case 'resolved':
       return [{ value: column('resolved_at'), direction: 'desc', perQuestion: 'max' }];
+    case 'volume':
+      return [{ value: column('volume_micro'), direction: 'desc', perQuestion: 'sum' }];
     case 'new':
       return null;
   }
