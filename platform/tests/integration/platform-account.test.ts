@@ -78,7 +78,8 @@ describe('#78: the platform account', () => {
       root: false,
     });
 
+    // The platform's own account isn't on the ranking (#299); the admin account still is, and isn't official.
     const ranked = (await api('GET', '/ranking')).body.items as { handle: string; official: boolean }[];
-    expect(Object.fromEntries(ranked.map((r) => [r.handle, r.official]))).toEqual({ qedmarket: true, root: false });
+    expect(Object.fromEntries(ranked.map((r) => [r.handle, r.official]))).toEqual({ root: false });
   });
 });
