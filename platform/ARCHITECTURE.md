@@ -46,6 +46,17 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   raise it; what it earned and its return were dropped, as they only restated net worth). Every account therefore has a
   profile.
   `showInstitution` is still stored and settable through `PATCH /me`, but nothing reads it.
+- **An institution has a page, a comparison and a rank** (#362: `/institutions`, `/institutions/<name>`,
+  `/institutions/compare?a=&b=`, and `GET /institutions`, `GET /institutions/{name}`). Which institutions exist is
+  `rankedInstitutions()`, the ranking's rule (#343, #370), and every page and API call asks it. One it leaves out is a
+  404, the same as an unknown name, so a page never confirms an institution that isn't shown. The numbers add up every
+  account the ranking counts, those who hide their institution too: they are left out of the list of traders, not of the
+  totals. The gain of an account is its net worth minus what it was given (`profitMicro`), an institution's total is their
+  sum, and its average is the total over its traders; orders compare the exact fractions, so rounding never decides one.
+  The default order is the average, since a total favours the big institutions. Amounts are published to two
+  significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
+  has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
+  queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every

@@ -85,6 +85,8 @@ const ROUTES = [
   'agent/link/answer',
   'ranking',
   'ranking/institutions',
+  'institutions',
+  'institutions/[name]',
   'problems/[id]/forecast',
   'markets/[id]/history',
   'admin/invites',

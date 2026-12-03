@@ -24,9 +24,10 @@ import { indexSearchDocuments } from '@/server/search-index';
  * Refuses to run with NODE_ENV=production unless `--allow-production` is given.
  */
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
+import { user as authUser } from '@/db/auth-schema';
 import {
   accounts,
   invites,
@@ -870,6 +871,41 @@ async function pastTransfer(from: Account, to: Account, amountMicro: bigint, not
  * marked as from a banned account, and its market shows "creator banned".
  */
 /**
+ * Institutions (#362): the made-up traders and the crowd are from three made-up institutions (about one in six from
+ * none), so `/institutions`, an institution's page and the comparison have something to show. An institution is shown
+ * for confirmed accounts (#343), so each gets a confirmed sign-in, as an account made by signing up has. Done last,
+ * after the mail the resolutions queued was dropped, and with their mail off: none of them is a person.
+ */
+const SEED_INSTITUTIONS = ['Example University', 'Sample Institute of Technology', 'Demo College'] as const;
+
+async function seedInstitutions() {
+  const rows = await db
+    .select()
+    .from(accounts)
+    .where(sql`not is_bot and not is_house and not is_platform and not is_admin and user_id is null`)
+    .orderBy(accounts.createdAt, accounts.handle);
+  let n = 0;
+  for (const [i, a] of rows.entries()) {
+    if (i % 6 === 5) continue;
+    const id = randomUUID();
+    await db
+      .insert(authUser)
+      .values({ id, name: a.displayName, email: `${a.handle}@seed.example`, emailVerified: true });
+    await db
+      .update(accounts)
+      .set({
+        userId: id,
+        institution: SEED_INSTITUTIONS[i % SEED_INSTITUTIONS.length],
+        mentionMailOptIn: false,
+        marketMailOptIn: false,
+      })
+      .where(eq(accounts.id, a.id));
+    n++;
+  }
+  return n;
+}
+
+/**
  * Invites (issue #276): the admin let in one address off the institution list, still open, and revoked another.
  * Inserted as `server/invites.ts` would write them, without mailing anyone.
  */
@@ -1646,13 +1682,14 @@ async function main() {
   // The resolutions above queued mail to their holders and followers (issue #94): these are made-up
   // people, so none of it is sent.
   await db.delete(marketMails);
+  const fromInstitutions = await seedInstitutions();
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

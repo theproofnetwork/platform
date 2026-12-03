@@ -11,7 +11,9 @@ import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
 import { rankedInstitutions, ranking } from '@/server/views';
+import { RankingSwitch } from '@/app/institutions/RankingSwitch';
 import { RankingTable } from './RankingRows';
+import { RANKING_COLUMNS } from './rank-columns';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,25 +22,7 @@ export const metadata: Metadata = { title: 'Ranking · qedmarket' };
 /** Rows shown; the API gives up to 500. */
 const SHOWN = 500;
 
-/** The columns, in order, with what each heading says and means. */
-const COLUMNS: { sort: RankingSort; phrase: string; label: string; title: string }[] = [
-  {
-    sort: 'netWorth',
-    phrase: 'net worth',
-    label: 'Net worth',
-    title: 'Cash plus open positions at today’s prices, rounded',
-  },
-  {
-    sort: 'realised',
-    phrase: 'realised profit',
-    label: 'Realised',
-    title: 'Profit in resolved markets, rounded',
-  },
-  { sort: 'winRate', phrase: 'win rate', label: 'Win rate', title: 'Share of resolved markets with a profit' },
-  { sort: 'volume', phrase: 'volume', label: 'Volume', title: 'Total traded, rounded' },
-  { sort: 'opened', phrase: 'markets opened', label: 'Opened', title: 'Markets they opened' },
-  { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Proofs that passed' },
-];
+const COLUMNS = RANKING_COLUMNS;
 
 /** The order the page starts with; an address names an order only when it is another. */
 const DEFAULTS = { sort: 'netWorth', order: 'desc' };
@@ -99,6 +83,7 @@ export default async function RankingPage({ searchParams }: { searchParams: Prom
         {institutions.length > 0 ? `, at ${joinWords(institutions, 'or')}` : ''}
         {trader ? `, matching “${trader}”` : ''}.
       </p>
+      <RankingSwitch current="traders" />
       <Suspense fallback={<BlockSkeleton className="mb-4 h-8 w-full" />}>
         <Bar institutions={institutions} trader={trader} sort={sort} order={order} />
       </Suspense>
