@@ -1,4 +1,3 @@
-import { Funnel } from 'lucide-react';
 import Link from 'next/link';
 import { cookies, headers } from 'next/headers';
 import { FilterBar, type FilterField } from '@/components/FilterBar';
@@ -10,28 +9,12 @@ import { Bar, ListSkeleton } from '@/components/Skeleton';
 import { Suspense } from 'react';
 import { homeQuery, mainListFilter, one, PAGE, STATUSES, type HomeQuery, type Status } from '@/server/home-list';
 import { homeTagOptions } from '@/server/home-tags';
-import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
 import { ProblemCard } from '@/components/cards/Cards';
 import type { CardJson } from '@/lib/cards';
 import { cardsFor } from '@/server/cards';
-import {
-  BoxHeading,
-  Button,
-  Collapsible,
-  EmptyState,
-  Note,
-  HoverPopover,
-  Popover,
-  PopoverClose,
-  PopoverContent,
-  PopoverTrigger,
-  ScrollArea,
-  SearchInput,
-  SectionHeading,
-  cn,
-} from '@/components/ui';
+import { Button, Collapsible, EmptyState, Note, HoverPopover, SearchInput, SectionHeading, cn } from '@/components/ui';
 import { hrefWith, joinWords } from '@/lib/filters';
 import { shares } from '@/lib/format';
 import { problemPath, REPOSITORY_URL } from '@/lib/links';
@@ -51,7 +34,6 @@ import {
   countMarkets,
   heldShares,
   listMarkets,
-  listTags,
   rankedInstitutions,
   type HeldShares,
   type MarketListFilter,
@@ -102,9 +84,8 @@ function shownOf(v: string | undefined): number {
   if (!Number.isFinite(n) || n <= PAGE) return PAGE;
   return Math.min(Math.ceil(n / PAGE) * PAGE, SHOWN_MAX);
 }
-/** The most used tags shown above the list, and how many "more" opens; `GET /api/v1/tags` has them all. */
+/** The most used tags the filter bar suggests; `GET /api/v1/tags` has them all. */
 const TAGS_SHOWN = 3;
-const TAGS_MORE = 50;
 /** The tags the filter bar can search: `GET /api/v1/tags` has them all. */
 const TAGS_ALL = 500;
 /** Tags suggested beside "Filter by" whatever their use, before the most used ones (as many as `TAGS_SHOWN`). */
@@ -265,22 +246,6 @@ export async function MarketsView({
         Search
       </Button>
       <SearchHelp />
-      {/* On a phone the sort and status fold into this one menu, with the search syntax. */}
-      {
-        <Filters
-          sorts={[undefined, ...sorts].map((s) => ({
-            label: SORT_LABELS[s ?? defaultSort],
-            href: href({ sort: s }),
-            current: s === sort,
-          }))}
-          statuses={STATUSES.map((s) => ({
-            label: s,
-            href: href({ status: s }),
-            current: h.statuses.length === 0 ? s === 'open' : h.statuses.includes(s),
-          }))}
-          active={h.statuses.length > 0 || sort !== undefined}
-        />
-      }
     </form>
   );
 
@@ -350,28 +315,16 @@ export async function MarketsView({
           </p>
         )}
 
-        <div
-          className={cn(
-            'mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted',
-            // Without a search a wide screen has nothing here: the filter bar below has the tags.
-            !q && 'hidden narrow:flex',
-          )}
-        >
-          {q && (
+        {/* The count of a search; without one the filter bar below is all there is. */}
+        {q && (
+          <div className="mt-2 mb-4 flex flex-wrap items-baseline gap-x-4 gap-y-1.5 font-sans text-[13px] text-muted">
             <Suspense fallback={<Bar className="h-4 w-56 self-center" />}>
               <ResultCount lists={lists} h={h} />
             </Suspense>
-          )}
-          {/* The most used tags, on a phone: the filter bar's Tag filter has them all, but the bar isn't there. */}
-          <div className="hidden narrow:block">
-            <Suspense fallback={<Bar className="h-5 w-64 self-center" />}>
-              <Tags current={[...h.tags, ...(h.tagFilter ? [h.tagFilter] : [])]} />
-            </Suspense>
           </div>
-        </div>
-        {/* Status and tag as filters, and the order (#336), in place of the tags above. On a phone the funnel beside
-            Search has the sort and the status instead. */}
-        <div className={cn('mb-4 narrow:hidden', q ? '-mt-2' : 'mt-2')}>
+        )}
+        {/* Status and tag as filters, and the order (#336), at every width: on a phone the same bar, wrapping. */}
+        <div className={cn('mb-4', q ? '-mt-2' : 'mt-2')}>
           <Suspense fallback={<Bar className="h-8 w-72" />}>
             <HomeBar h={h} />
           </Suspense>
@@ -507,7 +460,7 @@ async function ResultCount({ lists, h }: { lists: Promise<Lists>; h: HomeQuery }
   );
 }
 
-/** The tags suggested on their own (beside "Filter by", or above the list on a phone): the pinned ones some problem has, then the most used. */
+/** The tags suggested on their own, beside "Filter by": the pinned ones some problem has, then the most used. */
 function suggestedTags(tags: { tag: string }[]): string[] {
   const pinned = TAGS_PINNED.filter((p) => tags.some((t) => t.tag === p));
   return [
@@ -517,23 +470,6 @@ function suggestedTags(tags: { tag: string }[]): string[] {
       .filter((t) => !pinned.includes(t))
       .slice(0, TAGS_SHOWN),
   ];
-}
-
-/** The suggested tags, and "more". */
-async function Tags({ current }: { current: string[] }) {
-  // All of them, so a pinned tag outside the most used is found; "more" lists the most used.
-  const all = await listTags({ limit: TAGS_ALL });
-  if (all.length === 0) return null;
-  const tags = all.slice(0, TAGS_MORE);
-  return (
-    <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
-      <span className="mr-0.5">Tags:</span>
-      {suggestedTags(all).map((tag) => (
-        <TagLink key={tag} tag={tag} current={current.includes(tag)} count={all.find((t) => t.tag === tag)?.problems} />
-      ))}
-      {all.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
-    </nav>
-  );
 }
 
 /** "My positions", "Following", then every other market, scrolling on. */
@@ -654,104 +590,12 @@ function SearchHelp() {
       align="end"
       className="w-[min(520px,calc(100vw-32px))] text-xs leading-normal text-muted"
       trigger={
-        <Button type="button" variant="ghost" size="sm" aria-label="Search syntax" className="narrow:hidden">
+        <Button type="button" variant="ghost" size="sm" aria-label="Search syntax">
           ?
         </Button>
       }
     >
       <SearchSyntax />
-    </HoverPopover>
-  );
-}
-
-/** A choice in the {@link Filters} menu: a plain link, so it works without JavaScript. */
-type FilterChoice = { label: string; href: string; current: boolean };
-
-/**
- * On a narrow screen, the sort, the status filter and the search syntax in one
- * menu behind a funnel beside Search (after acceptodds'), in place of the row
- * under the search bar. A dot on the funnel marks a sort or status other than
- * the default.
- */
-function Filters({ sorts, statuses, active }: { sorts: FilterChoice[]; statuses: FilterChoice[]; active: boolean }) {
-  const choices = (items: FilterChoice[]) => (
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {items.map((c) => (
-        <PopoverClose key={c.href} asChild>
-          <Link
-            href={c.href}
-            aria-current={c.current ? 'true' : undefined}
-            className={c.current ? 'font-semibold text-ink' : 'text-muted hover:text-ink'}
-          >
-            {c.label}
-          </Link>
-        </PopoverClose>
-      ))}
-    </div>
-  );
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          title="Filters and search syntax"
-          aria-label={active ? 'Filters and search syntax (filtered)' : 'Filters and search syntax'}
-          className="relative hidden narrow:flex narrow:items-center"
-        >
-          <Funnel aria-hidden="true" strokeWidth={1.5} className="size-5" />
-          {active && <span className="absolute top-1 right-1 size-1.5 rounded-full bg-accent" />}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="p-0 font-sans text-[13px]">
-        <ScrollArea axis="y" scrollClassName="flex max-h-[70vh] flex-col gap-3 p-3.5">
-          <div>
-            <BoxHeading>Sort</BoxHeading>
-            {choices(sorts)}
-          </div>
-          <div>
-            <BoxHeading>Status</BoxHeading>
-            {choices(statuses)}
-          </div>
-          <details className="border-t border-rule pt-2.5">
-            <summary className="cursor-pointer text-ink">Search syntax</summary>
-            <div className="mt-2 text-xs leading-normal text-muted">
-              <SearchSyntax />
-            </div>
-          </details>
-        </ScrollArea>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-/** "more" beside the top tags: the top {@link TAGS_MORE}, most used first, in a popover. */
-function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]; current: string[] }) {
-  return (
-    // Opens at once on hover, as well as on a click (#78).
-    <HoverPopover
-      asChild
-      align="start"
-      className="w-[min(520px,calc(100vw-32px))]"
-      trigger={
-        <Button
-          type="button"
-          variant="link"
-          className="ml-0.5 text-xs max-sm:-mx-2 max-sm:-my-3 max-sm:px-2 max-sm:py-3"
-        >
-          more
-        </Button>
-      }
-    >
-      <p className="mb-2 font-sans text-xs text-muted">
-        {tags.length === TAGS_MORE ? `The ${TAGS_MORE} most used tags` : 'Every tag'}, most used first
-      </p>
-      <ScrollArea axis="y" scrollClassName="flex max-h-[60vh] flex-wrap gap-1.5 font-sans text-xs">
-        {tags.map((t) => (
-          <TagLink key={t.tag} tag={t.tag} current={current.includes(t.tag)} count={t.problems} />
-        ))}
-      </ScrollArea>
     </HoverPopover>
   );
 }
