@@ -20,6 +20,7 @@ import { institutionsShare } from '@/lib/ranking-share';
 import { viewerFromHeaders } from '@/server/auth';
 import { shareMetadata } from '@/server/share-metadata';
 import { pageUrl } from '@/server/site';
+import { institutionLogoNames } from '@/server/institution-logos';
 import { institutionRanking } from '@/server/institution-stats';
 import { InstitutionsTable, type InstitutionColumn } from './InstitutionsTable';
 import { RankingSwitch } from './RankingSwitch';
@@ -157,11 +158,25 @@ async function Board({
   find: string | null;
   href: (patch: { sort?: InstitutionSort; order?: 'asc' | 'desc' }) => string;
 }) {
-  const [viewer, all] = await Promise.all([viewerFromHeaders(await headers()), institutionRanking(sort, order)]);
+  const [viewer, all, logos] = await Promise.all([
+    viewerFromHeaders(await headers()),
+    institutionRanking(sort, order),
+    institutionLogoNames(),
+  ]);
   const yours = viewer?.account.institution ?? null;
   // Searched after they are ranked, so an institution found keeps its place.
   const rows = find ? all.filter((r) => nameMatches(find, r.name)) : all;
   if (rows.length === 0)
     return <EmptyState>{find ? `No institution matches “${find}”.` : 'No institution to rank yet.'}</EmptyState>;
-  return <InstitutionsTable rows={rows} columns={COLUMNS} sort={sort} order={order} yours={yours} href={href} />;
+  return (
+    <InstitutionsTable
+      rows={rows}
+      columns={COLUMNS}
+      sort={sort}
+      order={order}
+      yours={yours}
+      href={href}
+      logos={logos}
+    />
+  );
 }

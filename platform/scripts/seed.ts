@@ -30,6 +30,7 @@ import { getDb, getPool } from '@/db';
 import {
   accounts,
   comments as commentRows,
+  institutionLogos,
   invites,
   marketMails,
   markets,
@@ -332,7 +333,7 @@ async function reset() {
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
       events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_votes, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
-      invites, apikey, session, account, verification, "user"
+      institution_logos, invites, apikey, session, account, verification, "user"
     restart identity cascade
   `);
 }
@@ -983,6 +984,30 @@ async function seedInstitutions() {
     n++;
   }
   return n;
+}
+
+/** A made-up icon, a blue square with a white M: nobody's mark. It passes the same check a fetched SVG does. */
+const SEED_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="6" fill="#2a4d8f"/><path d="M8 22V10h4l4 7 4-7h4v12h-3v-7l-3.5 6h-3L11 15v7z" fill="#fff"/></svg>`;
+
+/**
+ * Icons of institutions (`institution_logos`): the first made-up institution has one, as if its website had been
+ * asked, so its table row, its page and the comparison show an icon and where it came from; the second has been looked
+ * up and has none (its monogram shows); the third has not been looked up yet. The made-up accounts have no
+ * address, so the job could not choose a site for any of them: this is data, not a fetch.
+ */
+async function seedInstitutionIcons() {
+  const now = new Date();
+  await db.insert(institutionLogos).values([
+    {
+      name: SEED_INSTITUTIONS[0],
+      domain: 'example.org',
+      sourceUrl: 'https://example.org/favicon.svg',
+      mime: 'image/svg+xml',
+      bytes: Buffer.from(SEED_ICON),
+      fetchedAt: now,
+    },
+    { name: SEED_INSTITUTIONS[1], notFoundAt: now, notFoundReason: 'example.org: no icon' },
+  ]);
 }
 
 /**
@@ -1830,6 +1855,7 @@ async function main() {
   // people, so none of it is sent.
   await db.delete(marketMails);
   const fromInstitutions = await seedInstitutions();
+  await seedInstitutionIcons();
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })

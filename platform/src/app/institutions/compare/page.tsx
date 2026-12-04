@@ -15,6 +15,7 @@ import {
   ranksOf,
 } from '@/lib/institutions';
 import { userPath } from '@/lib/paths';
+import { institutionLogoNames } from '@/server/institution-logos';
 import { bestTrader, institutionTotals } from '@/server/institution-stats';
 import { Gain } from '../Gain';
 
@@ -56,7 +57,7 @@ export default async function ComparePage({ searchParams }: { searchParams: Prom
 }
 
 async function Comparison({ names }: { names: string[] }) {
-  const totals = await institutionTotals();
+  const [totals, logos] = await Promise.all([institutionTotals(), institutionLogoNames()]);
   const listed = new Set(totals.map((t) => t.name));
   const chosen = names.filter((n) => listed.has(n));
   const missing = names.filter((n) => !listed.has(n));
@@ -88,7 +89,7 @@ async function Comparison({ names }: { names: string[] }) {
                 <Th className="w-40">&nbsp;</Th>
                 {columns.map((c) => (
                   <Th key={c.row.name} numeric className="pl-5 whitespace-normal">
-                    <InstitutionMark name={c.row.name} className="mr-1.5" />
+                    <InstitutionMark name={c.row.name} logos={logos} className="mr-1.5" />
                     <Link href={institutionPath(c.row.name)} className="hover:underline">
                       {c.row.name}
                     </Link>

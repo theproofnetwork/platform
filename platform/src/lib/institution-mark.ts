@@ -4,9 +4,9 @@ import { institutionPath } from './institutions';
  * The small grey mark beside an institution's name. Pure and client-safe.
  *
  * The monogram is made from the name alone: no third-party mark, no request to another site. It is also what shows
- * whenever there is no logo. A real logo can fill the same slot later, as data: {@link markFor} returns
- * `{ kind: 'image', src }` for a name in the set of names that have one. Nothing passes such a set yet, so every name
- * shows its monogram. The component is `components/InstitutionMark.tsx`.
+ * whenever there is no logo. A real logo fills the same slot as data: {@link markFor} returns `{ kind: 'image', src }`
+ * for a name in the set of names that have one in our cache (`server/institution-logos.ts`, the icon of the
+ * institution's own website, kept and served by us). The component is `components/InstitutionMark.tsx`.
  */
 
 /** What the slot shows for one institution. */
@@ -168,8 +168,8 @@ function firstCharacter(name: string): string {
 }
 
 /**
- * Where a logo would be served from: a path on this site, `/institutions/<name>/logo`, never another host, so that a
- * visitor's browser never asks a third party for it. That route does not exist yet; this fixes the address.
+ * Where a logo is served from: a path on this site, `/institutions/<name>/logo` (`app/institutions/[name]/logo/route.ts`),
+ * never another host, so that a visitor's browser never asks a third party for it.
  */
 export function institutionLogoPath(name: string): string {
   return `${institutionPath(name)}/logo`;
@@ -177,7 +177,7 @@ export function institutionLogoPath(name: string): string {
 
 /**
  * What the slot beside `name` shows. `logos` are the names that have a logo to show: for those the picture, for every
- * other name the monogram. A page that does not pass them shows monograms only, which today is every page.
+ * other name the monogram. A page that does not pass them shows monograms only.
  */
 export function markFor(name: string, logos?: ReadonlySet<string>): InstitutionMarkContent {
   if (logos?.has(name)) return { kind: 'image', src: institutionLogoPath(name) };

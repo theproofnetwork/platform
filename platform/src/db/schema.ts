@@ -38,6 +38,9 @@ const money = (name: string) => bigint(name, { mode: 'bigint' });
 /** A Postgres `tsvector`, for full-text search. Written only by Postgres, as a generated column. */
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
+/** A Postgres `bytea`, read and written as a `Buffer`. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+
 const createdAt = () => timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 
 /**
@@ -1456,6 +1459,39 @@ export const searchDirty = pgTable('search_dirty', {
     .references(() => challenges.id, { onDelete: 'cascade' }),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * The icon of an institution, taken from its own website and served from ours (`app/institutions/[name]/logo/route.ts`).
+ * One row per institution name, exactly as `accounts.institution` has it, made by `server/institution-logos.ts`:
+ *
+ * - **Found:** `bytes` and `mime` are the vetted icon (at most 150 kB; PNG, JPEG, WebP or an SVG that passed the check),
+ *   `domain` the registrable domain it was taken from, `source_url` the icon's address on that site, `fetched_at` when
+ *   it was last confirmed (asked again after 90 days, with `etag`/`last_modified` as validators).
+ * - **Not found:** `bytes` is null and `not_found_at` says when; the name is looked up again after 30 days.
+ *   `not_found_reason` is for the admins.
+ * - **Blocked:** an admin turned it off (`PUT /admin/institution-logos/{name}`): never served, never fetched again.
+ *
+ * Only the domain is kept of where it came from: never an address, never which accounts, never how many.
+ */
+export const institutionLogos = pgTable('institution_logos', {
+  name: text('name').primaryKey(),
+  domain: text('domain'),
+  sourceUrl: text('source_url'),
+  mime: text('mime'),
+  bytes: bytea('bytes'),
+  etag: text('etag'),
+  lastModified: text('last_modified'),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true, mode: 'date' }),
+  notFoundAt: timestamp('not_found_at', { withTimezone: true, mode: 'date' }),
+  notFoundReason: text('not_found_reason'),
+  blocked: boolean('blocked').notNull().default(false),
+  blockedReason: text('blocked_reason'),
+  blockedAt: timestamp('blocked_at', { withTimezone: true, mode: 'date' }),
+  blockedBy: uuid('blocked_by').references(() => accounts.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export type InstitutionLogo = typeof institutionLogos.$inferSelect;
 
 export type Transfer = typeof transfers.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;

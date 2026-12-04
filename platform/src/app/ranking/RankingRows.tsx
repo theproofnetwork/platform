@@ -3,7 +3,7 @@
 import { AccountTick } from '@/components/AccountHandle';
 import { InstitutionMark } from '@/components/InstitutionMark';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/ui';
 import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
@@ -80,6 +80,7 @@ export function RankingTable({
   rows,
   me,
   withInstitution = false,
+  logos,
   all = false,
   columns,
   head,
@@ -88,11 +89,14 @@ export function RankingTable({
   me: string | null;
   /** An institution column, each name linking to its page (#362; its board on this ranking is linked from there, #239). */
   withInstitution?: boolean;
+  /** The institutions that have an icon to show beside their name (`institutionLogoNames`), as a list to cross to the client. */
+  logos?: string[];
   all?: boolean;
   columns: number;
   head: React.ReactNode;
 }) {
   const [opened, setOpened] = useState<Set<number>>(new Set());
+  const logoSet = useMemo(() => new Set(logos), [logos]);
   const mine = all ? -1 : rows.findIndex((r) => r.handle === me);
   const parts = all ? rows.map((_, i) => ({ i })) : shownRows(rows.length, mine, opened);
 
@@ -152,7 +156,7 @@ export function RankingTable({
                     <Td className="pl-4 font-sans text-[13px] text-muted">
                       {r.institution ? (
                         <>
-                          <InstitutionMark name={r.institution} className="mr-1.5" />
+                          <InstitutionMark name={r.institution} logos={logoSet} className="mr-1.5" />
                           <Link href={institutionPath(r.institution)} className="hover:underline">
                             {r.institution}
                           </Link>

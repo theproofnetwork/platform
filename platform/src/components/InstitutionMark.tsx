@@ -12,11 +12,11 @@ export const MARK_SIZE = { row: 16, heading: 28 } as const;
  * - Decoration only: `aria-hidden`, and not selectable, so it is never read out or copied with the name next to it.
  * - A fixed box (`size`, in px), so nothing moves when a logo loads, and `align-middle` with no line height of its own
  *   so a row stays as tall as it was.
- * - A server component: no script, no image and no request while it shows a monogram. A logo, once there is one, is a
- *   file from this site (`institutionLogoPath`), made grey by CSS so that the file keeps its colours.
+ * - No script, no image and no request while it shows a monogram. A logo is a file from this site
+ *   (`institutionLogoPath`), never the institution's own, made grey by CSS so that the cached file keeps its colours.
  *
- * `logos` is the set of names that have a logo; leave it out to show monograms only, which no page does differently
- * yet. The name stays a link of its own, next to the mark.
+ * `logos` is the set of names that have a logo (`institutionLogoNames()`); leave it out to show monograms only. The name
+ * stays a link of its own, next to the mark.
  */
 export function InstitutionMark({
   name,
