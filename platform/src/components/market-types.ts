@@ -55,9 +55,13 @@ export interface MarketJson {
     versions: Record<string, string>;
   };
   dueAt: string;
+  /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
+  maker: string;
   b: number;
   collateralMicro: string;
   gifted: boolean;
+  /** The share of the fees left after the creator's loss is repaid that the creator gets, in basis points (#408). */
+  creatorFeeShareBps: number;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
   volumeMicro: string;
   orderCount: number;
@@ -126,9 +130,15 @@ export interface QuoteJson {
   marketId: string;
   outcome: OutcomeLabel;
   sharesMicro: string;
+  /** The trade alone, without its fee. */
   costMicro: string;
+  /** The fee on top of a buy and out of a sell's proceeds (#408); `"0"` while there is none. */
+  feeMicro?: string;
   priceBefore: number;
   priceAfter: number;
+  /** The YES and NO pairs the order closes, and what they pay (#218); `"0"` for a quote asked without credentials. */
+  redeemedPairsMicro?: string;
+  redeemPayoutMicro?: string;
 }
 
 export interface FillJson {

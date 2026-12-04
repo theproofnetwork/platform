@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { money, shares } from '@/lib/format';
+import { money, pairs, shares } from '@/lib/format';
 import type { OutcomeLabel } from './market-types';
 import { track } from '@/lib/track';
 
@@ -74,13 +74,21 @@ export function useOrder(marketId: string, onFilled: () => void) {
       const label = outcome.toUpperCase();
       if (res.ok) {
         const c = BigInt(body.costMicro);
+        // The fee (#408): on top of a buy's cost and out of a sell's proceeds, said in what the order did.
+        const fee = BigInt(body.feeMicro ?? '0');
+        const withFee = fee > 0n ? ` (with a fee of ${money(fee)})` : '';
         const sell = sharesMicro.startsWith('-');
+        // The pairs the order closed (#218): paid 1 each, on top of the cost.
+        const closed = BigInt(body.redeemedPairsMicro ?? '0');
+        const other = outcome === 'yes' ? 'NO' : 'YES';
         track('order_placed', { side: sell ? 'sell' : 'buy', outcome });
         result = {
           ok: true,
           text: sell
-            ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${money(-c)}.`
-            : `Staked ${money(c)} on ${label}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
+            ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${money(-c - fee)}${fee > 0n ? ` after a fee of ${money(fee)}` : ''}.`
+            : closed > 0n
+              ? `Staked ${money(c + fee)} on ${label}${withFee}. It closed ${pairs(closed)} of your ${other} and returned ${money(BigInt(body.redeemPayoutMicro))}.`
+              : `Staked ${money(c + fee)} on ${label}${withFee}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
         };
         idempotencyKey.current = null;
         onFilled();

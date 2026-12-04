@@ -201,6 +201,85 @@ verifier is part of what was traded, so a newer release doesn't take over old ma
 - It is not a `state`: `state` says whether the verifier can run (copied images, not blocked), which submissions
   to its markets still need. The create flow offers only verifiers that are `ready` and not deprecated.
 
+### The creator chooses the collateral (issue #386)
+
+A market's collateral is what its creator puts in as the market maker's most possible loss, and it fixes `b = collateral / ln 2`
+(invariant 4): a larger collateral is a deeper market, where one share or one unit moves the odds less (`p(1−p)/b` per share).
+`POST /markets` takes an optional `collateralMicro`, and the create page a slider for it (`lib/market-depth.ts` holds the maths
+and the limits, `app/create/CollateralField.tsx` the control, `TradeLines` in `app/problems/[slug]/TradeBox.tsx` the collateral line of the trade box, which the maker's descriptor supplies: `tradeLines`).
+
+- **Limits.** At least the usual collateral (`marketCollateralMicro()`, 100 units by default, which is also what is asked when
+  nothing is), at most `MAX_MARKET_COLLATERAL_MICRO`, 500 units at first (half of what a new account holds; a creator who puts
+  in 1,000 and sees the winner end at 90% loses 848 of it; #219, #398). Outside them: `invalid_collateral`
+  (400), checked before anything is made, so also before a new challenge is. More than the balance: `insufficient_balance`.
+- **The creator pays exactly what they chose.** `b` is `collateral / ln 2`, nudged down by a float step where rounding the
+  opening cost up would charge one micro-unit more (about a tenth of all amounts), so `collateral_micro` is the amount chosen and
+  the maker's balance is `C(0)`. Nothing else assumes one collateral: resolve and void read the market's own.
+- **A pending market keeps the amount** in `pending_markets.collateral_micro`, paid when it opens. `null` is the usual one as it
+  is then (every row from before). Asking again for the same market while it is checked returns the one kept, with its amount.
+- **The forecast weights a problem's markets by `b`** (`lib/forecast.ts`, `weight`): the isotonic fit pools a dip toward the
+  deeper market. Before, the weights were equal because the collateral was.
+- **A form kept before sign-in does not keep the slider**: it comes back at the usual collateral, the smaller risk.
+
+### The market maker is a property of a market, and a trade has a fee (issue #408)
+
+Every market has a market maker, `markets.maker` (text, `lmsr` for all that existed), chosen when it opens from the setting
+`default_market_maker` and never changed. The engine does not know which maker it has: it asks `getMaker(market.maker)`
+(`server/makers/`, one file for each type behind `MarketMaker` in `types.ts`) for what an order costs (rounded once, in the
+market's favour), the prices around it, the state after it, and what the maker's account must hold for the state. The LMSR
+(`makers/lmsr.ts`) is the first; `tests/integration/maker-parity.test.ts` holds numbers taken before it was moved behind
+the interface, so a change of behaviour shows. What the pages show and compute for a type is a descriptor in
+`lib/maker-ui.ts` (`makerUi(type)`: the market page's details, the trade box's price line, fee help mark (`feeTip`),
+extra lines (`tradeLines`: the LMSR's is the collateral, with what it means on hover) and stake-to-shares estimate, the
+create page's collateral text, and the closed forms the pages size trades with: `curve` for the trading widget's staged
+trades, `weight` for the forecast, `depthModel` for the create page's text and the collateral line's hover); a test checks that
+each registered maker has one. A new maker is a file in `makers/`, one entry in the registry and one descriptor, and
+every property test of the money model runs for it (`makerTypes()`).
+
+What a maker must keep is a contract (`server/makers/types.ts`): the pool is the value of the state to the rounding of
+each order, a YES and NO pair is worth one unit, the pool covers the claim, a market opens for exactly its collateral.
+`tests/helpers/maker-conformance.ts` checks it for every registered type, and checks that its descriptor says what its
+`quote` does. Nothing but the LMSR's own files imports the LMSR's maths (`tests/unit/maker-imports.test.ts` lists the
+importers), so no page can assume it by accident. The second maker the tests add (`tests/helpers/hyperbolic-maker.ts`,
+a price function that is not the LMSR's) runs through the conformance checks, the money model, the market and create
+pages and the staged trades.
+
+#### Maker-specific code
+
+Every place that assumed the LMSR, found by reading the imports of its maths and every use of `b`, and what became of it.
+"Behind" means the code asks the maker (server) or the descriptor (pages); "kept" means it is the LMSR's by definition or
+the same for every maker.
+
+| Place                                                                                                   | What it assumed                                                                   | Decision                                                                                                                                                 | Proof                                                                                      |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `server/makers/lmsr.ts`, `lib/lmsr.ts`                                                                  | `C(q) = b·ln Σ e^{qᵢ/b}`, `b = K / ln 2`, rounding once                           | Kept: the LMSR itself.                                                                                                                                   | `maker-parity` (engine numbers from before the move), `maker-conformance`                  |
+| `engine.ts`: open, quote, trade, resolve, void                                                          | Nothing: asks `getMaker(market.maker)`                                            | Behind the maker already.                                                                                                                                | `money-model` and `maker-second` with the hyperbolic maker                                 |
+| `engine.ts`: redeem of a YES and NO pair                                                                | One unit of the pool per pair (`C(q − (1, 1)) = C(q) − 1`)                        | Kept in the engine, written as clause 2 of the maker's contract and checked on every type.                                                               | `maker-conformance` (pair identity), `money-model`                                         |
+| `money-check.ts`: pool against the maker's value                                                        | Value plus 0 to 1 micro-unit per order, 1 for the collateral                      | Kept: it is clause 1 of the contract, the same for every maker.                                                                                          | `maker-conformance`, `money-check`, `maker-second` (`checkMoney` on its markets)           |
+| `views.ts`: prices, positions' mark and sale value                                                      | Nothing: asks the maker                                                           | Behind the maker already.                                                                                                                                | `maker-second` (positions, net worth)                                                      |
+| `lib/forecast.ts`: `logit`, `sigmoid`, `betToPrice`, `priceAfterSpend`, `sharesBetween`, `expectedGain` | The LMSR's price curve in `b`                                                     | Moved to `lib/lmsr-curve.ts`, reached as `MakerUi.curve(b)`. The forecast itself stays generic.                                                          | `maker-curve-parity` (1,472 values exactly as before), `maker-conformance` (curve = quote) |
+| `lib/staging.ts`: staged trades, belief, sizing of orders                                               | `b` and the LMSR's closed forms                                                   | Takes a `PriceCurve`; `curveOf(market)` in the pages.                                                                                                    | `maker-curve-parity`, `maker-ui` (a drag lands on the belief for each maker)               |
+| `lib/market-depth.ts`: `b = K / ln 2`, points per share, price after a buy, loss share                  | The LMSR's depth                                                                  | Moved to `lib/lmsr-curve.ts` as `MakerUi.depthModel`. The limit, the step and the number formats stay.                                                   | `maker-curve-parity`, `market-depth`, `maker-ui` (create page)                             |
+| The trade box's collateral line, `CollateralField.tsx` risk line                                        | "b · ln 2", `lossShare`                                                           | The line is the maker's `tradeLines(market)` (the LMSR's hover is `depthModel.about`; no line for a maker without one); the risk line reads `lossShare`. | `maker-ui`, `trade-box`, `maker-conformance` (the lines are one line each)                 |
+| `weight: m.b` in the forecast (`server/cards.ts`, `lib/cards.ts`, `ProblemLive.tsx`)                    | A deeper market counts by its liquidity `b`                                       | `MakerUi.weight(b)`; the LMSR's is `b`, an unknown type's is 1. `CardMarket` carries `maker`.                                                            | `maker-curve-parity`, `cards`, `maker-ui`                                                  |
+| `TradingWidget.tsx`, `carry-stake.ts`: `m.b`                                                            | `b` is the LMSR's                                                                 | `curveOf(m)`.                                                                                                                                            | `maker-ui`                                                                                 |
+| `MarketContract.tsx`: the "Liquidity b" row                                                             | Every market has a liquidity `b`                                                  | The row is the descriptor's `sizeLabel`, and absent when it is `null`.                                                                                   | `maker-ui` (details), unchanged text for the LMSR                                          |
+| `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
+| `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
+| `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
+| The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
+
+The settings an admin changes without a deploy are rows of the `settings` table (`server/settings.ts`: the keys, their
+validation and their defaults; a missing or invalid row is the default), set with `PATCH /api/v1/admin/settings` (admin
+scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`,
+`trade_fee_bps` (0 to 500) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
+dashboard has a page for them.
+
+The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), never in a maker's price or state, so a maker
+needs nothing to support it: the engine adds it to the order and writes it as a pair of `fee` ledger rows into the market's
+pot, `markets.fee_pot_micro`, which sits in the maker's account beside its pool. `creatorPayout` is the one function that
+says who gets the pot when a market resolves; a void gives every fee back.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

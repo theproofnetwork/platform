@@ -74,6 +74,7 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
+import { updateSettings } from '@/server/settings';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -576,6 +577,8 @@ async function seedMarkets(
         creatorId: pick(creators).id,
         dueAt: new Date(now + days * DAY),
         slug: closedSlug,
+        // One deeper market, for the Depth line and the forecast's weights to differ (issue #386).
+        collateralMicro: slug === 'collatz' && days === 3 * 365 ? unitsToMicro(300) : undefined,
         // A market already past its due date was opened before it.
         now: due ? new Date(now + (days - 60) * DAY) : undefined,
       },
@@ -624,6 +627,55 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
         // Out of credits, for instance: skip it, as a real trader would.
       }
     }
+  }
+  return count;
+}
+
+/**
+ * The trade fee and the creator's share of it (issue #408): set as an admin does, so that the change is in the event log,
+ * a market opened under them (it keeps the share), and a few trades in it, so the fee is on its orders and in its pot and
+ * the trade box quotes it. A step of its own, after the others, so every market before it is what it was without fees.
+ * No random draws.
+ */
+async function seedFees(
+  challenges: Awaited<ReturnType<typeof seedChallenges>>,
+  verifier: Verifier,
+  admin: Account,
+  traders: Account[],
+) {
+  await updateSettings({ tradeFeeBps: 100, creatorFeeShareBps: 2500 }, admin, db);
+  const { challenge } = challenges.get('collatz')!;
+  const created = await createMarket(
+    {
+      challengeId: challenge.id,
+      verifierId: verifier.id,
+      creatorId: traders[0].id,
+      dueAt: new Date(Date.now() + 400 * DAY),
+      collateralMicro: unitsToMicro(200),
+    },
+    db,
+  );
+  const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+  const yes = rows.find((o) => o.label === 'yes')!.id;
+  const no = rows.find((o) => o.label === 'no')!.id;
+  const plan: Array<[outcomeId: string, units: number]> = [
+    [yes, 20],
+    [no, 8],
+    [yes, 35],
+    [yes, -10],
+  ];
+  let count = 0;
+  for (const [i, [outcomeId, units]] of plan.entries()) {
+    await trade(
+      traders[1 + (i % 3)].id,
+      created.marketId,
+      outcomeId,
+      unitsToMicro(units),
+      unitsToMicro(1000),
+      null,
+      db,
+    );
+    count++;
   }
   return count;
 }
@@ -690,6 +742,9 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
   for (const market of [...live.slice(0, 2), ...closing.slice(0, 1)]) {
     await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
   }
+  // Four NO against the first market's 10 YES (#218): four pairs are redeemed in the order, at 1 each, so the dev
+  // trader's position is 6 YES and the ledger has a `redeem` pair. No random draws.
+  await trade(dev.id, live[0].id, live[0].noId, unitsToMicro(4), unitsToMicro(1000), null, db, 'web');
   const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
   for (const market of followed) await follow(dev.id, market.problemId, db);
   let count = followed.length;
@@ -1835,6 +1890,7 @@ async function main() {
   const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
+  const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
   // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
   const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
   const giftCollateral = marketCollateralMicro();
@@ -1862,7 +1918,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

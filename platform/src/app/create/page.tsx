@@ -8,7 +8,8 @@ import { CHECK_CHALLENGE } from '@/lib/contract';
 import { pickOrder, type CreateVerifier, type PendingMarketJson } from '@/lib/create-market';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { marketCollateralMicro, marketGiftAvailable } from '@/server/engine';
+import { marketCollateralMicro, marketGiftAvailable, maxMarketCollateralMicro } from '@/server/engine';
+import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from '@/server/settings';
 import { pendingMarketsOf, presentPendingMarket } from '@/server/pending-markets';
 import { findProblem, findVerifier, listVerifiers, presentProblem } from '@/server/views';
 import { CreateIntro, CreateLive, type AnotherTarget, type CreateInitial } from './CreateLive';
@@ -119,7 +120,11 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
     verifiers,
     another,
     collateralMicro: marketCollateralMicro().toString(),
+    maxCollateralMicro: maxMarketCollateralMicro().toString(),
     giftAvailable,
+    maker: await getDefaultMarketMaker(),
+    tradeFeeBps: await getTradeFeeBps(),
+    creatorFeeShareBps: await getCreatorFeeShareBps(),
     viewer: {
       signedIn: account !== null,
       balanceMicro: account ? account.balanceMicro.toString() : null,

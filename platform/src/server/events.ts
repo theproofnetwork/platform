@@ -54,7 +54,8 @@ export type EventKind =
   | 'terms.accepted'
   | 'invite.created'
   | 'invite.revoked'
-  | 'invite.used';
+  | 'invite.used'
+  | 'settings.changed';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
   const pool = getPool();

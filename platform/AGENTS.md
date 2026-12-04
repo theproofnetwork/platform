@@ -23,6 +23,7 @@ scripts/dev-db.sh npm run db:migrate                     # migrate the dev datab
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
 npm run institutions:logos                               # fetch up to 20 institutions' icons from their own websites (on Workers: daily, by cron)
+npm run money:check                                      # sum the ledger, compare it with what accounts hold (MONEY.md); exit 1 on a difference
 ```
 
 ## Sign-up and sign-in
@@ -80,6 +81,7 @@ part of its look.
 ## Invariants
 
 These come from acceptodds, where each one was once got wrong.
+The money model (sources, sinks, stores, rounding) is written out in `MONEY.md`.
 
 1. **The API is the product.**
    Everything the UI does goes through the public `/api/v1`.
