@@ -693,6 +693,7 @@ async function seedBook(
   verifier: Verifier,
   admin: Account,
   traders: Account[],
+  dev: Account,
 ) {
   const keys = [...challenges.keys()].filter((k) => k !== 'collatz');
   const open = async (key: string, collateral: number) => {
@@ -748,6 +749,9 @@ async function seedBook(
     await rest(who, first.id, outcome, 'buy', shares, level);
     orders += 1;
   }
+  // One of the dev login's own, so its Open orders section is not empty.
+  await rest(dev, first.id, 'yes', 'buy', 20, 42);
+  orders += 1;
   const second = await open(keys[1], 100);
   await setMarketFade(second.id, { rule: { holdMs: 0 } }, admin, db);
   for (const [who, outcome, shares] of [
@@ -1971,7 +1975,7 @@ async function main() {
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
   const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
-  const bookOrders = await seedBook(challenges, verifier, dev.admin, traders);
+  const bookOrders = await seedBook(challenges, verifier, dev.admin, traders, dev.dev);
   // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
   const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
   const giftCollateral = marketCollateralMicro();
