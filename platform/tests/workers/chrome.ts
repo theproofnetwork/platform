@@ -102,8 +102,12 @@ export async function openPage(url: string): Promise<Page> {
       ws.close();
       proc.kill();
       await new Promise((r) => setTimeout(r, 200));
-      // Chrome lets go of its profile a moment after it is killed; on Windows the removal is refused until it has (EPERM).
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      // Chrome lets go of its profile a moment after it is killed; on Windows the removal can be refused (EPERM) for a while.
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        // A profile left in the temp folder is not a failed test.
+      }
     },
   };
 }
