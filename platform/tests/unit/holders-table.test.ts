@@ -116,14 +116,27 @@ describe('the Holders tab (#217)', () => {
     expect(html).toContain('aria-label="official account"');
   });
 
-  it('F-217-AC13: only the first few of each column are shown, with a button for the rest, and a note when the list was cut', () => {
+  it('F-217-AC13: ten of each column are shown, with a "Load more" button for the rest, and a note when the list was cut', () => {
     const items = Array.from({ length: HOLDERS_SHOWN + 5 }, (_, i) => holder(`trader-${String(i).padStart(2, '0')}`));
     const html = render({ items, total: 400 });
+    expect(HOLDERS_SHOWN).toBe(10);
     expect(names(column(html, 'YES'))).toHaveLength(HOLDERS_SHOWN);
-    expect(html).toContain('Show all');
+    expect(html).toContain('Load more');
+    expect(html).not.toContain('Show all');
     expect(html).toContain(`The first ${HOLDERS_SHOWN + 5} of 400 holders.`);
-    // With few enough on each side there is nothing to show.
-    expect(render({ items: items.slice(0, HOLDERS_SHOWN) })).not.toContain('Show all');
+    // With few enough on each side there is nothing to load.
+    expect(render({ items: items.slice(0, HOLDERS_SHOWN) })).not.toContain('Load more');
+  });
+
+  it('F-217-AC16: the column heading is the outcome alone, no "biggest first"', () => {
+    const html = render({
+      items: [holder('bob'), holder('erin', { positions: [{ outcome: 'no', sharesMicro: '5000000' }] })],
+    });
+    expect(html).not.toContain('biggest first');
+    expect(html).toContain('>YES<');
+    expect(html).toContain('>NO<');
+    // A side nobody holds still says so.
+    expect(column(render({ items: [holder('bob')] }), 'NO')).toContain('none');
   });
 
   it('F-217-AC14: an empty list says nobody holds it, a voided one says so', () => {

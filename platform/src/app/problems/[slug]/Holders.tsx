@@ -29,7 +29,7 @@ export interface HoldersJson {
 
 type Holder = HoldersJson['items'][number];
 
-/** Holders shown in each column before "Show all". */
+/** Holders shown in each column to begin with, and how many more each press of "Load more" adds. */
 export const HOLDERS_SHOWN = 10;
 
 /**
@@ -117,18 +117,18 @@ function madeClass(profitMicro: string | null): string {
 
 /**
  * The holders in two columns, YES and NO, the biggest position first in each (an account with both is in both): what
- * each holds and, once the market is resolved, what it made. Those who sold out before it resolved are listed under
- * them with what they made.
+ * each holds and, once the market is resolved, what it made. The first ten of each are shown, ten more at each press of
+ * "Load more". Those who sold out before it resolved are listed under them with what they made.
  */
 export function HoldersTable({ data }: { data: HoldersJson }) {
-  const [all, setAll] = useState(false);
+  const [shown, setShown] = useState(HOLDERS_SHOWN);
   const resolved = data.status === 'resolved';
   if (data.items.length === 0) {
     return <EmptyState>{data.status === 'voided' ? 'Voided: nobody holds it.' : 'Nobody holds it yet.'}</EmptyState>;
   }
   const columns = (['yes', 'no'] as const).map((outcome) => ({ outcome, rows: biggest(data.items, outcome) }));
   const soldOut = data.items.filter((h) => h.positions.length === 0);
-  const cut = columns.some((c) => c.rows.length > HOLDERS_SHOWN);
+  const more = columns.some((c) => c.rows.length > shown);
   return (
     <>
       <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
@@ -136,7 +136,7 @@ export function HoldersTable({ data }: { data: HoldersJson }) {
           <section key={outcome} aria-label={`Holders of ${outcome.toUpperCase()}`}>
             <h3 className="mb-1 font-sans text-sm font-semibold">
               <span className={OUTCOME[outcome].text}>{outcome.toUpperCase()}</span>
-              <span className="font-normal text-muted"> · {rows.length === 0 ? 'none' : 'biggest first'}</span>
+              {rows.length === 0 && <span className="font-normal text-muted"> · none</span>}
             </h3>
             {rows.length > 0 && (
               <ScrollArea>
@@ -155,7 +155,7 @@ export function HoldersTable({ data }: { data: HoldersJson }) {
                     </tr>
                   </thead>
                   <TableBody>
-                    {(all ? rows : rows.slice(0, HOLDERS_SHOWN)).map(({ holder, sharesMicro }) => (
+                    {rows.slice(0, shown).map(({ holder, sharesMicro }) => (
                       <tr key={holder.handle}>
                         <Td className="font-serif text-[15px]">
                           <Who holder={holder} />
@@ -177,9 +177,14 @@ export function HoldersTable({ data }: { data: HoldersJson }) {
           </section>
         ))}
       </div>
-      {cut && !all && (
-        <Button type="button" variant="link" className="mt-1 font-sans text-xs" onClick={() => setAll(true)}>
-          Show all
+      {more && (
+        <Button
+          type="button"
+          variant="link"
+          className="mt-1 font-sans text-xs"
+          onClick={() => setShown((n) => n + HOLDERS_SHOWN)}
+        >
+          Load more
         </Button>
       )}
       {resolved && soldOut.length > 0 && (
