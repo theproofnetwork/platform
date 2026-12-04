@@ -18,6 +18,7 @@ type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) 
 
 const ROUTES = [
   'version',
+  'stats',
   'openapi.json',
   'verifiers',
   'verifiers/[id]',
