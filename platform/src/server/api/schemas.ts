@@ -857,6 +857,17 @@ export const TradeRequest = z
   })
   .meta({ id: 'QuoteRequest' });
 
+// A fill's prices are those of the outcome traded, not always YES's (issue #384): a NO buy takes the NO price up
+// and the YES price down. The fields keep their values, which agents rely on; the web pages show YES.
+const OutcomePriceBefore = Price.meta({
+  description:
+    'The price of `outcome` before the trade, as a probability. For `no` it is the NO price, 1 − the YES price: a NO buy takes it up and YES down.',
+});
+const OutcomePriceAfter = Price.meta({
+  description:
+    'The price of `outcome` after the trade, as a probability. For `no` it is the NO price, 1 − the YES price.',
+});
+
 export const Quote = z
   .object({
     marketId: Id,
@@ -865,8 +876,8 @@ export const Quote = z
     costMicro: Micro.meta({
       description: 'For the whole size, slippage included. Positive is paid, negative is received.',
     }),
-    priceBefore: Price,
-    priceAfter: Price,
+    priceBefore: OutcomePriceBefore,
+    priceAfter: OutcomePriceAfter,
   })
   .meta({ id: 'Quote' });
 
@@ -908,8 +919,8 @@ export const Tape = z
         }),
         sharesMicro: Micro,
         costMicro: Micro,
-        priceBefore: Price,
-        priceAfter: Price,
+        priceBefore: OutcomePriceBefore,
+        priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,
       }),
     ),
@@ -929,8 +940,8 @@ export const Trade = z
     }),
     sharesMicro: Micro.meta({ description: 'Signed: negative for a sell.' }),
     costMicro: Micro.meta({ description: 'Signed: negative for a sell, which paid out.' }),
-    priceBefore: Price,
-    priceAfter: Price,
+    priceBefore: OutcomePriceBefore,
+    priceAfter: OutcomePriceAfter,
     createdAt: Timestamp,
   })
   .meta({
@@ -1607,8 +1618,8 @@ export const Orders = z
         outcome: OutcomeLabel,
         sharesMicro: Micro.meta({ description: 'Signed: negative is a sell.' }),
         costMicro: Micro.meta({ description: 'Signed: a buy’s cost is positive, a sell’s proceeds negative.' }),
-        priceBefore: Price,
-        priceAfter: Price,
+        priceBefore: OutcomePriceBefore,
+        priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,
       }),
     ),
