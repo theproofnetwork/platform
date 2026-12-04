@@ -31,7 +31,7 @@ function layout(steps: StepProgress[]) {
 function duration(ms: number) {
   if (ms < 1000) return `${ms} ms`;
   const seconds = Math.floor(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return `${(ms / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
@@ -103,7 +103,7 @@ export function RunSteps({ progress, now }: { progress: RunProgress; now: number
                   >
                     {STEP_STATUS_LABEL[step.status]}
                   </Badge>
-                  <Fine className="tabular-nums">
+                  <Fine className="text-subtle tabular-nums">
                     {step.total !== 1 && (
                       <span className="block">
                         {step.done} of {step.total ?? '?'}

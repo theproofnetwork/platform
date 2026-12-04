@@ -151,7 +151,7 @@ describe('a person’s own submissions show their run’s step (#301)', () => {
     const html = renderToStaticMarkup(createElement(RunSteps, { progress, now })).replaceAll('<!-- -->', '');
     const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     expect(html.match(/<path /g)).toHaveLength(4);
-    expect(text).toContain('list done 1s');
+    expect(text).toContain('list done 1.8s');
     expect(text).toContain('part running 1 of 2 1m 30s since lease After list, deps');
     expect(text).toContain('judge to come After part');
 
