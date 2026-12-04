@@ -1,5 +1,7 @@
+import { BOOK_UI } from '@/lib/book-ui';
 import { LMSR_UI } from '@/lib/lmsr-ui';
 import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
+import { depthWeight, type ReferenceJson } from '@/lib/reference-price';
 
 /**
  * What a page shows for a market, by the type of its market maker (issue #408). Pure and client-safe: the market page,
@@ -83,7 +85,10 @@ const UNKNOWN_UI: MakerUi = {
   depthModel: NO_DEPTH,
 };
 
-const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
+const TYPES = new Map<string, MakerUi>([
+  ['lmsr', LMSR_UI],
+  ['book', BOOK_UI],
+]);
 
 /** The descriptor of a maker type. A type nobody described shows no block of its own. */
 export function makerUi(type: string): MakerUi {
@@ -95,9 +100,16 @@ export function curveOf(market: { maker: string; b: number }): PriceCurve {
   return makerUi(market.maker).curve(market.b);
 }
 
-/** What a market's price counts for in its problem's forecast, by its maker type and size. */
-export function weightOf(market: { maker: string; b: number }): number {
-  return makerUi(market.maker).weight(market.b);
+/**
+ * What a market's price counts for in its problem's forecast (issue #219): by its depth when it has a snapshot of it, the
+ * maker's and the resting orders' added (`depthWeight`), else by its maker type and size. For a market with no resting
+ * order the depth is the maker's `b` and the two are the same number; a market with some counts for more.
+ */
+export function weightOf(
+  market: { maker: string; b: number },
+  depth?: Pick<ReferenceJson, 'makerDepth' | 'realDepth'> | null,
+): number {
+  return depth ? depthWeight(depth.makerDepth, depth.realDepth) : makerUi(market.maker).weight(market.b);
 }
 
 /** Adds a type: where a new maker's descriptor is registered (and, in a test, a fake one). */

@@ -265,6 +265,7 @@ the same for every maker.
 | `TradingWidget.tsx`, `carry-stake.ts`: `m.b`                                                            | `b` is the LMSR's                                                                 | `curveOf(m)`.                                                                                                                                            | `maker-ui`                                                                                 |
 | `MarketContract.tsx`: the "Liquidity b" row                                                             | Every market has a liquidity `b`                                                  | The row is the descriptor's `sizeLabel`, and absent when it is `null`.                                                                                   | `maker-ui` (details), unchanged text for the LMSR                                          |
 | `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
+| `engine.ts`: `createMarket` and `readBoard` (the book’s levels, `markets.maker_params`, #219)           | Only `b` is frozen when a market opens                                            | A maker may freeze more: `open(K)` gives `{ b, params }`, `stateOf(b, shares, params)` reads it back (see "The book as a market maker").                 | `book-maker`, `maker-conformance`                                                          |
 | `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
 | `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
 | The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
@@ -279,6 +280,100 @@ The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), neve
 needs nothing to support it: the engine adds it to the order and writes it as a pair of `fee` ledger rows into the market's
 pot, `markets.fee_pot_micro`, which sits in the maker's account beside its pool. `creatorPayout` is the one function that
 says who gets the pot when a market resolves; a void gives every fee back.
+
+### The book as a market maker (issue #219)
+
+The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cut into levels of 0.1% (`lib/book.ts`), which
+holds the LMSR's cash at every level boundary and at least it in between (`specs/market-maker.md`, PR #398). It was
+called the ladder in #219, its levels rungs and its level boundaries knots.
+It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
+choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
+
+- **Frozen as integers.** The levels are computed once, when the market opens, and stored in `markets.maker_params` as
+  text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR), 490 levels on each side and the cap of
+  levels for one order, about 20 kB. Every price after that is integer arithmetic on what was stored, so a change of
+  runtime or of `lib/book.ts` cannot move a micro-unit of an open market. `b` is `markets.b` and never changes
+  (invariant 4), and the levels are never rewritten: the state of the book is the two share counts of the market, and an
+  order writes no level. The defaults (0.1% steps up to 99%, `BOOK_DEFAULTS` in `lib/book.ts`; no cap of levels for one order)
+  come from the simulation `npm run sim:book`.
+- **The pool.** `b·ln 2 + min(q) + P(|d|)`, with `d = q_yes − q_no` and `P` the chord of the LMSR's cash between level boundaries. An
+  order costs the change of it rounded up once (`lib/book-order.ts`), so the pool is the value plus at most one micro-unit
+  an order, as for every maker (clause 1). At a level boundary the book holds exactly the LMSR's cash for one order from
+  the opening; after several orders the LMSR's own rounding of each order can keep up to one micro-unit an order more.
+- **It ends at its last level.** An order may walk the whole book; one that would take the position past 99% or below
+  1% is refused with `invalid_size` (clause 5 of the contract) and nothing is written; a market never leaves the
+  book. The refusal names the largest order that works (the maker's
+  `limit`: in the message, in `details.maxSharesMicro`, and with the price it ends at in `details.priceAfter`), and a
+  quote carries the same size as `maxSharesMicro` (`null` for the LMSR), which the trade box shows. Resolve, void and the redeem of pairs are the engine's and unchanged: they move money
+  between accounts, and the pool covers every claim.
+- **The pages.** The descriptor has no closed forms (`curve` is `UNPRICED`: the trading widget stages no trade on a book
+  market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the book's own
+  integer prices (`sharesForStake`). The shown price is the LMSR's curve.
+- **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
+- **The fade (#219, `specs/market-maker.md` 7.1).** Where real orders give depth, the maker takes back its own unfilled levels
+  and offers them again when the depth goes (`lib/book-fade.ts`, pure; `server/book-fade.ts`, the hook and the admin reads).
+  It is reversible by construction: a taken-back level goes on a shelf in the stored state (`maker_params` in its layered form,
+  `{"v":2,"seq":…,"layers":[…]}`, told from the recipe, which is also version 2, by the `"seq"` prefix), not out of it, and a filled
+  level never goes. Only the levels in a band of 10 points round the reference price (the middle of the best bid and ask of the
+  whole book) fade, never the tails at 90 and above or 10 and below; a level goes only after 12 hours of depth (the hold advances at
+  events, not by a timer) and with hysteresis (out at 125% of the level's size in real depth, back at 75%). A return to a state the
+  market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
+  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers) and the stale levels retire. The reference
+  price is the mid of the whole book, so cancelling one side of the real depth can move it with no trade and make a return stale;
+  that is the rule working. The worst loss of all layers together never exceeds `K`.
+  The hook (`runFade`) runs in the transaction of every order that can change the depth (a market order, a limit order, a cancel),
+  after the trade and under the market's lock; it reads the real depth once through `depthSource` (`depthByLevel`), and a failure
+  rolls back its savepoint, not the order. `book_fade` is `auto` (default) or `off` (the kill switch, which restores every faded
+  market at once), per market too; `book_fade_events` is the audit, one row per event. The public part is `makerState` on the Market
+  response (`whole`, `faded`, `layered`, since, why), with no exposure or reserve numbers; admins read the rest at `/admin/book-fade`.
+  `scripts/book-fade-sim.ts` is the simulation behind the defaults.
+
+### Limit orders on a book (issue #219)
+
+A market whose maker offers levels (`MarketMaker.levels`, today the book) also takes limit orders: one YES-priced book of
+the open orders and the maker's levels, in whole percent. Every other market (the LMSR) refuses them
+(`limit_orders_unsupported`) and its trades are untouched. The rules of matching are pure (`lib/matching.ts`, unit and
+property tests); `server/limit-orders.ts` carries them out and `server/resting-orders.ts` reads and closes the orders.
+
+- **One path.** A market order and a limit order are the same walk (`bookTrade`): the open orders and the levels, price
+  order, the oldest first at equal prices, a resting order before a level at its price, at most 1000 fills (a guard on one transaction: an order that would meet more is refused whole). What crosses
+  fills at once at the resting order's price, and the rest of a limit order rests (no limit on the number or the size of open orders). `quote` and `trade` use it for a market with a book, and the same code fills both.
+- **Fills.** A buy meets a sale as a transfer of shares and cash. Two buys of opposite outcomes make a pair (the pool grows
+  by 1 a pair), two sales of opposite outcomes hand a pair back. Every account a fill touches then has its free pairs
+  closed, and each resting owner gets a row of `orders` of its own (`resting_order_id`) that the tape, the price history
+  and the site statistics leave out. The fee is on the incoming order's whole cash, never on a resting order.
+- **Escrow.** A resting buy's cash is held in the maker's account (`escrow` ledger rows, `resting_orders.escrow_micro`) and
+  counted apart from the pool, as the fee pot is; a resting sale locks the shares in place (an account's free shares are
+  its position less its open sales). `money-check` includes both.
+- **Locks.** The market first, then the accounts the order meets with the maker's in one statement in id order, then their
+  positions by account and outcome. A resolve or a void cancels every open order first (the escrow back to its owner) and
+  then pays as before. A pause refuses a new order and allows a cancel.
+- **The API.** `POST /markets/{id}/limit-orders`, `DELETE /limit-orders/{id}`, `GET /me/limit-orders` (an account's own
+  orders, open and closed, filled shares included) and `GET /markets/{id}/book` (the depth by level: the maker's shares, the
+  others' and the viewer's own, never who). `Market.hasBook` says whether a market takes limit orders.
+- **Tests.** `matching` (unit and property), `limit-orders` (the engine: money, locks, caps, resolve and void) and
+  `money-limit-orders` (random sequences with `checkMoney` after every step).
+
+### The reference price (issue #219)
+
+What the pages show as a market's YES price is its reference price, `lib/reference-price.ts` (`specs/market-maker.md`
+section 7): the maker's price while no real order rests near it, and once some do, the maker's price moved toward the
+mid of the best bid and ask (the maker's and the resting orders' together) by the resting orders' share of the depth
+near the price (`R / (R + M)`, both as the `b` that moves the price as far per share, so that depths add); a spread over
+10 points reads the last trade. It never leaves the maker's quote, and without real depth it is the maker's price
+exactly: the LMSR has none, and a book has none until limit orders rest in it, so no page changes for them.
+
+- **Stored with the fill.** `orders.reference_price`, `best_bid`, `best_ask`, `real_depth` and `maker_depth` (all null for
+  a fill from before) are written in the fill's own insert, and `markets.headline` (the sort price) and the same four
+  figures on the market in its update (`server/reference.ts`): no statement of their own. The real depth is read only for a
+  maker with levels of its own (`MarketMaker.standing`), through `setDepthSource` (`depthByLevel` of the limit orders). A
+  change of the book that is no fill asks `currentReference` and the engine stores it.
+- **Read by the pages, not by the money.** The cards, sparklines, day change, `𝔼` and the chart read `reference` (the
+  market, `MarketJson.reference`) and `referencePrice` (a fill) before the old columns; `outcomes[].price`, `priceBefore`
+  and `priceAfter` keep their meaning, the maker's. Marks, sale values, quotes and the trade box stay on the maker's
+  price: they are what a trade would meet. Nothing the engine or `money:check` reads depends on these columns.
+- **The forecast weights** a market by `makerDepth + realDepth` when it has a snapshot (`weightOf(market, depth)`),
+  else by its maker's `b`: the same number while nothing rests in it.
 
 ### Uploaded exports (issue #33)
 

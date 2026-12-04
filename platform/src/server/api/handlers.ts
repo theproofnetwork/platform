@@ -13,6 +13,17 @@ import { requestDeletion } from '../deletion';
 import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHandleCheck } from '../handles';
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
+import * as limitOrders from '../limit-orders';
+import {
+  FADE_ALLOWED,
+  acceptableRule,
+  getFadeSettings,
+  listBookFade,
+  readBookFade,
+  ruleFromApi,
+  setFadeSettings,
+  setMarketFade,
+} from '../book-fade';
 import { getSettings, updateSettings } from '../settings';
 import {
   getComment,
@@ -472,6 +483,65 @@ export const postOrder = route(async (req, params) => {
     { ...fill, outcome: fill.outcomeLabel, url: pageUrl(tradePath(fill.orderId)) },
     { status: fill.replayed ? 200 : 201, principal },
   );
+});
+
+/**
+ * A limit order (issue #219): what crosses the book is filled at once, the rest rests at its level. Refused on a
+ * market without a book (`limit_orders_unsupported`).
+ */
+export const postLimitOrder = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  requireCanTrade(principal.account);
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.LimitOrderRequest);
+  const placed = await limitOrders.placeLimitOrder({
+    accountId: principal.account.id,
+    marketId: market.id,
+    outcome: body.outcome,
+    side: body.side,
+    sharesMicro: body.sharesMicro,
+    limitLevel: body.limitLevel,
+    idempotencyKey: idempotencyKeyOf(req, body.idempotencyKey),
+    via: principal.method === 'token' ? 'api' : 'web',
+  });
+  const { fill } = placed;
+  return respond(
+    S.LimitOrderResult,
+    {
+      order: placed.order,
+      fill: fill && { ...fill, outcome: fill.outcomeLabel, url: pageUrl(tradePath(fill.orderId)) },
+      replayed: placed.replayed,
+    },
+    { status: placed.replayed ? 200 : 201, principal },
+  );
+});
+
+/** Takes back an open limit order of the caller's: a buy gets its escrow back. Allowed while the market is paused. */
+export const deleteLimitOrder = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const order = await limitOrders.cancelLimitOrder(principal.account.id, parseParam(params.id, S.Id, 'id'));
+  return respond(S.LimitOrder, order, { principal });
+});
+
+/** The caller's limit orders, in one market or every market. */
+export const getMyLimitOrders = route(async (req) => {
+  const principal = await requireAuth(req, 'read');
+  const q = parseQuery(req, S.MyLimitOrderQuery);
+  const market = q.market ? await marketOr404(q.market) : null;
+  return respond(
+    S.MyLimitOrders,
+    await views.accountLimitOrders(principal.account.id, { ...q, marketId: market?.id }),
+    { principal },
+  );
+});
+
+/** A market's depth by level, the maker's size and the others' apart, the caller's own marked. */
+export const getMarketBook = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  return respond(S.Book, await limitOrders.depthByLevel(getDb(), market.id, principal?.account.id ?? null), {
+    principal,
+  });
 });
 
 /** One trade, anonymous as the tape is: what its page shows. */
@@ -1238,6 +1308,46 @@ export const patchAdminSettings = route(async (req) => {
   const principal = await requireAuth(req, 'admin');
   const body = await parseBody(req, S.AdminSettingsRequest);
   return respond(S.AdminSettings, await updateSettings(body, principal.account), { principal });
+});
+
+// -- the book's reversible fade (issue #219) -------------------------------------
+
+async function presentBookFade() {
+  const list = await listBookFade();
+  return { mode: list.mode, rule: list.rule, allowed: FADE_ALLOWED, items: list.items };
+}
+
+export const getAdminBookFade = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AdminBookFade, await presentBookFade(), { principal });
+});
+
+export const patchAdminBookFade = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BookFadeSettingsRequest);
+  if (body.rule && !acceptableRule(ruleFromApi(body.rule), (await getFadeSettings()).rule)) {
+    throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
+  }
+  await setFadeSettings({ mode: body.mode, rule: body.rule }, principal.account);
+  return respond(S.AdminBookFade, await presentBookFade(), { principal });
+});
+
+export const getAdminBookFadeMarket = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
+});
+
+export const patchAdminBookFadeMarket = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.BookFadeMarketRequest);
+  const rule = body.rule === undefined ? undefined : body.rule === null ? null : ruleFromApi(body.rule);
+  if (rule && !acceptableRule(rule, (await getFadeSettings()).rule)) {
+    throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
+  }
+  await setMarketFade(market.id, { mode: body.mode, rule }, principal.account);
+  return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
 });
 
 export const postInviteRevoke = route(async (req, params) => {

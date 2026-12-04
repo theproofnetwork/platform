@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { listen, say } from '@/lib/ticket-link';
 import type { MarketJson, OutcomeLabel, PositionJson, QuoteJson } from '@/components/market-types';
 import { HelpMark } from '@/components/HelpMark';
 import { useOrder } from '@/components/orders';
@@ -13,8 +14,10 @@ import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { makerUi, type MakerUi } from '@/lib/maker-ui';
 import { parseAmount } from '@/lib/money';
 import { redeemedBy } from '@/lib/redeem';
+import { bookGuard, hasBook } from '@/lib/orders-ui';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
+import { LimitOrderForm, OrderKindSwitch, type OrderKind } from './LimitOrderForm';
 import { heldIn, RedeemNote } from './RedeemNote';
 
 /** The quick amounts under the amount: each adds to it. */
@@ -58,7 +61,8 @@ export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string;
 /**
  * What the quote says besides the amount, before the order (#408): the fee (a buy pays it on top, a sell has it taken
  * off: the amount above says which) and with it what a buy pays in all, with a "?" where the maker says what the fee
- * does; and where the trade takes the price, for a maker whose price a trade moves.
+ * does; where the trade takes the price, for a maker whose price a trade moves; and, for a maker that ends (the book),
+ * the most it takes of an order like this one.
  */
 export function QuoteExtras({
   quote,
@@ -75,6 +79,7 @@ export function QuoteExtras({
   closesAll: boolean;
 }) {
   const fee = BigInt(quote.feeMicro ?? '0');
+  const room = quote.maxSharesMicro == null ? null : BigInt(quote.maxSharesMicro);
   return (
     <>
       {fee > 0n && (
@@ -93,6 +98,12 @@ export function QuoteExtras({
             </p>
           )}
         </>
+      )}
+      {room !== null && (
+        <p className="mt-1 flex justify-between" data-testid="trade-limit">
+          <span>Most in one order</span>
+          <span className="font-mono">{sharesText(room < 0n ? -room : room, 2)} shares</span>
+        </p>
       )}
       {ui.priceImpact && (
         <p className="mt-1 flex justify-between" data-testid="price-impact">
@@ -164,6 +175,26 @@ export function TradeBox({
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
+  // A market with a book takes limit orders too (#219): Market or Limit, the limit form in `LimitOrderForm`.
+  const [kind, setKind] = useState<OrderKind>('market');
+  // A click on a price in the book: the ticket takes that price (and side), as a new limit form.
+  const [fill, setFill] = useState<{ level: number; nonce: number } | null>(null);
+  const limit = hasBook(market) && kind === 'limit';
+  // The book beside the ticket follows its outcome, and a click on a price there fills the ticket.
+  useEffect(() => {
+    say({ kind: 'outcome', marketId: market.id, outcome: side });
+  }, [market.id, side]);
+  useEffect(
+    () =>
+      listen(market.id, (m) => {
+        if (m.kind !== 'pick') return;
+        setSide(m.outcome);
+        setMode(m.side);
+        setKind('limit');
+        setFill((f) => ({ level: m.level, nonce: (f?.nonce ?? 0) + 1 }));
+      }),
+    [market.id],
+  );
   const [first, setFirst] = useState<{
     side: OutcomeLabel;
     title: string;
@@ -207,7 +238,10 @@ export function TradeBox({
     if (!quote || order === null) return;
     // A first buy, as far as this browser knows: no shares held here, and the screen never shown.
     const firstBuy = mode === 'buy' && positions.length === 0 && firstTradeDue();
-    const r = await send(side, order.toString(), quote.costMicro);
+    // On a book market the order carries a worst-price guard: the quoted cost plus 1%, so a book that moved meanwhile
+    // refuses it (slippage_exceeded) instead of filling far worse than shown. Other markets send the quote as it is.
+    const guard = hasBook(market) ? bookGuard(BigInt(quote.costMicro)).toString() : quote.costMicro;
+    const r = await send(side, order.toString(), guard);
     if (r.ok && firstBuy) {
       markFirstTradeShown();
       setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl, image: shareImage });
@@ -258,9 +292,10 @@ export function TradeBox({
             </TabsTrigger>
           ))}
         </TabsList>
+        {hasBook(market) && <OrderKindSwitch kind={kind} onChange={setKind} />}
 
         {/* One panel for both: what it asks for changes with the tab. */}
-        <TabsContent value={mode} className="px-5 pt-4 pb-5">
+        <TabsContent value={limit ? 'limit' : mode} className="px-5 pt-4 pb-5">
           <SegmentedControl
             aria-label="Yes or No"
             size="lg"
@@ -410,6 +445,22 @@ export function TradeBox({
             </Button>
           )}
         </TabsContent>
+        {limit && (
+          <TabsContent value={mode}>
+            <LimitOrderForm
+              key={`${market.id}:${mode}:${fill?.nonce ?? 0}`}
+              initialLevel={fill?.level}
+              market={market}
+              side={mode}
+              outcome={side}
+              onOutcome={setSide}
+              signedIn={signedIn}
+              positions={positions}
+              quickAdd={QUICK_ADD}
+              onPlaced={onFilled}
+            />
+          </TabsContent>
+        )}
       </Tabs>
       <FirstTradeDialog trade={first} onClose={() => setFirst(null)} />
       <p className="border-t border-rule-soft px-5 py-2.5 text-center text-[12px] text-faint">

@@ -17,8 +17,8 @@ afterAll(remove);
 
 describe('F-408-conformance: every market maker keeps the contract', () => {
   it('the second maker is registered, and is not the LMSR', () => {
-    expect(makerTypes()).toEqual(['lmsr', HYPERBOLIC_TYPE]);
-    expect(makerUiTypes()).toEqual(['lmsr', HYPERBOLIC_TYPE]);
+    expect(makerTypes()).toEqual(['lmsr', 'book', HYPERBOLIC_TYPE]);
+    expect(makerUiTypes()).toEqual(['lmsr', 'book', HYPERBOLIC_TYPE]);
     const [a, b] = [getMaker('lmsr'), getMaker(HYPERBOLIC_TYPE)];
     const state = (m: typeof a) => m.stateOf(m.open(100_000_000n).b, [60_000_000n, 25_000_000n]);
     // Same collateral, same shares: another price and another cost.

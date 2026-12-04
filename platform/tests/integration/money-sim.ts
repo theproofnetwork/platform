@@ -113,15 +113,19 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
 
 /**
  * A void that needs the treasury. The poorest trader (t3) buys 100 YES in the first market, t1 pushes the price up,
- * t3 sells at a gain and puts all it has into the second market (as many shares as it can pay for, so that it is the
+ * t3 sells at a gain and puts all it has into the second market (as many shares as it can pay for, in two orders, so
+ * that it is the
  * same for every maker, whatever its prices). Voiding the first market gives every account its net
  * stake back, and t3 owes its gain, which it no longer holds: refused until the admin accepts a shortfall.
  */
 export const VOID_SHORTFALL: Op[] = [
   { kind: 'buy', who: 3, market: 0, side: 'yes', shares: 100_000_000 },
-  { kind: 'buy', who: 1, market: 0, side: 'yes', shares: 300_000_000 },
+  { kind: 'buy', who: 1, market: 0, side: 'yes', shares: 100_000_000 },
+  { kind: 'buy', who: 1, market: 0, side: 'yes', shares: 100_000_000 },
+  { kind: 'buy', who: 1, market: 0, side: 'yes', shares: 100_000_000 },
   // The positions held, in order: t1's, then t3's.
   { kind: 'sell', pick: 1, percent: 100 },
+  { kind: 'buy', who: 3, market: 1, side: 'no', shares: 'afford' },
   { kind: 'buy', who: 3, market: 1, side: 'no', shares: 'afford' },
   { kind: 'void', market: 0, accept: false },
   { kind: 'void', market: 0, accept: true },
@@ -405,8 +409,13 @@ export class Sim {
     let hi = 5_000n * 1_000_000n;
     while (hi - lo > 1n) {
       const mid = (lo + hi) / 2n;
-      const priced = await quote(m.id, side === 'yes' ? m.yes : m.no, mid, db, accountId);
-      if (priced.costMicro + priced.feeMicro <= balance) lo = mid;
+      // A maker that has nothing more to sell that far (the book ends at 99%)
+      // refuses, which is "more than it pays for".
+      const priced = await quote(m.id, side === 'yes' ? m.yes : m.no, mid, db, accountId).catch((error: unknown) => {
+        if ((error as { code?: unknown }).code === 'invalid_size') return null;
+        throw error;
+      });
+      if (priced && priced.costMicro + priced.feeMicro <= balance) lo = mid;
       else hi = mid;
     }
     return lo;

@@ -36,6 +36,7 @@ import {
   outcomes,
   positions,
   problems,
+  restingOrders,
   submissions,
   transfers,
   verificationEvidence,
@@ -53,9 +54,12 @@ import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costBasis, withRedeems } from '@/lib/cost-basis';
 import { microToFloat } from '@/lib/money';
+import type { ReferenceJson } from '@/lib/reference-price';
 import { tradeFeeMicro } from '@/lib/fee';
+import { makerState } from './book-fade';
 import { getMaker, type MarketMaker, type MakerState } from './makers';
 import { getTradeFeeBps } from './settings';
+import { makerHasBook, presentLimitOrder } from './limit-orders';
 import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
@@ -314,6 +318,16 @@ export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'r
   return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
 }
 
+/**
+ * The market's reference price and what it was made of at its latest fill (issue #219, `lib/reference-price.ts`):
+ * `null` once it ended, or when it has none (it has not traded since the columns were added): a page then reads the
+ * maker's price, as it always did. `headline` is the reference price itself, which also sorts the lists.
+ */
+function referenceOf(m: Market): ReferenceJson | null {
+  if (m.status !== 'open' || m.headline === null || m.realDepth === null || m.makerDepth === null) return null;
+  return { price: m.headline, bid: m.bestBid, ask: m.bestAsk, realDepth: m.realDepth, makerDepth: m.makerDepth };
+}
+
 function presentMarket(
   m: Market,
   p: Problem,
@@ -331,6 +345,7 @@ function presentMarket(
     maker.stateOf(
       m.b,
       sorted.map((r) => r.sharesMicro),
+      m.makerParams,
     ),
   );
   const resolved = sorted.find((r) => r.id === m.resolvedOutcomeId);
@@ -348,16 +363,19 @@ function presentMarket(
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     maker: m.maker,
+    hasBook: makerHasBook(m.maker),
     b: m.b,
     collateralMicro: m.collateralMicro,
     gifted: m.collateralSponsorId !== null,
     creatorFeeShareBps: m.creatorFeeShareBps,
+    ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
       sharesMicro: r.sharesMicro,
       price: m.status === 'resolved' ? (r.id === m.resolvedOutcomeId ? 1 : 0) : ps[i],
     })),
+    reference: referenceOf(m),
     volumeMicro: m.volumeMicro,
     orderCount: m.orderCount,
     lastTradeAt: m.lastTradeAt,
@@ -1254,6 +1272,8 @@ export async function marketOrders(
     .where(
       and(
         eq(orders.marketId, marketId),
+        // A resting order's side of a fill is a row of its own, which the tape leaves out (issue #219).
+        isNull(orders.restingOrderId),
         c
           ? sql`(${orders.createdAt}, ${orders.id}) ${sql.raw(newestFirst ? '<' : '>')} (${c.createdAt}::timestamptz, ${c.id}::uuid)`
           : undefined,
@@ -1271,6 +1291,7 @@ export async function marketOrders(
     costMicro: order.costMicro,
     priceBefore: order.priceBefore,
     priceAfter: order.priceAfter,
+    referencePrice: order.referencePrice,
     createdAt: order.createdAt,
   }));
   const last = rows[q.limit - 1];
@@ -1289,7 +1310,7 @@ export async function findTrade(id: string, database: Db = getDb()) {
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
     .innerJoin(problems, eq(problems.id, markets.problemId))
-    .where(eq(orders.id, id));
+    .where(and(eq(orders.id, id), isNull(orders.restingOrderId)));
   if (!row) return null;
   const { order, market: m, problem: p } = row;
   return {
@@ -1456,6 +1477,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     const state = maker.stateOf(
       market.b,
       board.map((o) => o.sharesMicro),
+      market.makerParams,
     );
     const price = maker.prices(state)[outcome.ordinal];
     const shares = microToFloat(position.sharesMicro);
@@ -1744,6 +1766,51 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       priceBefore: order.priceBefore,
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
+    }),
+  );
+}
+
+/**
+ * An account's limit orders (issue #219), newest first: the ones resting now, the ones that are over, or all of them,
+ * in one market or in every market. The `orders` it was filled by are in `accountOrders`.
+ */
+export async function accountLimitOrders(
+  accountId: string,
+  q: { cursor?: string; limit: number; status: 'open' | 'closed' | 'all'; marketId?: string },
+  database: Db = getDb(),
+) {
+  const rows = await database
+    .select({
+      row: restingOrders,
+      market: markets,
+      problem: problems,
+      createdAtText: createdAtText(restingOrders.createdAt),
+    })
+    .from(restingOrders)
+    .innerJoin(markets, eq(markets.id, restingOrders.marketId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(
+      and(
+        eq(restingOrders.accountId, accountId),
+        q.status === 'open'
+          ? eq(restingOrders.status, 'open')
+          : q.status === 'closed'
+            ? not(eq(restingOrders.status, 'open'))
+            : undefined,
+        q.marketId ? eq(restingOrders.marketId, q.marketId) : undefined,
+        before(restingOrders, q.cursor),
+      ),
+    )
+    .orderBy(desc(restingOrders.createdAt), desc(restingOrders.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.row.id })),
+    q.limit,
+    ({ row, market, problem }) => ({
+      ...presentLimitOrder(row),
+      marketSlug: market.slug,
+      marketLabel: marketLabel(market.kind, market),
+      marketUrl: pageUrl(marketPath(problem, market.slug)),
     }),
   );
 }
@@ -2353,7 +2420,7 @@ export async function openPositionValues(accountIds: string[], database: Db): Pr
   }
   for (const h of open) {
     const maker = getMaker(h.market.maker);
-    const state = maker.stateOf(h.market.b, shares.get(h.market.id)!);
+    const state = maker.stateOf(h.market.b, shares.get(h.market.id)!, h.market.makerParams);
     const sale = saleValue(maker, state, h.outcome.ordinal, h.sharesMicro, feeBps);
     out.set(h.accountId, (out.get(h.accountId) ?? 0n) + sale);
   }
@@ -2399,14 +2466,18 @@ export async function priceHistories(
 ): Promise<Map<string, YesPoint[]>> {
   const out = new Map<string, YesPoint[]>(marketIds.map((id) => [id, []]));
   if (marketIds.length === 0) return out;
+  // The price after a fill is the market's reference price at it when it has one (issue #219), else the price the fill
+  // left, as before the reference price. The price a market opened at is always the fill's own.
   const yes = (after: boolean) =>
-    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+    after
+      ? sql<number>`coalesce(${orders.referencePrice}, case when ${outcomes.label} = 'yes' then ${orders.priceAfter} else 1 - ${orders.priceAfter} end)`
+      : sql<number>`case when ${outcomes.label} = 'yes' then ${orders.priceBefore} else 1 - ${orders.priceBefore} end`;
   // The first fill of each market: the price it opened at, and where the span starts.
   const firstsRead = database
     .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-    .where(inArray(orders.marketId, marketIds))
+    .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId)))
     .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
   // A market without fills has no rows in either, so both go out together, naming every market.
   const idList = sql.join(
@@ -2418,7 +2489,7 @@ export async function priceHistories(
   const bucketsRead = database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
     select market_id, at, yes from (
       select o.market_id, o.created_at as at,
-        case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
+        coalesce(o.reference_price, case when oc.label = 'yes' then o.price_after else 1 - o.price_after end) as yes,
         row_number() over (
           partition by o.market_id,
             width_bucket(extract(epoch from o.created_at), extract(epoch from s.t0), extract(epoch from ${now.toISOString()}::timestamptz) + 1, ${points})
@@ -2426,9 +2497,9 @@ export async function priceHistories(
         ) as rn
       from ${orders} o
       join ${outcomes} oc on oc.id = o.outcome_id
-      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) group by market_id) s
+      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) and resting_order_id is null group by market_id) s
         on s.market_id = o.market_id
-      where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
+      where o.market_id in (${idList}) and o.resting_order_id is null and o.created_at <= ${now.toISOString()}::timestamptz
     ) x where rn = 1`);
   const [firsts, result] = await Promise.all([firstsRead, bucketsRead]);
   const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
@@ -2451,20 +2522,24 @@ export async function pricesAt(
 ): Promise<Map<string, number | null>> {
   const out = new Map<string, number | null>(marketIds.map((id) => [id, null]));
   if (marketIds.length === 0) return out;
+  // The price after a fill is the market's reference price at it when it has one (issue #219), else the price the fill
+  // left, as before the reference price. The price a market opened at is always the fill's own.
   const yes = (after: boolean) =>
-    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+    after
+      ? sql<number>`coalesce(${orders.referencePrice}, case when ${outcomes.label} = 'yes' then ${orders.priceAfter} else 1 - ${orders.priceAfter} end)`
+      : sql<number>`case when ${outcomes.label} = 'yes' then ${orders.priceBefore} else 1 - ${orders.priceBefore} end`;
   const [opened, before] = await Promise.all([
     database
       .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(false) })
       .from(orders)
       .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-      .where(inArray(orders.marketId, marketIds))
+      .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId)))
       .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id)),
     database
       .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(true) })
       .from(orders)
       .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-      .where(and(inArray(orders.marketId, marketIds), lte(orders.createdAt, at)))
+      .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId), lte(orders.createdAt, at)))
       .orderBy(orders.marketId, desc(orders.createdAt), desc(orders.id)),
   ]);
   for (const r of opened) out.set(r.marketId, r.yes);

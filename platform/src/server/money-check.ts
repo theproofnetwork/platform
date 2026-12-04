@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { withinBudget } from '@/lib/book-fade';
+import { decodeFade, isFadeForm } from '@/lib/book-fade-params';
 import { formatMicro } from '@/lib/money';
 import { TREASURY_HANDLE } from './engine';
 import { reconcileBalances, type Db, type Executor, type LedgerReason } from './ledger';
@@ -116,8 +118,10 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
   const markets = await rows(
     ex,
     sql`
-      select m.id, m.slug, m.status, m.b, m.maker as maker_type, m.fee_pot_micro as pot, k.balance_micro as maker,
-        (select count(*) from orders o where o.market_id = m.id)::int as orders,
+      select m.id, m.slug, m.status, m.b, m.maker as maker_type, m.maker_params, m.fee_pot_micro as pot, k.balance_micro as maker,
+        (select count(*) from orders o where o.market_id = m.id and o.resting_order_id is null)::int as orders,
+        (select coalesce(sum(r.escrow_micro), 0) from resting_orders r where r.market_id = m.id and r.status = 'open') as escrow,
+        (select count(*) from resting_orders r where r.market_id = m.id and r.status = 'open')::int as open_orders,
         (select coalesce(sum(o.fee_micro), 0) from orders o where o.market_id = m.id) as fees
       from markets m join accounts k on k.id = m.maker_account_id`,
   );
@@ -151,6 +155,8 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
       if (asBig(m.pot) !== 0n) bad.push(`${slug}: is ${asText(m.status)} but its fee pot still holds ${asBig(m.pot)}`);
       if (board.some((o) => Number(o.open_positions) !== 0))
         bad.push(`${slug}: is ${asText(m.status)} but a position is open`);
+      if (Number(m.open_orders) !== 0)
+        bad.push(`${slug}: is ${asText(m.status)} but ${asText(m.open_orders)} limit orders are open`);
       continue;
     }
     const makerType = asText(m.maker_type);
@@ -161,7 +167,9 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
     // The fee pot is every fee its orders paid, and is in the maker's account on top of the pool.
     const pot = asBig(m.pot);
     if (pot !== asBig(m.fees)) bad.push(`${slug}: its fee pot is ${pot}, its orders paid ${asBig(m.fees)} in fees`);
-    const pool = maker - pot;
+    // The cash held for open limit orders is in the maker's account too, counted apart from the pool (issue #219).
+    const escrow = asBig(m.escrow);
+    const pool = maker - pot - escrow;
     const shares = board.map((o) => asBig(o.shares));
     // The claims on the pool are the holders' shares: they must add up to the market's share vector, and none is short.
     board.forEach((o, i) => {
@@ -176,9 +184,30 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
       bad.push(`${slug}: its maker holds ${pool} for its pool, less than the ${claim} a resolution could pay`);
     }
     // The pool is the maker's value for the state (C(q) for the LMSR), plus the rounding of each order (always in its
-    // favour) and of the collateral.
+    // favour) and of the collateral. A limit order's fills are rows of `orders` too: only the incoming order's round.
     const impl = getMaker(makerType);
-    const value = impl.valueMicro(impl.stateOf(Number(m.b), shares));
+    let value: number;
+    try {
+      value = impl.valueMicro(
+        impl.stateOf(Number(m.b), shares, m.maker_params === null ? null : asText(m.maker_params)),
+      );
+    } catch (err) {
+      // What the maker froze when the market opened (the book's levels) can no longer be read: its value is unknown.
+      bad.push(`${slug}: its market maker cannot value it: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    // A faded or re-anchored book (issue #219): what its levels can lose, posted and held, stays within the maker's
+    // collateral. A fade moves no money, so this is the whole of its money invariant.
+    if (makerType === 'book' && m.maker_params !== null && isFadeForm(asText(m.maker_params))) {
+      try {
+        if (!withinBudget(Number(m.b), decodeFade(asText(m.maker_params), Number(m.b)).layers)) {
+          bad.push(`${slug}: its faded book can lose more than its collateral`);
+        }
+      } catch (err) {
+        bad.push(`${slug}: its faded book cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+    }
     const slack = Number(pool) - value;
     const orders = Number(m.orders);
     if (slack < -FLOAT_SLACK_MICRO || slack > orders + 1 + FLOAT_SLACK_MICRO) {
@@ -241,6 +270,36 @@ async function checkFees(ex: Executor, problems: string[]): Promise<void> {
       `${wrong.length} orders with a fee that is not what their fee ledger rows took, for example ${wrong
         .slice(0, EXAMPLES)
         .map((r) => `${asText(r.id)}: fee ${asBig(r.fee)}, paid ${asBig(r.paid)}`)
+        .join('; ')}${more(wrong.length)}`,
+    );
+  }
+}
+
+/**
+ * The shares an account's open sales hold are in its position (issue #219): they are never more than it holds, or an
+ * order would sell what is not there. Escrow is checked with the pool above.
+ */
+async function checkLockedShares(ex: Executor, problems: string[]): Promise<void> {
+  const wrong = await rows(
+    ex,
+    sql`
+      select r.account_id, r.market_id, r.outcome, sum(r.remaining_micro) as locked, coalesce(max(p.shares_micro), 0) as held
+      from resting_orders r
+        join outcomes o on o.market_id = r.market_id and o.label = r.outcome
+        left join positions p on p.account_id = r.account_id and p.outcome_id = o.id
+      where r.status = 'open' and r.side = 'sell'
+      group by r.account_id, r.market_id, r.outcome
+      having sum(r.remaining_micro) > coalesce(max(p.shares_micro), 0)
+      order by r.market_id, r.account_id`,
+  );
+  if (wrong.length > 0) {
+    problems.push(
+      `${wrong.length} accounts have open sales for more shares than they hold, for example ${wrong
+        .slice(0, EXAMPLES)
+        .map(
+          (r) =>
+            `${asText(r.account_id)} in ${asText(r.market_id)}: ${asBig(r.locked)} for sale, ${asBig(r.held)} held`,
+        )
         .join('; ')}${more(wrong.length)}`,
     );
   }
@@ -319,6 +378,7 @@ async function readReport(ex: Executor): Promise<MoneyReport> {
   await checkMarkets(ex, problems);
   await checkRedeems(ex, problems);
   await checkFees(ex, problems);
+  await checkLockedShares(ex, problems);
   return {
     sourcesMicro,
     sinksMicro,

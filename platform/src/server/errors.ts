@@ -26,7 +26,11 @@ export type EngineErrorCode =
   | 'slippage_exceeded'
   | 'invalid_market'
   | 'account_banned'
-  | 'admin_cannot_trade';
+  | 'admin_cannot_trade'
+  | 'limit_orders_unsupported'
+  | 'self_cross'
+  | 'order_not_open'
+  | 'too_many_fills';
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;

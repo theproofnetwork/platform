@@ -5,6 +5,7 @@
  */
 
 import type { MarketKind } from '@/lib/market-kinds';
+import type { ReferenceJson } from '@/lib/reference-price';
 
 export type OutcomeLabel = 'yes' | 'no';
 
@@ -57,12 +58,22 @@ export interface MarketJson {
   dueAt: string;
   /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
   maker: string;
+  /** Whether it takes limit orders and has a depth to show: its maker is a book (#219). The API always sends it. */
+  hasBook?: boolean;
+  /** A book maker's state: all its levels, some taken back, or re-anchored (#219). Only on a market with a book. */
+  makerState?: {
+    state: 'whole' | 'faded' | 'layered';
+    since: string | null;
+    reason: 'real_depth' | 'reanchored' | null;
+  };
   b: number;
   collateralMicro: string;
   gifted: boolean;
   /** The share of the fees left after the creator's loss is repaid that the creator gets, in basis points (#408). */
   creatorFeeShareBps: number;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
+  /** Its reference price after the latest fill and what it was made of (#219); `null`/absent: the pages read the maker's price. */
+  reference?: ReferenceJson | null;
   volumeMicro: string;
   orderCount: number;
   lastTradeAt: string | null;
@@ -139,11 +150,15 @@ export interface QuoteJson {
   /** The YES and NO pairs the order closes, and what they pay (#218); `"0"` for a quote asked without credentials. */
   redeemedPairsMicro?: string;
   redeemPayoutMicro?: string;
+  /** The largest order of this kind the maker still takes, signed like `sharesMicro` (the book, #219); null for the LMSR. */
+  maxSharesMicro?: string | null;
 }
 
 export interface FillJson {
   id: string;
   outcome: OutcomeLabel;
+  /** The market's reference price after this fill, YES whatever `outcome` is (#219); `null`/absent for an older fill. */
+  referencePrice?: number | null;
   /** An AI agent's trade: sent with an API key, or by an agent's account (#262). Absent on a fill made in the page. */
   agent?: boolean;
   sharesMicro: string;
@@ -181,7 +196,12 @@ export function positionChange(p: PositionJson): bigint | null {
  * the outcome traded, so a NO fill's are turned over: a NO buy that takes NO from 50% to 63.5% took YES from 50%
  * to 36.5%. Everything that shows a market's price shows YES (issue #384).
  */
-export function yesOf(f: Pick<FillJson, 'outcome' | 'priceBefore' | 'priceAfter'>, after: boolean): number {
+export function yesOf(
+  f: Pick<FillJson, 'outcome' | 'priceBefore' | 'priceAfter' | 'referencePrice'>,
+  after: boolean,
+): number {
+  // The market's price after a fill is its reference price when it has one (issue #219), already YES.
+  if (after && f.referencePrice != null) return f.referencePrice;
   const p = after ? f.priceAfter : f.priceBefore;
   return f.outcome === 'yes' ? p : 1 - p;
 }
