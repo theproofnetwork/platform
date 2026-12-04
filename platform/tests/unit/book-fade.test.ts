@@ -1,0 +1,697 @@
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import { bookForCollateral, maxLossMicro, reserveMicro, type Book, type Level } from '@/lib/book';
+import { orderCostMicro } from '@/lib/book-order';
+import {
+  FADE_RULE_DEFAULTS,
+  NO_DEPTH,
+  effectiveRule,
+  fadeNumbers,
+  levelKey,
+  levelTicks,
+  publicLevels,
+  staleCostMicro,
+  stepFade,
+  validRule,
+  withinBudget,
+  type FadeRule,
+  type RealDepth,
+  type StepInput,
+} from '@/lib/book-fade';
+import { decodeFade, encodeFade, positionLayerZero, stateOfBook } from '@/lib/book-fade-params';
+import {
+  buildLayer,
+  budgetOf,
+  capacityOf,
+  depthForReserve,
+  layerCash,
+  layerForReserve,
+  layerReserve,
+  lossNow,
+  offersOf,
+  poolExact,
+  poolMicro,
+  positionsConsistent,
+  quoteLayers,
+  ratCeil,
+  ratSub,
+  worstLoss,
+  type Layer,
+  type Shares,
+} from '@/lib/book-layers';
+import { BeyondBookError } from '@/lib/book-order';
+
+/**
+ * Issue #219, step 10 of `specs/market-maker.md` (section 9): the reversible fade of the book, held to what 7.1 claims, on
+ * random sequences of orders and fades, with no database. The database half (the hook in the order's transaction, the
+ * settings, the admin read, resolve and void of a faded market) is `tests/integration/book-fade.test.ts`.
+ */
+
+const NUM_RUNS = 120;
+const K = 100_000_000n;
+const book: Book = bookForCollateral(K);
+const B = book.b;
+const BUDGET = budgetOf(B);
+const layerZero = (): Layer => stateOfBook(book).layers[0];
+const NO_REST: Record<string, number> = {};
+const RULE: FadeRule = { ...FADE_RULE_DEFAULTS, holdMs: 0 };
+
+/** Real depth of `mult` times a level's size on both sides, at every whole percent from `from` to `to`. */
+function depthOf(mult: number, from: number, to: number, size: bigint = book.up[0].size): RealDepth {
+  const bid = new Map<number, bigint>();
+  const ask = new Map<number, bigint>();
+  const each = (BigInt(Math.round(mult * 1000)) * size) / 1000n;
+  for (let tick = from; tick <= to; tick += 1) {
+    if (each > 0n) {
+      bid.set(tick, each);
+      ask.set(tick, each);
+    }
+  }
+  return { bid, ask };
+}
+
+/** Real bids at the ticks `bids` and real asks at `asks` (both inclusive), `mult` times a level's size at each. */
+function split(mult: number, bids: [number, number], asks: [number, number]): RealDepth {
+  return { bid: depthOf(mult, bids[0], bids[1]).bid, ask: depthOf(mult, asks[0], asks[1]).ask };
+}
+
+/** The layer with its unfilled levels between two whole percents moved to the shelf: a maker after a long fade. */
+function shelved(layer: Layer, from: number, to: number): Layer {
+  const posted: Record<'up' | 'down', Level[]> = { up: [], down: [] };
+  const shelf: Record<'up' | 'down', Level[]> = { up: [...layer.shelf.up], down: [...layer.shelf.down] };
+  for (const side of ['up', 'down'] as const) {
+    for (const level of layer[side]) {
+      const { lo, hi } = levelTicks(level, side);
+      (lo >= from && hi <= to ? shelf[side] : posted[side]).push(level);
+    }
+  }
+  return { ...layer, up: posted.up, down: posted.down, shelf };
+}
+
+function stepOf(
+  layers: readonly Layer[],
+  real: RealDepth,
+  patch: Partial<StepInput> = {},
+): ReturnType<typeof stepFade> {
+  return stepFade({ b: B, layers, real, rule: RULE, mode: 'auto', now: 1_000_000, rested: NO_REST, ...patch });
+}
+
+const poolOf = (layers: readonly Layer[], q: Shares) => poolMicro(budgetOf(B), layers, q);
+const ZERO: Shares = { yes: 0n, no: 0n };
+
+describe('F-219-fade: the layers', () => {
+  it('a book with one layer prices every order as the book of step 7 does', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            index: fc.constantFrom(0, 1),
+            buy: fc.boolean(),
+            at: fc.double({ min: 0, max: 1, noNaN: true }),
+          }),
+          { minLength: 1, maxLength: 25 },
+        ),
+        (moves) => {
+          let q: Shares = ZERO;
+          let layers: Layer[] = [layerZero()];
+          for (const move of moves) {
+            const held = move.index === 0 ? q.yes : q.no;
+            const room = 5_000_000n;
+            const size = 1n + BigInt(Math.floor(move.at * Number(room)));
+            const shares = move.buy ? size : -(size < held ? size : held);
+            if (shares === 0n) continue;
+            const expected = (() => {
+              try {
+                return orderCostMicro(book, [q.yes, q.no], move.index, shares);
+              } catch {
+                return null;
+              }
+            })();
+            const got = (() => {
+              try {
+                return quoteLayers(budgetOf(B), layers, q, move.index, shares);
+              } catch (err) {
+                if (err instanceof BeyondBookError) return null;
+                throw err;
+              }
+            })();
+            expect(got === null).toBe(expected === null);
+            if (got === null || expected === null) continue;
+            expect(got.costMicro).toBe(expected);
+            layers = positionLayerZero(got.layers, got.q);
+            q = got.q;
+            expect(positionsConsistent(layers, q)).toBe(true);
+          }
+        },
+      ),
+      { numRuns: NUM_RUNS },
+    );
+  });
+
+  it('the reserve of a layer is the loss at its farther end, whatever the position', () => {
+    // Equal to `reserveMicro` of the book, and the loss at every sampled position is within it.
+    const small = bookForCollateral(2_000_000n);
+    const l: Layer = { ...stateOfBook(small).layers[0] };
+    const flat = reserveMicro(small, { d: 0n, cash: 0n });
+    expect(layerReserve(l)).toBe(flat);
+    // The loss at any position never exceeds it.
+    let d = -[...small.down].reduce((s, x) => s + x.size, 0n);
+    const top = [...small.up].reduce((s, x) => s + x.size, 0n);
+    const step = (top - d) / 300n || 1n;
+    for (; d <= top; d += step) {
+      const at: Layer = { ...l, d };
+      const loss = (d > 0n ? d : -d) - ratCeil(layerCash(at));
+      expect(loss).toBeLessThanOrEqual(layerReserve(l));
+    }
+  });
+
+  it('the pool of layers follows the pair identity: a redeemed pair takes one unit from each count and one from the pool', () => {
+    const layers = [layerZero()];
+    const traded = quoteLayers(BUDGET, layers, ZERO, 0, 40_000_000n);
+    const next = quoteLayers(BUDGET, traded.layers, traded.q, 1, 25_000_000n);
+    const before = poolExact(BUDGET, positionLayerZero(next.layers, next.q), next.q);
+    const q2: Shares = { yes: next.q.yes - 7_000_000n, no: next.q.no - 7_000_000n };
+    const after = poolExact(BUDGET, positionLayerZero(next.layers, q2), q2);
+    expect(ratCeil(ratSub(before, after))).toBe(7_000_000n);
+  });
+
+  it('depths add: layers at one anchor offer, level by level, the levels of one book of the summed size', () => {
+    const a = buildLayer(0, 100_000_000, 50);
+    const c = buildLayer(1, 44_000_000, 50);
+    const sum = buildLayer(2, 144_000_000, 50);
+    const offers = offersOf([a, c], 'up');
+    // The merged offers at one price are the two layers' levels; their sizes and costs add to the summed book's, to rounding.
+    for (let i = 0; i < sum.up.length; i += 1) {
+      const pair = offers.slice(2 * i, 2 * i + 2);
+      expect(pair).toHaveLength(2);
+      const size = pair[0].sizeMicro + pair[1].sizeMicro;
+      expect(Number(size - sum.up[i].size)).toBeGreaterThanOrEqual(-2);
+      expect(Number(size - sum.up[i].size)).toBeLessThanOrEqual(2);
+    }
+    // And a buy of x shares costs the same on both layers as on the summed one, to a micro-unit a level.
+    const x = 30_000_000n;
+    const both = quoteLayers(0n, [a, c], ZERO, 0, x).costMicro;
+    const one = quoteLayers(0n, [sum], ZERO, 0, x).costMicro;
+    expect(Number(both - one)).toBeGreaterThanOrEqual(-10);
+    expect(Number(both - one)).toBeLessThanOrEqual(10);
+  });
+
+  it('a layer anchored at p with a reserve R has a worst loss of R: brute force over every position', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 2, max: 98 }), fc.bigInt({ min: 2_000_000n, max: 90_000_000n }), (anchor, r) => {
+        const layer = layerForReserve(1, r, anchor);
+        expect(layer).not.toBeNull();
+        const l = layer!;
+        const worst = layerReserve(l);
+        expect(worst).toBeLessThanOrEqual(r);
+        // Equal to R to within the rounding of the levels (a micro-unit or so a level, 98 levels).
+        expect(Number(r - worst)).toBeLessThanOrEqual(200 + Number(r) * 1e-6);
+        // By brute force: the loss at every position along the layer, in both directions, from its anchor.
+        const up = l.up.reduce((s, x) => s + x.size, 0n);
+        const down = l.down.reduce((s, x) => s + x.size, 0n);
+        let max = 0n;
+        const stepSize = (up + down) / 200n || 1n;
+        for (let d = -down; d <= up; d += stepSize) {
+          const at: Layer = { ...l, d };
+          const loss = (d > 0n ? d : -d) - ratCeil(layerCash(at));
+          if (loss > max) max = loss;
+        }
+        expect(max).toBeLessThanOrEqual(worst);
+        // The ends are where it is reached.
+        expect(max).toBeGreaterThanOrEqual(worst - worst / 20n);
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it('the spec formula, b = R / ln(1 / min(p, 1 - p)), has a worst loss of R as the price goes to 1 (the continuous layer)', () => {
+    for (const anchor of [10, 30, 50, 60, 80, 90]) {
+      const r = 15_200_000n;
+      const p = anchor / 100;
+      const b = Number(r) / Math.log(1 / Math.min(p, 1 - p));
+      // The loss moving from p to `end`: b·ln(end / p) up, b·ln((1 - end) ... ) down; the larger tends to R.
+      const up = b * Math.log((1 - 1e-12) / p);
+      const down = b * Math.log((1 - 1e-12) / (1 - p));
+      expect(Math.max(up, down)).toBeCloseTo(Number(r), -2);
+      // The layer posted, cut at 99%, is sized to the cut: a little deeper than the spec's, with the same worst loss.
+      expect(depthForReserve(r, Math.min(98, Math.max(2, anchor)))).toBeGreaterThan(b * 0.99);
+    }
+  });
+});
+
+describe('F-219-fade: what a stale return costs', () => {
+  it('b·KL matches the numbers of 7.1: 2.9 / 11.9 / 27.8 / 53.1 for a book at 60 / 70 / 80 / 90% against a maker at 50%', () => {
+    const k = (p: number) => staleCostMicro(B, p, 0.5) / 1e6;
+    expect(k(0.6)).toBeCloseTo(2.9, 1);
+    expect(k(0.7)).toBeCloseTo(11.9, 1);
+    expect(k(0.8)).toBeCloseTo(27.8, 1);
+    expect(k(0.9)).toBeCloseTo(53.1, 1);
+  });
+
+  it('is the most an arbitrageur who knows the book price takes from the stale levels, by brute force', () => {
+    for (const [pBook, anchorAt] of [
+      [0.6, 0],
+      [0.7, 0],
+      [0.8, 0],
+      [0.62, 30_000_000],
+    ] as const) {
+      // The maker at a position `d0`, its levels as they were; an arbitrageur sells the shares worth `pBook` to it.
+      let layers: Layer[] = [layerZero()];
+      let q: Shares = ZERO;
+      if (anchorAt > 0) {
+        const moved = quoteLayers(BUDGET, layers, q, 0, BigInt(anchorAt));
+        layers = positionLayerZero(moved.layers, moved.q);
+        q = moved.q;
+      }
+      const pMaker = 1 / (1 + Math.exp(-Number(layers[0].d) / B));
+      // Brute force: buy x shares, x from 0 to the end of the book in a fine grid; the gain is the book's price × x − cost.
+      let best = 0;
+      const grid = 400;
+      const room = Number(capacityOf(layers, 'up'));
+      for (let i = 1; i <= grid; i += 1) {
+        const x = BigInt(Math.round((room * i) / grid));
+        let cost: bigint;
+        try {
+          cost = quoteLayers(BUDGET, layers, q, 0, x).costMicro;
+        } catch {
+          continue;
+        }
+        best = Math.max(best, pBook * Number(x) - Number(cost));
+      }
+      const closed = staleCostMicro(B, pBook, pMaker);
+      // From a level boundary the book's chord lies on or above the curve, so the arbitrageur gains a little less than the
+      // curve's `b·KL`; from the middle of a level the maker holds the chord's surplus there (at most 0.13 credits at `K = 100`).
+      expect(best).toBeLessThanOrEqual(closed * (1 + 1e-9) + 130_000);
+      expect(best).toBeGreaterThanOrEqual(closed * 0.97 - 50_000);
+    }
+  });
+});
+
+describe('F-219-fade: the rule', () => {
+  it('a book with no real orders never fades, and never comes back from nothing', () => {
+    const step = stepOf([layerZero()], NO_DEPTH);
+    expect(step.events).toEqual([]);
+    expect(step.layers[0].up).toEqual(book.up);
+    expect(step.layers[0].down).toEqual(book.down);
+  });
+
+  it('fades the unfilled levels near the price when real depth is there, and only after it has rested', () => {
+    const real = depthOf(1.5, 44, 56);
+    const first = stepOf([layerZero()], real, { rule: { ...RULE, holdMs: 60_000 } });
+    expect(first.events).toEqual([]);
+    expect(Object.keys(first.rested).length).toBeGreaterThan(0);
+    // Not yet, 30 seconds later; yes at 60.
+    const early = stepOf([layerZero()], real, {
+      rule: { ...RULE, holdMs: 60_000 },
+      rested: first.rested,
+      now: 1_030_000,
+    });
+    expect(early.events).toEqual([]);
+    const later = stepOf([layerZero()], real, {
+      rule: { ...RULE, holdMs: 60_000 },
+      rested: first.rested,
+      now: 1_000_000 + 60_000,
+    });
+    expect(later.events.map((e) => e.kind)).toEqual(['out']);
+    const faded = later.events[0].levels;
+    // Only levels inside the band (45 to 55 here) went; none of the tails.
+    expect(faded.length).toBeGreaterThan(0);
+    for (const level of faded) {
+      expect(level.hi).toBeGreaterThan(45);
+      expect(level.lo).toBeLessThan(55);
+    }
+    expect(later.layers[0].up.length).toBeLessThan(book.up.length);
+    expect(later.layers[0].shelf.up.length + later.layers[0].shelf.down.length).toBe(faded.length);
+    // The reserve falls, the pool does not move: no early refund.
+    expect(worstLoss(later.layers)).toBeLessThan(worstLoss([layerZero()]));
+    expect(poolOf(later.layers, ZERO)).toBe(poolOf([layerZero()], ZERO));
+  });
+
+  it('keeps the tails: nothing at or beyond 90% or at or below 10% fades, however deep the real book is', () => {
+    const step = stepOf([layerZero()], depthOf(5, 1, 99));
+    const kept = step.layers[0];
+    const faded = step.events.flatMap((e) => e.levels);
+    for (const level of faded) {
+      expect(level.lo).toBeLessThan(90);
+      expect(level.hi).toBeGreaterThan(10);
+    }
+    expect(kept.up.some((l) => levelTicks(l, 'up').lo >= 90)).toBe(true);
+    expect(kept.down.some((l) => levelTicks(l, 'down').hi <= 10)).toBe(true);
+  });
+
+  it('needs real depth on both sides of the price', () => {
+    const asks = depthOf(2, 44, 56);
+    const oneSided: RealDepth = { bid: new Map(), ask: asks.ask };
+    expect(stepOf([layerZero()], oneSided).events).toEqual([]);
+  });
+
+  it('leaves a level alone when the depth is between the two thresholds (hysteresis)', () => {
+    const l = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
+    expect(l[0].shelf.up.length).toBeGreaterThan(0);
+    // 75% of a level's size on each tick: above the in-threshold of 50%, below the out-threshold of 100%: nothing changes.
+    const between = stepOf(l, depthOf(0.75, 44, 56));
+    expect(between.events).toEqual([]);
+    expect(between.layers).toEqual(l);
+    // Below 50%: they come back.
+    const dropped = stepOf(l, depthOf(0.2, 44, 56));
+    expect(dropped.events.some((e) => e.kind === 'in')).toBe(true);
+  });
+
+  it('a filled level never fades, and a partly filled one neither', () => {
+    const moved = quoteLayers(BUDGET, [layerZero()], ZERO, 0, book.up[0].size * 2n + book.up[2].size / 2n);
+    const layers = positionLayerZero(moved.layers, moved.q);
+    const step = stepOf(layers, depthOf(3, 44, 56));
+    // The first three levels (two filled, one partly) are still posted, in order.
+    expect(step.layers[0].up.slice(0, 3)).toEqual(book.up.slice(0, 3));
+    expect(layerCash(step.layers[0])).toEqual(layerCash(layers[0]));
+    expect(poolOf(step.layers, moved.q)).toBe(poolOf(layers, moved.q));
+  });
+
+  it('kills the fade: mode off brings everything back at the old state, whatever the depth', () => {
+    const out = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
+    expect(out[0].up.length).toBeLessThan(book.up.length);
+    const back = stepOf(out, depthOf(3, 44, 56), { mode: 'off' });
+    expect(back.events.map((e) => e.kind)).toEqual(['restore']);
+    expect(back.layers[0].up).toEqual(book.up);
+    expect(back.layers[0].down).toEqual(book.down);
+    expect(back.layers[0].shelf.up).toEqual([]);
+  });
+
+  it('a round trip through fade out and fade in is the book as it was', () => {
+    const out = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
+    const back = stepOf(out, depthOf(0.1, 44, 56)).layers;
+    expect(back[0].up).toEqual(book.up);
+    expect(back[0].down).toEqual(book.down);
+    expect(back[0].shelf).toEqual({ up: [], down: [] });
+    expect(poolOf(back, ZERO)).toBe(poolOf([layerZero()], ZERO));
+  });
+
+  it('when the price has moved, the stale levels are replaced by a new layer at the price of the day, with the reserve nothing else is using', () => {
+    // After a long fade only the tails are posted. The real book then sits at 80/81 and thins out.
+    const gone = stepOf([shelved(layerZero(), 11, 89)], split(0.05, [77, 80], [81, 84]));
+    const kinds = gone.events.map((e) => e.kind);
+    expect(kinds).toEqual(['reanchor', 'retire']);
+    const fresh = gone.layers[gone.layers.length - 1];
+    expect(fresh.id).toBe(1);
+    expect(fresh.anchorTicks).toBe(81);
+    expect(fresh.d).toBe(0n);
+    // Its worst loss is the reserve nothing else used, to the rounding of its levels; all together within K.
+    const old = worstLoss([gone.layers[0]]);
+    expect(layerReserve(fresh)).toBeLessThanOrEqual(BUDGET - old);
+    expect(Number(BUDGET - old - layerReserve(fresh))).toBeLessThan(500);
+    expect(withinBudget(B, gone.layers)).toBe(true);
+    // The old layer's shelf is empty: what it held back is retired, the new layer is the book near the price now.
+    expect(gone.layers[0].shelf).toEqual({ up: [], down: [] });
+    // The pool did not move.
+    expect(poolOf(gone.layers, ZERO)).toBe(poolOf([layerZero()], ZERO));
+    // And the new layer quotes both sides at the price: an ask just above 81 and a bid just below.
+    const ask = offersOf(gone.layers, 'up')[0];
+    const bid = offersOf(gone.layers, 'down')[0];
+    expect(Number(ask.priceNum) / Number(ask.priceDen)).toBeGreaterThan(0.81);
+    expect(Number(ask.priceNum) / Number(ask.priceDen)).toBeLessThan(0.82);
+    expect(Number(bid.priceNum) / Number(bid.priceDen)).toBeLessThan(0.81);
+    expect(Number(bid.priceNum) / Number(bid.priceDen)).toBeGreaterThan(0.8);
+  });
+
+  it('returns stale levels at the old state when the price has hardly moved (the cost is under the threshold)', () => {
+    // Out between 40 and 60; the real book sits at 52/53 and thins out: the levels at 50 to 52 are stale, at a cost of
+    // b·KL(0.53 ‖ 0.5) = 0.4, which is far under a tenth of the free reserve.
+    const out = shelved(layerZero(), 40, 60);
+    const step = stepOf([out], split(0.05, [49, 52], [53, 56]));
+    expect(step.events.map((e) => e.kind)).toEqual(['in']);
+    expect(step.events[0].staleCostMicro).toBeGreaterThan(0);
+    expect(step.layers).toHaveLength(1);
+    expect(step.layers[0].up).toEqual(book.up);
+    expect(step.layers[0].down).toEqual(book.down);
+    expect(withinBudget(B, step.layers)).toBe(true);
+  });
+
+  it('is bounded: at most maxLayers layers, and a fresh layer needs minDepthPct of b', () => {
+    const real = split(0.05, [77, 80], [81, 84]);
+    const full = shelved(layerZero(), 11, 89);
+    const capped = stepOf([full], real, { rule: { ...RULE, maxLayers: 1 } });
+    expect(capped.layers).toHaveLength(1);
+    expect(capped.events.some((e) => e.kind === 'reanchor')).toBe(false);
+    // The stale levels stay out; the bids, which are not stale, are back.
+    expect(capped.layers[0].shelf.up.length).toBeGreaterThan(0);
+    expect(capped.layers[0].shelf.down.length).toBe(0);
+    // With almost nothing free, the layer would hold under 5% of b: no re-anchor.
+    const filled = book.up.filter((l) => levelTicks(l, 'up').hi <= 80).reduce((s, l) => s + l.size, 0n);
+    const spent = quoteLayers(BUDGET, [layerZero()], ZERO, 0, filled);
+    const poor = shelved(positionLayerZero(spent.layers, spent.q)[0], 81, 89);
+    const thin = stepOf([poor], split(0.05, [88, 90], [91, 92]), { rule: { ...RULE, staleCostMaxPct: 0 } });
+    expect(thin.layers.length).toBeLessThanOrEqual(2);
+    expect(withinBudget(B, thin.layers)).toBe(true);
+  });
+
+  it('the numbers 7.1 shows: the reference price, the band, b_real and b_maker, the reserve and the budget', () => {
+    const n = fadeNumbers({ b: B, layers: [layerZero()], real: depthOf(1, 44, 56) }, FADE_RULE_DEFAULTS);
+    expect(n.referenceTicks).toBe(50);
+    expect(n.bandLowTicks).toBe(45);
+    expect(n.bandHighTicks).toBe(55);
+    expect(n.realB).toBeGreaterThan(0);
+    expect(n.makerB).toBeLessThan(n.bStar);
+    expect(n.budgetMicro).toBe(maxLossMicro(B));
+    expect(n.reserveMicro).toBe(worstLoss([layerZero()]));
+    expect(n.headroomMicro).toBe(BUDGET - n.reserveMicro);
+    expect(n.exposureMicro).toBe(0n);
+    expect(effectiveRule({ bandTicks: 9 }, null, { holdMs: 5 })).toMatchObject({
+      bandTicks: 9,
+      holdMs: 5,
+      outPct: 100,
+    });
+    expect(validRule({ bandTicks: 5, outPct: 100, inPct: 50, holdMs: 0 })).toBe(true);
+    expect(validRule({ bandTicks: 5, outPct: 50, inPct: 50, holdMs: 0 })).toBe(false);
+    expect(publicLevels([layerZero()]).every((l) => l.status === 'open')).toBe(true);
+  });
+});
+
+describe('F-219-fade: random sequences', () => {
+  type Op =
+    | { kind: 'trade'; index: number; buy: boolean; at: number; mode: 'small' | 'level' | 'wide' }
+    | { kind: 'real'; centre: number; width: number; mult: number }
+    | { kind: 'wait'; ms: number }
+    | { kind: 'mode'; off: boolean };
+
+  const opArb: fc.Arbitrary<Op> = fc.oneof(
+    {
+      weight: 4,
+      arbitrary: fc.record({
+        kind: fc.constant<'trade'>('trade'),
+        index: fc.constantFrom(0, 1),
+        buy: fc.boolean(),
+        at: fc.double({ min: 0, max: 1, noNaN: true }),
+        mode: fc.constantFrom<'small' | 'level' | 'wide'>('small', 'level', 'wide'),
+      }),
+    },
+    {
+      weight: 4,
+      arbitrary: fc.record({
+        kind: fc.constant<'real'>('real'),
+        centre: fc.integer({ min: 15, max: 85 }),
+        width: fc.integer({ min: 3, max: 14 }),
+        mult: fc.constantFrom(0, 0.2, 0.7, 1.2, 2.5),
+      }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({ kind: fc.constant<'wait'>('wait'), ms: fc.integer({ min: 1_000, max: 200_000 }) }),
+    },
+    { weight: 1, arbitrary: fc.record({ kind: fc.constant<'mode'>('mode'), off: fc.boolean() }) },
+  );
+
+  /** The real depth the maker's offers allow: no bid above its best ask and no ask below its best bid (an order that crossed would have traded). */
+  function uncrossed(real: RealDepth, layers: readonly Layer[]): RealDepth {
+    const ask = offersOf(layers, 'up')[0];
+    const bid = offersOf(layers, 'down')[0];
+    const askTick = ask ? Math.floor((100 * Number(ask.priceNum)) / Number(ask.priceDen)) : 100;
+    const bidTick = bid ? Math.ceil((100 * Number(bid.priceNum)) / Number(bid.priceDen)) : 0;
+    return {
+      bid: new Map([...real.bid].filter(([t]) => t <= askTick)),
+      ask: new Map([...real.ask].filter(([t]) => t >= bidTick)),
+    };
+  }
+
+  it('the worst loss of everything held and posted stays within K, the pool covers the claim, the positions add up, over every sequence', () => {
+    fc.assert(
+      fc.property(fc.array(opArb, { minLength: 5, maxLength: 60 }), (ops) => {
+        let layers: Layer[] = [layerZero()];
+        let q: Shares = ZERO;
+        let real: RealDepth = NO_DEPTH;
+        let rested: Record<string, number> = {};
+        let now = 1_000_000;
+        let off = false;
+        const rule: FadeRule = { ...RULE, holdMs: 30_000 };
+        for (const op of ops) {
+          if (op.kind === 'trade') {
+            const held = op.index === 0 ? q.yes : q.no;
+            const level = book.up[0].size;
+            const wanted =
+              op.mode === 'small'
+                ? 1n + BigInt(Math.floor(op.at * 5_000))
+                : op.mode === 'level'
+                  ? 1n + BigInt(Math.floor(op.at * Number(level)))
+                  : 1n + BigInt(Math.floor(op.at * 60_000_000));
+            const shares = op.buy ? wanted : -(wanted < held ? wanted : held);
+            if (shares === 0n) continue;
+            try {
+              const quoted = quoteLayers(BUDGET, layers, q, op.index, shares);
+              layers = positionLayerZero(quoted.layers, quoted.q);
+              q = quoted.q;
+            } catch (err) {
+              if (!(err instanceof BeyondBookError)) throw err;
+            }
+          } else if (op.kind === 'real') {
+            real = depthOf(op.mult, op.centre - op.width, op.centre + op.width);
+          } else if (op.kind === 'wait') {
+            now += op.ms;
+          } else {
+            off = op.off;
+          }
+          const before = poolOf(layers, q);
+          const step = stepFade({
+            b: B,
+            layers,
+            real: uncrossed(real, layers),
+            rule,
+            mode: off ? 'off' : 'auto',
+            now,
+            rested,
+          });
+          layers = step.layers;
+          rested = step.rested;
+          // The fade moves no money: the pool is what it was.
+          expect(poolOf(layers, q)).toBe(before);
+          expect(positionsConsistent(layers, q)).toBe(true);
+          // The budget: exposure plus posted reserve is at most K.
+          expect(worstLoss(layers)).toBeLessThanOrEqual(BUDGET);
+          expect(lossNow(layers)).toBeLessThanOrEqual(worstLoss(layers));
+          // The pool covers what the winners are owed, and the maker never goes below 0 on either outcome.
+          const owed = q.yes > q.no ? q.yes : q.no;
+          expect(poolOf(layers, q)).toBeGreaterThanOrEqual(owed);
+          // Every level the layers hold is a level the book built, or a level of a layer: no level is made up or counted twice.
+          const keys = new Set<string>();
+          for (const layer of layers) {
+            for (const side of ['up', 'down'] as const) {
+              for (const lv of [...layer[side], ...layer.shelf[side]]) {
+                const key = levelKey(layer.id, side, lv);
+                expect(keys.has(key)).toBe(false);
+                keys.add(key);
+              }
+            }
+          }
+          const posted = layers[0].up.length + layers[0].shelf.up.length;
+          expect(posted).toBe(book.up.length);
+        }
+      }),
+      { numRuns: NUM_RUNS },
+    );
+  });
+
+  it('a round trip across fades never profits the trader, and fading and returning never moves the pool', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 40 }),
+        fc.double({ min: 0.2, max: 4, noNaN: true }),
+        fc.constantFrom(0, 1),
+        (tens, mult, index) => {
+          const size = BigInt(tens) * 1_000_000n;
+          const start: Layer[] = [layerZero()];
+          const bought = quoteLayers(BUDGET, start, ZERO, index, size);
+          let layers = positionLayerZero(bought.layers, bought.q);
+          // The depth arrives, the maker's unfilled levels near the price fade; then it goes, they come back.
+          const faded = stepFade({
+            b: B,
+            layers,
+            real: uncrossed(depthOf(mult, 30, 70), layers),
+            rule: RULE,
+            mode: 'auto',
+            now: 5,
+            rested: NO_REST,
+          });
+          layers = faded.layers;
+          const poolBetween = poolOf(layers, bought.q);
+          expect(poolBetween).toBe(poolOf(positionLayerZero(bought.layers, bought.q), bought.q));
+          const back = stepFade({
+            b: B,
+            layers,
+            real: NO_DEPTH,
+            rule: RULE,
+            mode: 'auto',
+            now: 10,
+            rested: faded.rested,
+          });
+          layers = back.layers;
+          expect(poolOf(layers, bought.q)).toBe(poolBetween);
+          const sold = quoteLayers(BUDGET, layers, bought.q, index, -size);
+          // Cost and proceeds: the trader paid at least what it got back.
+          expect(bought.costMicro + sold.costMicro).toBeGreaterThanOrEqual(0n);
+          // And the maker's pool is where it began, plus the rounding.
+          const end = poolOf(positionLayerZero(sold.layers, sold.q), sold.q);
+          expect(end).toBeGreaterThanOrEqual(BUDGET);
+          expect(end - BUDGET).toBeLessThanOrEqual(4n);
+        },
+      ),
+      { numRuns: NUM_RUNS },
+    );
+  });
+});
+
+describe('F-219-fade: the stored form', () => {
+  it('reads the first form as one layer and writes the second so that it reads back as it was', () => {
+    const first = decodeFade(
+      JSON.stringify({
+        v: 1,
+        up: book.up.map((l) => [l.size.toString(), l.cost.toString()]),
+        down: book.down.map((l) => [l.size.toString(), l.cost.toString()]),
+      }),
+      B,
+    );
+    expect(first.layers).toHaveLength(1);
+    expect(first.layers[0].up).toEqual(book.up);
+    expect(first.seq).toBe(0);
+    const gone = stepOf([shelved(first.layers[0], 11, 89)], split(0.05, [77, 80], [81, 84]));
+    expect(gone.layers.length).toBeGreaterThan(1);
+    const state = {
+      layers: gone.layers,
+      rested: { '0:up:1:1': 123 },
+      seq: 4,
+      mode: 'auto' as const,
+      rule: { bandTicks: 7 },
+    };
+    const text = encodeFade(state);
+    const back = decodeFade(text, B);
+    expect(back.layers.length).toBe(state.layers.length);
+    back.layers.forEach((layer, i) => {
+      expect(layer.up).toEqual(state.layers[i].up);
+      expect(layer.down).toEqual(state.layers[i].down);
+      expect(layer.shelf).toEqual(state.layers[i].shelf);
+      expect(layer.id).toBe(state.layers[i].id);
+      expect(layer.b).toBe(i === 0 ? B : state.layers[i].b);
+      if (i > 0) expect(layer.d).toBe(state.layers[i].d);
+    });
+    expect(back.rested).toEqual(state.rested);
+    expect(back.mode).toBe('auto');
+    expect(back.rule).toEqual({ bandTicks: 7 });
+    expect(encodeFade(back)).toBe(text);
+  });
+
+  it('refuses anything that is not what it writes', () => {
+    for (const text of [
+      '',
+      'nope',
+      '{"v":3}',
+      '{"v":2,"layers":[],"seq":0}',
+      '{"v":2,"seq":-1,"layers":[{"id":0,"anchor":50,"up":[],"down":[]}]}',
+      '{"v":2,"seq":0,"mode":"maybe","layers":[{"id":0,"anchor":50,"up":[],"down":[]}]}',
+    ]) {
+      expect(() => decodeFade(text, B)).toThrow(RangeError);
+    }
+  });
+
+  it('is small: the stored state of a market with a re-anchored layer is a few kilobytes', () => {
+    const gone = stepOf([shelved(layerZero(), 11, 89)], split(0.05, [77, 80], [81, 84]));
+    const text = encodeFade({ layers: gone.layers, rested: {}, seq: 3, mode: null, rule: null });
+    expect(text.length).toBeLessThan(16_000);
+  });
+});

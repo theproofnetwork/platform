@@ -51,8 +51,9 @@ describe('F-219-book-view: the depth as the page reads it', () => {
     expect(view.depth.asks[0]).toEqual({ level: 51, makerMicro: 5771550n, othersMicro: 2000000n, ownMicro: 0n });
     expect(view.depth.bids[0].ownMicro).toBe(1500000n);
     expect(view.maker).toEqual(QUOTING);
-    const faded = toBookView({ ...json, fade: { mode: 'auto', phase: 'stepped_back', withdrawn: 4 } });
+    const faded = toBookView({ ...json, fade: { mode: 'auto', state: 'faded', fadedLevels: 4 } });
     expect(faded.maker).toEqual({ mode: 'auto', phase: 'stepped_back', withdrawn: 4 });
+    expect(toBookView({ ...json, fade: { mode: 'auto', state: 'layered' } }).maker.phase).toBe('returning');
   });
 
   it('a market has a book when the API says so, or by its maker when an older answer does not', () => {

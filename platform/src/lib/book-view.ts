@@ -10,10 +10,12 @@ import type { FadeMode, MakerPhase, MakerStateInfo } from '@/lib/maker-state';
  * - the depth and `hasBook`: `GET /markets/{id}/book` and `Market.hasBook`, the limit orders branch
  *   (`claude/219-limit-orders`, 032530b9): `BookLevel { level, makerMicro, othersMicro, ownMicro }`, asks cheapest
  *   first, bids dearest first, a sum of other accounts' orders and never who, `ownMicro` `"0"` signed out.
- * - the fade state: NOT in the contract yet (branch `claude/219-book-fade`). {@link BookJson.fade} is what this file
- *   expects it to be, and until it is there the maker is shown as quoting the whole book, which is what it does.
- * - the maker's exposure: `GET /admin/markets/{id}/book` (this branch), and the settings `GET`/`PATCH /admin/settings`
- *   with `bookFade`, `defaultMarketMaker` (this branch adds `bookFade`).
+ * - the fade: `claude/219-book-fade` (8c107d3d). The admin side is its `GET`/`PATCH /admin/book-fade` and
+ *   `/admin/book-fade/{id}` (state `whole`, `faded` or `layered`; the money numbers of one market). The PUBLIC state is
+ *   not in its contract yet (it has `GET /markets/{id}/maker-book` with levels; one small field on the depth is
+ *   asked for instead): {@link BookJson.fade} is what this file expects, and while it is absent the maker is shown as
+ *   quoting the whole book.
+ * - `default_market_maker`: `GET`/`PATCH /admin/settings`.
  */
 
 export interface BookLevelJson {
@@ -29,9 +31,15 @@ export interface BookJson {
   hasBook: boolean;
   asks: BookLevelJson[];
   bids: BookLevelJson[];
-  /** Not in the contract yet: what the fade engine will report about the maker. */
-  fade?: { mode: FadeMode; phase: MakerPhase; withdrawn: number };
+  /** Not in the contract yet: what the fade engine reports about the maker (the names are its own). */
+  fade?: { mode: FadeMode; state: FadeState; fadedLevels?: number };
 }
+
+/** The fade engine's word for the maker's book: `whole`, some levels out (`faded`), or re-anchored (`layered`). */
+export type FadeState = 'whole' | 'faded' | 'layered';
+
+/** The fade's state as the page words it. A `layered` maker offers its levels again, around today's price. */
+const PHASE: Record<FadeState, MakerPhase> = { whole: 'quoting', faded: 'stepped_back', layered: 'returning' };
 
 /** What the depth view draws. */
 export interface BookView {
@@ -56,7 +64,9 @@ export function toBookView(json: BookJson): BookView {
     marketId: json.marketId,
     hasBook: json.hasBook,
     depth: { asks: json.asks.map(levelOf), bids: json.bids.map(levelOf) },
-    maker: json.fade ?? QUOTING,
+    maker: json.fade
+      ? { mode: json.fade.mode, phase: PHASE[json.fade.state] ?? 'quoting', withdrawn: json.fade.fadedLevels ?? 0 }
+      : QUOTING,
   };
 }
 
@@ -79,45 +89,65 @@ export async function fetchBook(marketId: string, signal?: AbortSignal): Promise
 
 // -- the admin's side -----------------------------------------------------------
 
-/** The wire form of `S.AdminMarketBook`. */
-export interface BookExposureJson {
+/** The part of `S.AdminBookFadeMarket` the panel shows: one market's fade and the money numbers. */
+export interface BookFadeMarketJson {
   marketId: string;
-  slug: string;
-  status: string;
-  collateralMicro: string;
-  maxLossMicro: string;
-  positionMicro: string;
-  cashMicro: string;
-  lossMicro: string;
-  reserveMicro: string;
-  postedMicro: string;
-  levels: { total: number; traded: number };
+  applies: boolean;
+  mode: FadeMode;
+  modeSource: 'setting' | 'market';
+  setting: FadeMode;
+  state: FadeState;
+  rule: { bandTicks: number; outPct: number; inPct: number; holdSeconds: number };
+  depth: { bStarMicro: number; realBMicro: number; makerBMicro: number };
+  money: {
+    budgetMicro: string;
+    exposureMicro: string;
+    postedReserveMicro: string;
+    reserveMicro: string;
+    headroomMicro: string;
+  };
+  levels: { status: string }[];
+  pending: unknown[];
 }
 
-export async function fetchBookExposure(marketId: string, signal?: AbortSignal): Promise<BookExposureJson> {
-  return getJson<BookExposureJson>(`/api/v1/admin/markets/${marketId}/book`, signal);
+export const fetchBookFadeMarket = (marketId: string, signal?: AbortSignal) =>
+  getJson<BookFadeMarketJson>(`/api/v1/admin/book-fade/${marketId}`, signal);
+
+/** One market's own mode (`null`: back to the setting). */
+export const patchBookFadeMarket = (marketId: string, mode: FadeMode | null) =>
+  sendJson<BookFadeMarketJson>(`/api/v1/admin/book-fade/${marketId}`, { mode });
+
+/** The part of `S.AdminBookFade` the panel uses. */
+export interface BookFadeSettingsJson {
+  mode: FadeMode;
 }
 
-/** The wire form of `S.AdminSettings`, the part the maker controls use. */
+export const fetchBookFadeSettings = (signal?: AbortSignal) =>
+  getJson<BookFadeSettingsJson>('/api/v1/admin/book-fade', signal);
+
+export const patchBookFadeSettings = (mode: FadeMode) =>
+  sendJson<BookFadeSettingsJson>('/api/v1/admin/book-fade', { mode });
+
+/** The part of `S.AdminSettings` the panel uses. */
 export interface MakerSettingsJson {
   defaultMarketMaker: string;
-  bookFade: FadeMode;
-  allowed: { defaultMarketMaker: string[]; bookFade: FadeMode[] };
+  allowed: { defaultMarketMaker: string[] };
 }
 
 export const fetchMakerSettings = (signal?: AbortSignal) =>
   getJson<MakerSettingsJson>('/api/v1/admin/settings', signal);
 
-/** Changes one maker setting; the others stay. Throws the API's message when it refuses. */
-export async function patchMakerSettings(
-  patch: Partial<Pick<MakerSettingsJson, 'defaultMarketMaker' | 'bookFade'>>,
-): Promise<MakerSettingsJson> {
-  const res = await fetch('/api/v1/admin/settings', {
+export const patchDefaultMaker = (defaultMarketMaker: string) =>
+  sendJson<MakerSettingsJson>('/api/v1/admin/settings', { defaultMarketMaker });
+
+/** A `PATCH`: the new state, or an error with the API's message. */
+async function sendJson<T>(url: string, patch: unknown): Promise<T> {
+  const res = await fetch(url, {
     method: 'PATCH',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  const body = (await res.json().catch(() => null)) as (MakerSettingsJson & { error?: { message?: string } }) | null;
+  const body = (await res.json().catch(() => null)) as (T & { error?: { message?: string } }) | null;
   if (!res.ok || !body) throw new Error(body?.error?.message ?? `request failed (${res.status})`);
   return body;
 }

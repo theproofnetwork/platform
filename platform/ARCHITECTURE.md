@@ -337,11 +337,11 @@ depth. What the maker is doing (`MakerState.tsx`, the words in `lib/maker-state.
 reads are in `lib/book-view.ts`, so that a change in the fade engine's answer is one file. A level is a YES price in whole
 percent today and may be finer: only `lib/book-depth.ts` turns a level into a label.
 
-The admin panel (`BookAdmin.tsx`, under the market's other admin controls, which stay on the page for now) reads the
-platform's maker settings (`default_market_maker`, `book_fade`) and sets them through `PATCH /admin/settings`, and shows a
-book maker's exposure and reserve (`GET /admin/markets/{id}/book`, `server/book-exposure.ts`: the loss it carries and the
-worst case from here, `specs/market-maker.md` 3.4 and 7.1). The panel changes no market: a maker and its levels are fixed when a
-market opens (invariant 4), so the settings are all an admin can change.
+The admin panel (`BookAdmin.tsx`, under the market's other admin controls, which stay on the page for now) sets the default maker
+(`PATCH /admin/settings`) and the fade mode, for all book markets and for one (`PATCH /admin/book-fade` and `/admin/book-fade/{id}`,
+the fade engine's routes), and shows a book maker's loss, reserve and headroom from the same `GET /admin/book-fade/{id}`
+(`specs/market-maker.md` 3.4 and 7.1). It adds no route and no setting of its own. The panel changes no market: a maker and
+its levels are fixed when a market opens (invariant 4).
 
 ### Uploaded exports (issue #33)
 

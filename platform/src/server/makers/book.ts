@@ -1,6 +1,9 @@
 import { bForCollateral, buildBook, maxLossMicro, reach, type Book } from '@/lib/book';
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
 import { levelsOf } from '@/lib/book-levels';
+import { decodeFade, encodeFade, positionLayerZero } from '@/lib/book-fade-params';
+import { layerCurvePrice } from '@/lib/book-fade';
+import { offersOf, poolExact, quoteLayers, ratFloor, type Direction, type Layer } from '@/lib/book-layers';
 import { decodeBook, encodeBook } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
@@ -42,13 +45,47 @@ function bookOf(state: MakerState): Book {
   if (known) return known;
   let book: Book;
   try {
-    book = state.params ? decodeBook(state.params, state.b) : buildBook(state.b);
+    book = state.params ? bookOfParams(state.params, state.b) : buildBook(state.b);
   } catch (err) {
     throw new EngineError('invalid_market', `the book of this market cannot be read: ${(err as Error).message}`);
   }
   if (KNOWN.size >= KNOWN_MAX) KNOWN.delete(KNOWN.keys().next().value!);
   KNOWN.set(key, book);
   return book;
+}
+
+/**
+ * The book a stored text means: the levels of the opening (the first form), or, once the fade has written its own form
+ * (`lib/book-fade-params.ts`), the levels that layer 0 posts now. Priced the same way: a level that faded is not in the
+ * array, and the position and the cash do not change by it.
+ */
+function bookOfParams(params: string, b: number): Book {
+  if (!isFadeForm(params)) return decodeBook(params, b);
+  const layer = decodeFade(params, b).layers[0];
+  return { b, up: layer.up, down: layer.down };
+}
+
+/** Whether the params are in the fade's form (`{"v":2,…`), which is how `encodeFade` begins. */
+const isFadeForm = (params: string | null | undefined): params is string => params?.startsWith('{"v":2') === true;
+
+/** The layers of a market that has more than one (a re-anchor added one), with every position set; else `null`. */
+const LAYERED = new Map<string, readonly Layer[]>();
+function layersOf(state: MakerState): Layer[] | null {
+  if (!isFadeForm(state.params)) return null;
+  const key = state.params;
+  let decoded = LAYERED.get(key);
+  if (!decoded) {
+    try {
+      decoded = decodeFade(key, state.b).layers;
+    } catch (err) {
+      throw new EngineError('invalid_market', `the book of this market cannot be read: ${(err as Error).message}`);
+    }
+    if (LAYERED.size >= KNOWN_MAX) LAYERED.delete(LAYERED.keys().next().value!);
+    LAYERED.set(key, decoded);
+  }
+  if (decoded.length < 2) return null;
+  const [yes, no] = sharesOf(state);
+  return positionLayerZero(decoded, { yes, no });
 }
 
 /** The share counts of a state as integers: the maker's state keeps them as floats, exact below 2^53. */
@@ -62,11 +99,32 @@ function sharesOf(state: MakerState): [bigint, bigint] {
 
 /** The two outcomes' prices: the softmax of `q / b`, as the LMSR's curve gives them, so that both sum to 1 and none is 0. */
 function curvePrices(state: MakerState): number[] {
+  // With more than one layer (a re-anchor, #219 7.1) the price shown is the newest layer's: the one at the price of the day.
+  const layers = layersOf(state);
+  if (layers) {
+    const yes = layerCurvePrice(layers[layers.length - 1]);
+    return [yes, 1 - yes];
+  }
   const x = state.q.map((q) => q / state.b);
   const max = Math.max(...x);
   const e = x.map((v) => Math.exp(v - max));
   const sum = e[0] + e[1];
   return e.map((v) => v / sum);
+}
+
+/**
+ * What a taker meets from this state, best price first, in YES terms: `lib/matching.ts`'s `MakerLevel`. The levels the
+ * book posts now, all layers merged by price, so a level that has faded is not there and depths at one price add.
+ */
+export function levelsOfState(
+  state: MakerState,
+  direction: Direction,
+): { sizeMicro: bigint; priceNum: bigint; priceDen: bigint }[] {
+  const [yes, no] = sharesOf(state);
+  const layers =
+    layersOf(state) ??
+    positionLayerZero(decodeFade(state.params ?? encodeBook(buildBook(state.b)), state.b).layers, { yes, no });
+  return offersOf(layers, direction).map(({ sizeMicro, priceNum, priceDen }) => ({ sizeMicro, priceNum, priceDen }));
 }
 
 export const book: MarketMaker = {
@@ -86,7 +144,13 @@ export const book: MarketMaker = {
     let costMicro = 0n;
     if (sharesMicro !== 0n) {
       try {
-        costMicro = orderCostMicro(bookOf(state), sharesOf(state), index, sharesMicro);
+        const layers = layersOf(state);
+        if (layers) {
+          const [yes, no] = sharesOf(state);
+          costMicro = quoteLayers(0n, layers, { yes, no }, index, sharesMicro).costMicro;
+        } else {
+          costMicro = orderCostMicro(bookOf(state), sharesOf(state), index, sharesMicro);
+        }
       } catch (err) {
         if (!(err instanceof BeyondBookError)) throw err;
         throw new EngineError('invalid_size', 'the book has nothing more to sell that far: it ends at 99% and 1%', {
@@ -103,7 +167,13 @@ export const book: MarketMaker = {
   apply(state, index, sharesMicro): MakerState {
     const q = state.q.slice();
     q[index] += microToFloat(sharesMicro);
-    return { ...state, q };
+    const layers = layersOf(state);
+    if (!layers || sharesMicro === 0n) return { ...state, q };
+    // With layers each one has a position of its own, kept with the levels: the order moved the ones it took from.
+    const [yes, no] = sharesOf(state);
+    const moved = quoteLayers(0n, layers, { yes, no }, index, sharesMicro).layers;
+    const fade = decodeFade(state.params!, state.b);
+    return { ...state, q, params: encodeFade({ ...fade, layers: moved }) };
   },
 
   levels(state, direction) {
@@ -112,6 +182,14 @@ export const book: MarketMaker = {
   },
 
   valueMicro(state) {
+    const layered = layersOf(state);
+    if (layered) {
+      // `K + Σ cash + q_yes − Σ max(d_i, 0)` (`lib/book-layers.ts`), with `K` the float `b·ln 2` as for one layer.
+      const [yes, no] = sharesOf(state);
+      const exact = poolExact(0n, layered, { yes, no });
+      const whole = ratFloor(exact);
+      return state.b * Math.log(2) + Number(whole) + Number(exact.n - whole * exact.d) / Number(exact.d);
+    }
     const levels = bookOf(state);
     const [yes, no] = sharesOf(state);
     const d = yes - no;

@@ -47,7 +47,7 @@ export function describeMaker(state: MakerStateInfo): MakerStateText {
         text: 'Maker is coming back',
         tone: 'busy',
         reason:
-          'The depth from people’s orders near the price dropped, so the maker offers its levels there again at once. It steps back only after the depth has held for a while, so it does not flip back and forth.',
+          'The depth from people’s orders near the price dropped, so the maker offers its levels there again. Where taking them back at the old prices would cost too much, it offers them around today’s price. It steps back only after the depth has held for a while, so it does not flip back and forth.',
       };
     default:
       return {
