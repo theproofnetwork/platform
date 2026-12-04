@@ -24,7 +24,7 @@ import { marketPhase } from './views';
  * - While the market trades or waits for a verdict, each account that holds shares, and on which side: the engine's
  *   `positions`.
  * - Once it is resolved, the engine has zeroed `positions`, so what each account held when it resolved is summed from
- *   its orders, as a profile does (`views.profilePositions`). Every account that traded in it is listed, also one
+ *   its orders less the pairs they closed (#218), as a profile does (`views.profilePositions`). Every account that traded in it is listed, also one
  *   that sold out before: its profit is part of what the market maker lost.
  * - A voided market lists nobody: every order was reversed (`engine.voidMarket`).
  *
@@ -137,18 +137,24 @@ export async function marketHolders(marketId: string, database: Db = getDb()): P
   } else {
     const shares = sql<string>`sum(${orders.sharesMicro})`;
     const cost = sql<string>`sum(${orders.costMicro})`;
+    const redeemed = sql<string>`sum(${orders.redeemedMicro})`;
     const traded = await database
-      .select({ ...who, outcomeId: orders.outcomeId, shares, cost })
+      .select({ ...who, outcomeId: orders.outcomeId, shares, cost, redeemed })
       .from(orders)
       .innerJoin(accounts, eq(accounts.id, orders.accountId))
       .where(eq(orders.marketId, marketId))
       .groupBy(accounts.id, orders.outcomeId);
+    // A pair the account closed (#218) took one share off each side, whichever side the order that closed it bought.
+    const closed = new Map<string, bigint>();
+    for (const r of traded) closed.set(r.accountId, (closed.get(r.accountId) ?? 0n) + BigInt(r.redeemed));
     for (const r of traded) {
       const holder = holderOf(r);
-      const sharesMicro = BigInt(r.shares);
+      const boughtMicro = BigInt(r.shares);
+      const sharesMicro = boughtMicro - (closed.get(r.accountId) ?? 0n);
       if (sharesMicro > 0n) holder.positions.push({ outcome: label.get(r.outcomeId)!, sharesMicro });
-      // The winning shares each paid one unit, as `engine.resolve` credits them; the same as the ranking's `realised`.
-      const paid = r.outcomeId === market.resolvedOutcomeId ? sharesMicro : 0n;
+      // A winning share paid one unit, as `engine.resolve` credits it, and a closed pair paid one when it was closed,
+      // so the winning side's shares bought, closed ones included, are what was paid; the same as the ranking's `realised`.
+      const paid = r.outcomeId === market.resolvedOutcomeId ? boughtMicro : 0n;
       holder.profitMicro = (holder.profitMicro ?? 0n) + paid - BigInt(r.cost);
     }
   }
