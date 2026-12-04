@@ -99,6 +99,7 @@ const ROUTES = [
   'admin/invites',
   'admin/invites/[id]/revoke',
   'admin/comments/[id]',
+  'admin/institution-logos/[name]',
   'admin/settings',
 ];
 

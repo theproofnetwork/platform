@@ -23,6 +23,7 @@ npm run contract:build                                   # after changing src/li
 scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
+npm run institutions:logos                               # fetch up to 20 institutions' icons from their own websites (on Workers: daily, by cron)
 npm run money:check                                      # sum the ledger, compare it with what accounts hold (MONEY.md); exit 1 on a difference
 ```
 

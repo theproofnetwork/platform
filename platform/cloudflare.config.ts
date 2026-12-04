@@ -62,7 +62,7 @@ export default defineConfig({
       // Browsers ask for /favicon.ico on every page: served as a file, it costs no Worker CPU (issue #48).
       runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*', '!/favicon.ico'],
     },
-    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups and accounts whose deletion is due (`src/worker.ts`).
+    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups, accounts whose deletion is due and institutions' icons (`src/worker.ts`).
     triggers: [triggers.scheduled({ schedule: '* * * * *' }), triggers.scheduled({ schedule: '17 3 * * *' })],
     env: {
       ASSETS: bindings.assets(),
@@ -89,6 +89,11 @@ export default defineConfig({
             UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
+        : {}),
+      // Optional: the `User-Agent` of the daily job that fetches institutions' icons (server/institution-logos.ts). Read from
+      // the deploy's environment; unset, the job sends the plain token `qedmarket-logo-cache/1.0`. Never a personal detail.
+      ...(process.env.LOGO_FETCH_USER_AGENT
+        ? { LOGO_FETCH_USER_AGENT: bindings.text(process.env.LOGO_FETCH_USER_AGENT) }
         : {}),
       // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
       // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).

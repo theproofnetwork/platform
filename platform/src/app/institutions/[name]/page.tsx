@@ -3,15 +3,19 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache, Suspense } from 'react';
+import { InstitutionMark, MARK_SIZE } from '@/components/InstitutionMark';
 import { ShareDialog } from '@/components/ShareDialog';
 import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
-import { EmptyState, SectionHeading, Table, TableBody, Td, Th } from '@/components/ui';
+import { EmptyState, ExternalLink, SectionHeading, Table, TableBody, Td, Th } from '@/components/ui';
+import { CONTACT_EMAIL } from '@/lib/contact';
 import { compactMoney } from '@/lib/format';
+import { reportLogoHref } from '@/lib/institution-logo';
 import { comparePath, institutionOfSegment, institutionPath, institutionsPath } from '@/lib/institutions';
 import { institutionImagePath, institutionShareText } from '@/lib/ranking-share';
 import { institutionBoardPath } from '@/lib/nav';
 import { userPath } from '@/lib/paths';
 import { viewerFromHeaders } from '@/server/auth';
+import { institutionLogoInfo } from '@/server/institution-logos';
 import { findInstitution } from '@/server/institution-stats';
 import { shareMetadata } from '@/server/share-metadata';
 import { pageUrl } from '@/server/site';
@@ -76,17 +80,41 @@ export default async function InstitutionPage({ params }: Props) {
   const found = await shown((await params).name);
   if (!found) notFound();
   const { name } = found;
+  // Its icon, if our copy has one: a small read of the cache, never a request to the institution's site.
+  const logo = await institutionLogoInfo(name);
 
   return (
     <main>
       <div className="mt-2 text-center">
-        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">{name}</h1>
+        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">
+          <InstitutionMark
+            name={name}
+            size={MARK_SIZE.heading}
+            logos={logo ? new Set([name]) : undefined}
+            colorful
+            className="mr-2.5"
+          />
+          {name}
+        </h1>
         <p className="mb-4 text-[15px] text-subtle">
           {found.traders === 1 ? '1 trader' : `${found.traders} traders`} on qedmarket.{' '}
           <Link href={institutionsPath} className="underline">
             All institutions
           </Link>
         </p>
+        {logo && (
+          // The icon is the institution's own mark, shown to identify it: where it came from, and how to have it removed.
+          <p data-institution-icon-source className="-mt-2 mb-4 font-sans text-xs text-faint">
+            Icon from{' '}
+            <ExternalLink href={`https://${logo.domain}`} className="text-faint">
+              {logo.domain}
+            </ExternalLink>
+            .{' '}
+            <a href={reportLogoHref(CONTACT_EMAIL, name, logo.domain)} className="underline">
+              Remove or report
+            </a>
+          </p>
+        )}
       </div>
       {/* The place and the total go in the text, so it comes when they are read (#361). */}
       <div className="mb-4 flex justify-center">
