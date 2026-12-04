@@ -521,7 +521,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               <div className="flex justify-end">
-                <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
+                <Button asChild variant="quiet" size="text" className="font-sans text-[13px] max-sm:py-3">
                   <Link href={createHref} title="Open a new market on this problem, with a new due date">
                     + Open a market with another due date
                   </Link>
@@ -789,7 +789,7 @@ function DataSection({
                   <ToggleGroup.Item
                     key={v}
                     value={v}
-                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline"
+                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
                   >
                     {v}
                   </ToggleGroup.Item>
@@ -1028,7 +1028,7 @@ function SolvedBy({
                     onClick={() => onPick(m.id)}
                     aria-pressed={pickedId === m.id}
                     className={cn(
-                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
+                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px] max-sm:py-3',
                       focusId === m.id && 'bg-highlight',
                       pickedId === m.id && 'outline outline-1 outline-rule-strong',
                     )}

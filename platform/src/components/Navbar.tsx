@@ -52,7 +52,7 @@ async function ViewerNavbar() {
         highlightedHref={highlightedHref}
         className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
       />
-      <div className="flex items-center gap-3 sm:gap-5">
+      <div className="flex min-w-0 items-center gap-3 sm:gap-5">
         <ReleaseLink release={currentRelease()} />
         {viewer ? (
           <>
@@ -62,18 +62,28 @@ async function ViewerNavbar() {
             >
               <NetWorth account={viewer.account} />
             </Suspense>
-            <Link href={accountPath} title="Your settings" className="font-sans text-[15px] text-ink/80 hover:text-ink">
-              <span className="inline-block max-w-[7rem] truncate align-bottom">@{viewer.account.handle}</span>
+            <Link
+              href={accountPath}
+              title="Your settings"
+              className="max-w-[7rem] min-w-0 truncate font-sans text-[15px] text-ink/80 hover:text-ink max-sm:-my-2.5 max-sm:py-2.5"
+            >
+              @{viewer.account.handle}
             </Link>
           </>
         ) : (
-          <Button asChild variant="primary" size="sm" className="shrink-0 px-3 py-1.5 font-medium">
+          <Button asChild variant="primary" size="sm" className="shrink-0 px-3 py-1.5 font-medium max-sm:-my-[5px]">
             <SignInLink>Sign in</SignInLink>
           </Button>
         )}
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" aria-label="Menu" className="px-1 md:hidden">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Menu"
+              className="px-1 max-sm:-mx-2 max-sm:-my-2 max-sm:px-3 md:hidden"
+            >
               <Menu aria-hidden="true" strokeWidth={1.5} className="size-5" />
             </Button>
           </PopoverTrigger>
@@ -83,7 +93,7 @@ async function ViewerNavbar() {
                 links={links}
                 highlightedHref={highlightedHref}
                 className="flex flex-col"
-                itemClassName="px-2.5 py-2 hover:bg-highlight"
+                itemClassName="px-2.5 py-2 hover:bg-highlight max-sm:py-2.5"
               />
             </PopoverClose>
           </PopoverContent>
@@ -103,7 +113,7 @@ async function NetWorth({ account }: { account: Account }) {
     <Link
       href={portfolioPath}
       title="Your net worth (cash and what your positions would sell for) and its change against what you were given: open your portfolio"
-      className="font-mono text-sm whitespace-nowrap text-ink hover:underline"
+      className="font-mono text-sm whitespace-nowrap text-ink hover:underline max-sm:-my-2.5 max-sm:py-2.5"
     >
       {/* To the cent, as on /portfolio; whole units on a phone. */}
       <span className="max-sm:hidden">{money(worth.netWorthMicro)}</span>

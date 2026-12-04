@@ -84,7 +84,7 @@ export function Votes({
         aria-label={mine ? `${label}, yours: take it back` : label}
         title={own ? 'You can’t vote on your own comment' : mine ? `${label}: click to take it back` : label}
         className={cn(
-          'inline-flex size-5 items-center justify-center rounded-sm text-faint transition-colors',
+          'inline-flex size-5 items-center justify-center rounded-sm text-faint transition-colors max-sm:size-9',
           own ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bg-highlight hover:text-ink',
           mine && (direction === 1 ? 'text-up' : 'text-down'),
         )}

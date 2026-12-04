@@ -22,7 +22,7 @@ export function TagLink({
       href={tagHref(tag)}
       aria-current={current ? 'true' : undefined}
       className={cn(
-        'inline-block border px-1.5 py-px leading-snug whitespace-nowrap',
+        'inline-block border px-1.5 py-px leading-snug whitespace-nowrap max-sm:py-1.5',
         current ? 'border-ink text-ink' : 'border-rule text-muted hover:border-ink hover:text-ink',
         className,
       )}

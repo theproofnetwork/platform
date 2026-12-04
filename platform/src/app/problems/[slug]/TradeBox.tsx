@@ -115,7 +115,7 @@ export function TradeLines({ market, ui }: { market: Pick<MarketJson, 'collatera
   return ui.tradeLines(market).map((line) => (
     <p key={line.label} className="mt-1 flex justify-between" data-testid="trade-line">
       <Tip content={line.tip}>
-        <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+        <span tabIndex={0} className="underline decoration-dotted underline-offset-2 max-sm:-my-2.5 max-sm:py-2.5">
           {line.label}
         </span>
       </Tip>
@@ -226,7 +226,7 @@ export function TradeBox({
             <select
               value={market.id}
               onChange={(e) => onPick(e.target.value)}
-              className="-ml-0.5 w-full cursor-pointer bg-transparent font-serif text-[19px] text-ink focus:outline-none"
+              className="-ml-0.5 w-full cursor-pointer bg-transparent font-serif text-[19px] text-ink focus:outline-none max-sm:py-2.5"
             >
               {markets.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -404,7 +404,7 @@ export function TradeBox({
               type="button"
               variant="quiet"
               onClick={onTimeline}
-              className="mt-3 block w-full font-sans text-[13px]"
+              className="mt-3 block w-full font-sans text-[13px] max-sm:py-3"
             >
               Estimate the timeline across due dates
             </Button>

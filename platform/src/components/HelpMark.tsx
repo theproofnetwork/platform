@@ -10,7 +10,7 @@ export function HelpMark({ tip, label }: { tip: string; label: string }) {
       <button
         type="button"
         aria-label={label}
-        className="ml-1.5 inline-flex size-4 cursor-help items-center justify-center rounded-full border border-rule-strong align-text-bottom font-sans text-[11px] leading-none text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink"
+        className="relative ml-1.5 inline-flex size-4 cursor-help items-center justify-center rounded-full border border-rule-strong align-text-bottom font-sans text-[11px] leading-none text-muted max-sm:before:absolute max-sm:before:-inset-3 max-sm:before:content-[''] hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink"
       >
         ?
       </button>

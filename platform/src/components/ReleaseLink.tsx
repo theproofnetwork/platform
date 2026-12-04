@@ -11,8 +11,8 @@ function GithubMark({ className }: { className?: string }) {
 
 /**
  * The header's link to the source on GitHub, left of the sign-in: the mark and the version that is live
- * (`lib/release.ts`). On a phone the mark alone, with the version in its tooltip. With no version known, the mark
- * alone, linking to the repository.
+ * (`lib/release.ts`). On a phone it is left out: the net worth and the handle need the room, and the footer links the
+ * source on every page (#333). With no version known, the mark alone, linking to the repository.
  */
 export function ReleaseLink({ release }: { release: Release }) {
   const text = release.label ? `Source on GitHub, version ${release.label}` : 'Source on GitHub';
@@ -21,7 +21,7 @@ export function ReleaseLink({ release }: { release: Release }) {
       href={release.href}
       title={text}
       aria-label={text}
-      className="flex items-center gap-1.5 text-ink/55 hover:text-ink"
+      className="flex items-center gap-1.5 text-ink/55 hover:text-ink max-sm:hidden"
     >
       <GithubMark className="size-[18px] shrink-0" />
       {release.label && <span className="font-mono text-xs whitespace-nowrap max-sm:hidden">{release.label}</span>}

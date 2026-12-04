@@ -20,7 +20,11 @@ export function Footer() {
   return (
     <footer className="mx-auto flex max-w-6xl justify-center gap-x-4 px-4 pt-4 pb-8 font-sans text-xs sm:px-6">
       {FOOTER_LINKS.map((l) => (
-        <a key={l.href} href={l.href} className="text-faint hover:text-ink">
+        <a
+          key={l.href}
+          href={l.href}
+          className="text-faint hover:text-ink max-sm:-mx-2 max-sm:-my-3 max-sm:px-2 max-sm:py-3"
+        >
           {l.label}
         </a>
       ))}
