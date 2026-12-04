@@ -234,7 +234,13 @@ export async function runFade(
     // A savepoint: a database error in the audit rows rolls back those rows, and the state is then not changed either.
     if (rows.length > 0)
       await tx.transaction(async (savepoint) => void (await savepoint.insert(bookFadeEvents).values(rows)));
-    return encodeFade({ ...fade, layers: step.layers, rested: step.rested, seq: fade.seq + step.events.length });
+    return encodeFade({
+      ...fade,
+      layers: step.layers,
+      rested: step.rested,
+      seq: fade.seq + step.events.length,
+      at: step.events.length > 0 ? (options.now ?? Date.now()) : (fade.at ?? null),
+    });
   } catch (err) {
     failures += 1;
     console.error(
@@ -654,38 +660,27 @@ export async function listBookFade(
   return { mode: setting.mode, rule: toApi(effectiveRule(setting.rule)), items };
 }
 
-export interface PublicMakerBook {
-  marketId: string;
-  maker: string;
-  mode: FadeMode;
+/**
+ * What anyone may see of a market's fade: whether the maker's levels are all there, some are taken back while real orders
+ * give the depth, or the maker re-anchored. No exposure, reserve or depth numbers. A faded level shows on the public book
+ * as a level with nothing from the maker. Read from the stored state alone, so it needs no query.
+ */
+export interface MakerFadeView {
   state: 'whole' | 'faded' | 'layered';
-  layers: number;
-  /** The maker's levels, no account on them: the asks and bids it posts, the ones it has faded, and the filled ones. */
-  levels: { side: 'ask' | 'bid'; priceTicks: number; sizeMicro: bigint; status: PublicLevel['status'] }[];
+  /** When the state last changed, `null` while it never has. */
+  since: Date | null;
+  reason: 'real_depth' | 'reanchored' | null;
 }
 
-/** The maker's levels and whether they are faded, for the market's public book. */
-export async function publicMakerBook(marketId: string, database: Db = getDb()): Promise<PublicMakerBook> {
-  const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
-  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
-  const setting = await getFadeSettings(database);
-  if (market.maker !== 'book' || !market.makerParams) {
-    return { marketId, maker: market.maker, mode: setting.mode, state: 'whole', layers: 0, levels: [] };
+export function makerState(market: Pick<Market, 'maker' | 'makerParams' | 'b'>): MakerFadeView {
+  const whole: MakerFadeView = { state: 'whole', since: null, reason: null };
+  if (market.maker !== 'book' || !market.makerParams || !market.makerParams.startsWith('{"v":2')) return whole;
+  try {
+    const fade = decodeFade(market.makerParams, market.b);
+    const since = fade.at != null ? new Date(fade.at) : null;
+    if (fade.layers.length > 1) return { state: 'layered', since, reason: 'reanchored' };
+    return hasShelf(fade) ? { state: 'faded', since, reason: 'real_depth' } : { state: 'whole', since, reason: null };
+  } catch {
+    return whole;
   }
-  const state = await stateOfMarket(database, market);
-  const fade = decodeFade(market.makerParams, market.b);
-  const layers = positionLayerZero(fade.layers, shares(state));
-  return {
-    marketId,
-    maker: market.maker,
-    mode: fade.mode ?? setting.mode,
-    state: layers.length > 1 ? 'layered' : hasShelf(fade) ? 'faded' : 'whole',
-    layers: layers.length,
-    levels: publicLevels(layers).map((l) => ({
-      side: l.side === 'up' ? 'ask' : 'bid',
-      priceTicks: l.priceTicks,
-      sizeMicro: l.sizeMicro,
-      status: l.status,
-    })),
-  };
 }

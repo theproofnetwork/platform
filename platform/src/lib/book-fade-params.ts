@@ -36,6 +36,7 @@ export function encodeFade(state: FadeState): string {
   return JSON.stringify({
     v: VERSION,
     seq: state.seq,
+    at: state.at ?? null,
     mode: state.mode,
     rule: state.rule,
     rested: state.rested,
@@ -160,7 +161,8 @@ export function decodeFade(text: string, b: number): FadeState {
   }
   const seq =
     typeof obj.seq === 'number' && Number.isInteger(obj.seq) && obj.seq >= 0 ? obj.seq : fail('seq is a whole number');
-  return { layers, rested, seq, mode: decodeMode(obj.mode), rule: decodeRule(obj.rule) };
+  const at = typeof obj.at === 'number' && Number.isFinite(obj.at) ? obj.at : null;
+  return { layers, rested, seq, at, mode: decodeMode(obj.mode), rule: decodeRule(obj.rule) };
 }
 
 /**

@@ -54,6 +54,7 @@ import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@
 import { costBasis, withRedeems } from '@/lib/cost-basis';
 import { microToFloat } from '@/lib/money';
 import { tradeFeeMicro } from '@/lib/fee';
+import { makerState } from './book-fade';
 import { getMaker, type MarketMaker, type MakerState } from './makers';
 import { getTradeFeeBps } from './settings';
 import { isCursorTime } from '@/lib/cursor-time';
@@ -353,6 +354,7 @@ function presentMarket(
     collateralMicro: m.collateralMicro,
     gifted: m.collateralSponsorId !== null,
     creatorFeeShareBps: m.creatorFeeShareBps,
+    ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
