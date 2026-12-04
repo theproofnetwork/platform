@@ -29,6 +29,7 @@ export function liquidityForCollateral(collateralMicro: bigint): number {
 
 export const lmsr: MarketMaker = {
   type: 'lmsr',
+  shadowed: true,
   ui: LMSR_UI,
 
   open: (collateralMicro) => ({ b: liquidityForCollateral(collateralMicro) }),

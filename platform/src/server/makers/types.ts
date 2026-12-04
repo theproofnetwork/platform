@@ -60,6 +60,11 @@ export interface MarketMaker {
   readonly type: string;
   /** What the pages show for it: the same descriptor `lib/maker-ui.ts` holds for the browser. */
   readonly ui: MakerUi;
+  /**
+   * Whether the ladder's shadow mode (issue #219, `server/ladder-shadow.ts`) stores what the ladder would have charged for each
+   * fill of a market of this type: the ladder reproduces the LMSR, so only the LMSR sets it.
+   */
+  readonly shadowed?: boolean;
 
   /**
    * The size parameter a market opens with for the collateral its creator puts in; stored as `markets.b` and never

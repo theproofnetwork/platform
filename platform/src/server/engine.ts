@@ -729,7 +729,7 @@ async function runTrade(
     // Shadow mode of the ladder (issue #219): what the ladder would have charged for this fill, stored beside the LMSR's.
     // A record, written under the lock held here and never read back by the engine; it cannot fail the trade
     // (`ladder-shadow.ts`).
-    if (market.maker === 'lmsr') {
+    if (board.maker.shadowed) {
       await recordShadowFill(tx, {
         orderId: order.id,
         marketId,
