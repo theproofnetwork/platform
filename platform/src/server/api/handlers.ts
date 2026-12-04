@@ -9,6 +9,8 @@ import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
+import { requestDeletion } from '../deletion';
+import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHandleCheck } from '../handles';
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import {
@@ -757,10 +759,47 @@ export const deleteAdminComment = route(async (req, params) => {
 
 // -- accounts -------------------------------------------------------------------
 
+/**
+ * A profile by handle, for a filter (`creator`, `author`): a handle the person has since changed (#360) is read as
+ * their current one, so a saved link or an agent's stored filter keeps working. For the routes whose path is the handle,
+ * `profileOrMoved` answers with a redirect instead.
+ */
 async function profileOr404(handle: string, principal: Principal | null) {
+  const reader = views.readerOf(principal);
+  const profile = await views.findProfile(handle, reader);
+  if (profile) return profile;
+  const former = await formerHolderOf(handle);
+  const current = former && (await views.findProfile(former.handle, reader));
+  if (current) return current;
+  throw new ApiError(404, 'not_found', `no account @${handle}`);
+}
+
+/**
+ * A profile by the handle in the path (`/accounts/{handle}…`). For a handle its person has since changed (#360) the
+ * answer is a **307** to the same path under their current handle, query string kept, with the new handle in the
+ * error's `details`: a client that follows redirects never notices, one that does not is told. 307, not 308: the
+ * person may change the handle again, and once its 90 days are over somebody else may take the old one, so no client
+ * or cache may remember the redirect as permanent.
+ */
+async function profileOrMoved(
+  req: Request,
+  handle: string,
+  suffix: '' | '/comments' | '/positions',
+  principal: Principal | null,
+) {
   const profile = await views.findProfile(handle, views.readerOf(principal));
-  if (!profile) throw new ApiError(404, 'not_found', `no account @${handle}`);
-  return profile;
+  if (profile) return profile;
+  const former = await formerHolderOf(handle);
+  if (former) {
+    throw new ApiError(
+      307,
+      'handle_changed',
+      `@${handle} is now @${former.handle}`,
+      { handle: former.handle },
+      { Location: `/api/v1/accounts/${encodeURIComponent(former.handle)}${suffix}${new URL(req.url).search}` },
+    );
+  }
+  throw new ApiError(404, 'not_found', `no account @${handle}`);
 }
 
 /**
@@ -781,13 +820,14 @@ export const searchAccounts = route(async (req) => {
 /** Someone's public profile, by handle. */
 export const getProfile = route(async (req, params) => {
   const principal = await authenticate(req);
-  return respond(S.Profile, await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal), { principal });
+  const profile = await profileOrMoved(req, parseParam(params.handle, S.Ref, 'handle'), '', principal);
+  return respond(S.Profile, profile, { principal });
 });
 
 /** The comments someone wrote, newest first. */
 export const getProfileComments = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
+  const profile = await profileOrMoved(req, parseParam(params.handle, S.Ref, 'handle'), '/comments', principal);
   const q = parseQuery(req, S.PageQuery);
   return respond(S.AccountCommentList, await listAccountComments(profile.id, q), { principal });
 });
@@ -795,7 +835,7 @@ export const getProfileComments = route(async (req, params) => {
 /** Someone's exact positions, grouped by problem, open and resolved (issue #47). */
 export const getProfilePositions = route(async (req, params) => {
   const principal = await authenticate(req);
-  const profile = await profileOr404(parseParam(params.handle, S.Ref, 'handle'), principal);
+  const profile = await profileOrMoved(req, parseParam(params.handle, S.Ref, 'handle'), '/positions', principal);
   return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
 });
 
@@ -845,6 +885,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
+    handleChange: await handleChangeState(account),
     links: await listProfileLinks(account.id),
   };
 }
@@ -860,7 +901,16 @@ export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
   const db = getDb();
-  if (body.displayName !== undefined) await setDisplayName(principal.account, body.displayName, db);
+  if (body.handle !== undefined && body.displayName === undefined) {
+    throw new ApiError(
+      400,
+      'validation_error',
+      '`handle` goes with the first `displayName`; later changes: POST /me/handle',
+    );
+  }
+  if (body.displayName !== undefined) {
+    await setDisplayName(principal.account, body.displayName, db, { handle: body.handle });
+  }
   // The schema has checked every link already, so this one writes them all in one transaction, or none (#371).
   if (body.links !== undefined) await setProfileLinks(principal.account.id, body.links, db);
   if (body.mentionMailOptIn !== undefined) {
@@ -886,6 +936,46 @@ export const patchMe = route(async (req) => {
   }
   const [account] = await db.select().from(accounts).where(eq(accounts.id, principal.account.id));
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * Change the caller's handle (#360): the same rules as for the first one, once in 30 days, never for the platform's
+ * account or an admin's. Signed-in session only, like minting a token: a handle is the account's name in public, and
+ * a leaked API key must not be able to take it away. The old handle is reserved for the account for 90 days and
+ * `/u/<old>` leads to the new one.
+ */
+export const postMyHandle = route(async (req) => {
+  const principal = await requireSession(req);
+  const body = await parseBody(req, S.ChangeHandleRequest);
+  const account = await changeHandle(principal.account, body.handle);
+  return respond(S.Me, await presentMe(account, principal.scopes), { principal });
+});
+
+/**
+ * Delete the caller's account (#360), asked for by typing its handle. It is disabled at once (every session and API key
+ * ends) and becomes a tombstone after 7 days, unless the person signs in again before: see `server/deletion.ts`.
+ * Signed-in session only, never an API key: a leaked key must not be able to end an account. A banned account may delete
+ * itself (it publishes nothing by it); the platform's, an admin's and the house's may not.
+ */
+export const postMyDelete = route(async (req) => {
+  const principal = await requireSession(req, { allowBanned: true });
+  const body = await parseBody(req, S.DeleteAccountRequest);
+  const request = await requestDeletion(principal.account, body.handle);
+  return respond(S.AccountDeletion, request, { principal });
+});
+
+/**
+ * Whether a handle can be chosen (#360), for the sign-up form while a person types. Public: handles are already shown
+ * on the ranking and the profiles, and a handle someone just changed away from, or one the platform keeps, answers
+ * `taken` like any other, so nothing is told that is not shown. Without credentials it is limited per client IP
+ * (`spendHandleCheck`); signed in, from the account's own search bucket, and then the handle the account changed
+ * away from is free for it, as the change itself allows.
+ */
+export const getHandleCheck = route(async (req, params) => {
+  const principal = await authenticate(req, 'search');
+  if (!principal) await spendHandleCheck(req);
+  const raw = parseParam(params.handle, S.Ref, 'handle');
+  return respond(S.HandleCheck, await checkHandle(raw, principal?.account.id ?? null), { principal });
 });
 
 /**

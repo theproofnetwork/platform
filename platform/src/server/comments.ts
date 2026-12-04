@@ -28,6 +28,7 @@ import { participate, takenPartAt } from './participants';
 import { pageUrl, siteOrigin } from './site';
 import { officialAccount } from './admins';
 import * as events from './events';
+import { formerHoldersOf } from './handles';
 
 /**
  * A problem's discussion, ported from acceptodds without its pseudonyms or its
@@ -193,14 +194,27 @@ export async function postComment(
   });
 }
 
-/** Which accounts `names` (from `mentionedNames`) are the handles of. Handle → account id; unknown names are absent. */
+/**
+ * Which accounts `names` (from `mentionedNames`) are the handles of. Handle → account id; unknown names are absent.
+ *
+ * A mention is only text, so a name that is nobody's handle now but was somebody's (#360) still points at them: through
+ * `handle_history`, for as long as no account holds the name. A name somebody holds always means its holder, whatever
+ * it meant when a comment was written: after the 90 days a former handle is reserved for its person, anyone may take
+ * it, and the comments that mention the old person then read as mentions of the new holder. That is as far as text
+ * can be kept apart from the account it named; the inbox (`comment_mentions`) is by account id and does not move.
+ */
 async function resolveMentions(names: string[], database: Database): Promise<Map<string, string>> {
   if (names.length === 0) return new Map();
   const rows = await database
     .select({ handle: accounts.handle, accountId: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.isHouse, false), inArray(accounts.handle, names)));
-  return new Map(rows.map((r) => [r.handle, r.accountId]));
+  const resolved = new Map(rows.map((r) => [r.handle, r.accountId]));
+  const unknown = names.filter((n) => !resolved.has(n));
+  if (unknown.length > 0) {
+    for (const [name, accountId] of await formerHoldersOf(unknown, database)) resolved.set(name, accountId);
+  }
+  return resolved;
 }
 
 // Keyset cursors at the column's full microseconds: a JS Date would round them

@@ -165,8 +165,12 @@ export function positionChange(p: PositionJson): bigint | null {
   return p.saleValueMicro === null ? null : BigInt(p.saleValueMicro) - BigInt(p.costBasisMicro);
 }
 
-/** The YES price a fill left behind, or found. */
-function yesOf(f: FillJson, after: boolean): number {
+/**
+ * The YES price a fill left behind (`after`), or found. A fill's `priceBefore` and `priceAfter` are the price of
+ * the outcome traded, so a NO fill's are turned over: a NO buy that takes NO from 50% to 63.5% took YES from 50%
+ * to 36.5%. Everything that shows a market's price shows YES (issue #384).
+ */
+export function yesOf(f: Pick<FillJson, 'outcome' | 'priceBefore' | 'priceAfter'>, after: boolean): number {
   const p = after ? f.priceAfter : f.priceBefore;
   return f.outcome === 'yes' ? p : 1 - p;
 }

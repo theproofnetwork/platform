@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { cache, Suspense } from 'react';
 import { BlockSkeleton, LinesSkeleton } from '@/components/Skeleton';
 import { Markdown } from '@/components/Markdown';
@@ -13,6 +13,8 @@ import { sendableMicro } from '@/server/transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
+import { formerHolderOf } from '@/server/handles';
+import { userPath } from '@/lib/paths';
 import { findProfile, profilePositions, readerOf, type ProfileView } from '@/server/views';
 import { BanControl } from './BanControl';
 import { MARKETS_SHOWN, OpenPositions, ResolvedPositions } from './Positions';
@@ -41,7 +43,12 @@ const heldBy = cache((id: string) => profilePositions(id));
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { profile } = await find(params);
-  return profile ? { title: `${profile.displayName} (@${profile.handle}) · qedmarket` } : {};
+  if (!profile) return {};
+  // A deleted account (#360) is not something to find through a search engine.
+  return {
+    title: `${profile.displayName} (@${profile.handle}) · qedmarket`,
+    ...(profile.deleted && { robots: { index: false } }),
+  };
 }
 
 /**
@@ -54,7 +61,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const { viewer, profile } = await find(params);
-  if (!profile) notFound();
+  if (!profile) {
+    // A handle its person has changed (#360) leads to their current one, whatever page of comments was asked for.
+    // Temporary (307, `redirect`'s default), never `permanentRedirect`: they can change the handle again, and once
+    // the 90 days they hold the old one are over somebody else can take it, so a browser or a search engine must
+    // not remember "old becomes new" for good. Nothing has streamed yet, so this is a real redirect, not a refresh tag.
+    const former = await formerHolderOf(decodeURIComponent((await params).handle));
+    if (former) {
+      const cursor = (await searchParams).cursor;
+      const first = Array.isArray(cursor) ? cursor[0] : cursor;
+      redirect(`${userPath(former.handle)}${first ? `?cursor=${encodeURIComponent(first)}` : ''}`);
+    }
+    notFound();
+  }
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
@@ -104,7 +123,8 @@ async function Markets({ id }: { id: string }) {
  * The later pages of comments have only the ban.
  */
 async function More({ viewer, profile, first }: { viewer: FoundViewer | null; profile: ProfileView; first: boolean }) {
-  const other = viewer !== null && viewer.account.id !== profile.id ? viewer : null;
+  // A deleted account (#360) can be neither sent money nor banned: nobody is there to receive or to be told.
+  const other = viewer !== null && viewer.account.id !== profile.id && !profile.deleted ? viewer : null;
   const [held, sendable, ban] = await Promise.all([
     first ? heldBy(profile.id) : null,
     first && other && TRANSFERS_ENABLED ? sendableMicro(other.account) : null,
