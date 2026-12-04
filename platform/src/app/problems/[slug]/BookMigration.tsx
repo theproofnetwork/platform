@@ -12,7 +12,7 @@ import {
   KeyValue,
   Note,
 } from '@/components/ui';
-import { money, pct, shares } from '@/lib/format';
+import { money, shares } from '@/lib/format';
 
 /**
  * An admin moves running LMSR markets to the order book (issue #219, `server/book-migration.ts`): this market, from the
@@ -77,6 +77,8 @@ async function migrate(marketIds: string[]): Promise<ResultJson[]> {
 
 /** `b` is in micro-units; shown in credits, as the collateral is. */
 const liquidity = (b: number) => (b / 1e6).toFixed(2);
+/** A price to two decimals of a percent: a snap is a few hundredths of a point. */
+const pct = (p: number) => `${(p * 100).toFixed(2)}%`;
 /** A snap in points of price: 0.0005 is "0.05 points". */
 const points = (snap: number) => `${(snap * 100).toFixed(2)} points`;
 const SKIPPED: Record<string, string> = {
@@ -167,11 +169,11 @@ export function MigrateMarket({ marketId, onDone }: { marketId: string; onDone?:
         {!found && !error && <p className="mt-3 text-muted">Reading the market…</p>}
         {found && (
           <div className="mt-3">
-            <KeyValue label="Price now">{plan ? pct(plan.price, true) : '–'}</KeyValue>
-            <KeyValue label="Price after">{plan ? `${pct(plan.price, true)} (unchanged)` : '–'}</KeyValue>
+            <KeyValue label="Price now">{plan ? pct(plan.price) : '–'}</KeyValue>
+            <KeyValue label="Price after">{plan ? `${pct(plan.price)} (unchanged)` : '–'}</KeyValue>
             {plan && (
               <KeyValue label="Best bid / ask after">
-                {plan.bid === null ? '–' : pct(plan.bid, true)} / {plan.ask === null ? '–' : pct(plan.ask, true)}
+                {plan.bid === null ? '–' : pct(plan.bid)} / {plan.ask === null ? '–' : pct(plan.ask)}
               </KeyValue>
             )}
             <KeyValue label="Liquidity b">{liquidity(found.b)}</KeyValue>
@@ -183,7 +185,7 @@ export function MigrateMarket({ marketId, onDone }: { marketId: string; onDone?:
               <Fine>
                 {plan.snappedFrom === null
                   ? 'No level boundary of the book snaps.'
-                  : `The nearest level boundary snaps ${points(plan.snap)} to the price (from ${pct(plan.snappedFrom, true)}).`}
+                  : `The nearest level boundary snaps ${points(plan.snap)} to the price (from ${pct(plan.snappedFrom)}).`}
               </Fine>
             )}
             {found.eligible ? (
@@ -315,7 +317,7 @@ export function MigrateMarkets({ onDone }: { onDone?: () => void }) {
                         <span className="min-w-0">
                           <span className="block break-words">{i.problemTitle}</span>
                           <span className="block text-xs text-muted">
-                            Due {i.dueAt.slice(0, 10)} · {i.plan ? pct(i.plan.price, true) : '–'} · b {liquidity(i.b)} ·
+                            Due {i.dueAt.slice(0, 10)} · {i.plan ? pct(i.plan.price) : '–'} · b {liquidity(i.b)} ·
                             collateral {money(i.collateralMicro)}
                             {!i.eligible && ` · cannot move: ${why(i.code, i.reason)}`}
                           </span>
