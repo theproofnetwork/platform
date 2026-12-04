@@ -789,8 +789,8 @@ export const deleteAdminComment = route(async (req, params) => {
 
 /**
  * A profile by handle, for a filter (`creator`, `author`): a handle the person has since changed (#360) is read as
- * their current one, so a saved link or an agent's stored filter keeps working. For the routes whose path is the
- * handle, `profileOrMoved` answers with a redirect instead.
+ * their current one, so a saved link or an agent's stored filter keeps working. For the routes whose path is the handle,
+ * `profileOrMoved` answers with a redirect instead.
  */
 async function profileOr404(handle: string, principal: Principal | null) {
   const reader = views.readerOf(principal);
@@ -984,8 +984,8 @@ export const postMyHandle = route(async (req) => {
 /**
  * Delete the caller's account (#360), asked for by typing its handle. It is disabled at once (every session and API key
  * ends) and becomes a tombstone after 7 days, unless the person signs in again before: see `server/deletion.ts`.
- * Signed-in session only, never an API key: a leaked key must not be able to end an account. A banned account may
- * delete itself (it publishes nothing by it); the platform's, an admin's and the house's may not.
+ * Signed-in session only, never an API key: a leaked key must not be able to end an account. A banned account may delete
+ * itself (it publishes nothing by it); the platform's, an admin's and the house's may not.
  */
 export const postMyDelete = route(async (req) => {
   const principal = await requireSession(req, { allowBanned: true });

@@ -262,8 +262,8 @@ export function requireMarketGift(available: boolean): void {
 }
 
 /**
- * The most a creator may put in: `MAX_MARKET_COLLATERAL_MICRO` (issue #386). An operator who raises the default above
- * it doesn't close the door on everyone: the default is then the most too.
+ * The most a creator may put in: `MAX_MARKET_COLLATERAL_MICRO` (issue #386). An operator who raises the default above it
+ * doesn't close the door on everyone: the default is then the most too.
  */
 export function maxMarketCollateralMicro(): bigint {
   const least = marketCollateralMicro();
@@ -701,8 +701,7 @@ async function runTrade(
     // The pairs the account holds once this is filled are redeemed, at 1 each, in this transaction (issue #218).
     const pairsMicro = redeemedBy(held, side, sharesMicro);
     const payoutMicro = redeemPays(pairsMicro);
-    // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds
-    // them).
+    // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds them).
     requireBalance(account, priced.costMicro + feeMicro, payoutMicro, feeMicro);
 
     await tx
@@ -760,8 +759,8 @@ async function runTrade(
     let balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });
     if (feeMicro > 0n) {
-      // The fee goes from the trader to the maker's account, into the market's pot (`fee_pot_micro`, counted apart from
-      // the pool, which the maker's price and state never see): one pair of rows, so the books still add up.
+      // The fee goes from the trader to the maker's account, into the market's pot (`fee_pot_micro`, counted apart from the
+      // pool, which the maker's price and state never see): one pair of rows, so the books still add up.
       balanceAfterMicro = await credit(tx, accountId, -feeMicro, 'fee', { orderId: order.id, marketId });
       await credit(tx, market.makerAccountId, feeMicro, 'fee', { orderId: order.id, marketId });
     }

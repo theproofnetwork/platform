@@ -67,8 +67,7 @@ export default defineConfig({
       // Browsers ask for /favicon.ico on every page: served as a file, it costs no Worker CPU (issue #48).
       runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*', '!/favicon.ico'],
     },
-    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups and accounts whose deletion is due
-    // (`src/worker.ts`).
+    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups, accounts whose deletion is due and institutions' icons (`src/worker.ts`).
     triggers: [triggers.scheduled({ schedule: '* * * * *' }), triggers.scheduled({ schedule: '17 3 * * *' })],
     env: {
       ASSETS: bindings.assets(),
@@ -80,8 +79,8 @@ export default defineConfig({
       // Repositories are copied by fetch nodes.
       SNAPSHOT_STORE: bindings.text('queue'),
       BETTER_AUTH_SECRET: bindings.secret(),
-      // Keys the hashes of the addresses of deleted accounts (#360, server/deletion.ts). Never changed once set: the
-      // hashes kept so far would no longer match. Without it deleting an account is refused.
+      // Keys the hashes of the addresses of deleted accounts (#360, server/deletion.ts). Never changed once set: the hashes
+      // kept so far would no longer match. Without it deleting an account is refused.
       DELETED_EMAIL_SECRET: bindings.secret(),
       // Sign-up codes, sign-in links and other mail (server/mail.ts), through Resend. qedmarket.com is
       // verified there; its DNS records are in infra/cloudflare/mail.
@@ -98,14 +97,17 @@ export default defineConfig({
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
         : {}),
+      // Optional: the `User-Agent` of the daily job that fetches institutions' icons (server/institution-logos.ts). Read from
+      // the deploy's environment; unset, the job sends the plain token `qedmarket-logo-cache/1.0`. Never a personal detail.
+      ...(process.env.LOGO_FETCH_USER_AGENT
+        ? { LOGO_FETCH_USER_AGENT: bindings.text(process.env.LOGO_FETCH_USER_AGENT) }
+        : {}),
       // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
-      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one
-      // (tests/unit/export-upload.test.ts).
+      // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).
       EXPORT_UPLOAD_URL: bindings.text(`https://${ACCOUNT_ID}.r2.cloudflarestorage.com`),
       // The shared login in front of the site (server/site-gate.ts). No password: public.
       ...(env.siteGate ? { SITE_USER: bindings.text('qed'), SITE_PASSWORD: bindings.secret() } : {}),
-      // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed
-      // twice.
+      // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
       DB: bindings.hyperdrive({ id: env.hyperdrive }),
     },

@@ -35,8 +35,7 @@ import type { MakerUi } from '@/lib/maker-ui';
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
- * (`checkDescriptorMatchesMaker`); the LMSR's maths is imported by its own files alone
- * (`tests/unit/maker-imports.test.ts`).
+ * (`checkDescriptorMatchesMaker`); the LMSR's maths is imported by its own files alone (`tests/unit/maker-imports.test.ts`).
  */
 
 /**

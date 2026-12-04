@@ -84,6 +84,12 @@ on the site now from `GET {UMAMI_URL}/api/websites/{UMAMI_WEBSITE_ID}/active` wi
 creates it (a user that may only view this one website, then a token for it). Without it, or with the other two
 unset, the number is `null` and left out everywhere, and nothing else changes.
 
+`LOGO_FETCH_USER_AGENT` is optional. The daily job fetches up to 20 institutions' icons from their own websites into
+`institution_logos` (`server/institution-logos.ts`) and sends this as its `User-Agent`; unset, it sends the plain token
+`qedmarket-logo-cache/1.0`, so the job needs no setting to run. Give it a product token that tells a site's owner who is
+asking, if the platform team wants one; it is read when the Worker is built (`cloudflare.config.ts`), so set it as a
+variable of the deploy. An admin turns an icon off with `PUT /admin/institution-logos/{name}`.
+
 **Verification Worker:** [wrangler.verify.prod.jsonc](wrangler.verify.prod.jsonc), a production copy of staging's: its name, the
 Hyperdrive id of `verify`, `WEB` pointing at the prod web Worker, `R2_BUCKET` (step 2), `WORKER_URL`,
 `ENVIRONMENT: "prod"`, the AWS ids (step 4), and `NODE_BUNDLE` (step 7). Its secrets are listed at the top of that
