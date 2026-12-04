@@ -405,8 +405,8 @@ export class Sim {
     let hi = 5_000n * 1_000_000n;
     while (hi - lo > 1n) {
       const mid = (lo + hi) / 2n;
-      // A maker that has nothing more to sell that far (the book ends at 99%) refuses, which is "more than it pays
-      // for".
+      // A maker that has nothing more to sell that far (the book ends at 99%, and one order takes at most 250 levels)
+      // refuses, which is "more than it pays for".
       const priced = await quote(m.id, side === 'yes' ? m.yes : m.no, mid, db, accountId).catch((error: unknown) => {
         if ((error as { code?: unknown }).code === 'invalid_size') return null;
         throw error;

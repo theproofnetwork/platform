@@ -248,9 +248,7 @@ describe('the pages follow the maker type (issue #408)', () => {
     const limitLine = /<p[^>]*data-testid="trade-limit">.*?<\/p>/;
     expect(buy.replace(limitLine, '')).toBe(extras({ ...quote, maxSharesMicro: null }, makerUi('lmsr')));
     // What the book still takes, in shares, a sale as a size without its sign; the LMSR has no such line.
-    expect(buy).toMatch(
-      /data-testid="trade-limit"><span>Most the market sells here<\/span><span[^>]*>48\.5 shares<\/span>/,
-    );
+    expect(buy).toMatch(/data-testid="trade-limit"><span>Most in one order<\/span><span[^>]*>48\.5 shares<\/span>/);
     const sell = extras(
       { ...quote, sharesMicro: '-10000000', costMicro: '-5000000', maxSharesMicro: '-30250000' },
       bookUi,

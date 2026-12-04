@@ -5,6 +5,7 @@ import fc from 'fast-check';
 import { cost, costToTrade } from '@/lib/lmsr';
 import { costToMicro } from '@/lib/money';
 import {
+  BOOK_DEFAULTS,
   OPENING,
   askReserveMicro,
   bForCollateral,
@@ -15,6 +16,7 @@ import {
   bookForCollateral,
   lossMicro,
   maxLossMicro,
+  orderRoom,
   pairRoundTripCost,
   quote,
   reach,
@@ -48,10 +50,13 @@ const NUM_RUNS = 150;
 const abs = (x: bigint): bigint => (x < 0n ? -x : x);
 const smaller = (x: bigint, y: bigint): bigint => (x < y ? x : y);
 
-/** The step and cut of a book: 1% to 99% is the spec's; the others vary the number and size of the levels. */
+/** The spec's book: 1% steps to 99% (98 levels), the one its numbers (3.4, 10.2) are written for. */
+const SPEC: BookOptions = { step: 0.01, top: 0.99 };
+
+/** The step and cut of a book: the spec's and the platform's (0.1%, `BOOK_DEFAULTS`); the others vary the number and size of the levels. */
 const optionSets: BookOptions[] = [
-  { step: 0.01, top: 0.99 },
-  { step: 0.01, top: 0.99 },
+  SPEC,
+  { step: 0.001, top: 0.99 },
   { step: 0.02, top: 0.98 },
   { step: 0.05, top: 0.95 },
   { step: 0.1, top: 0.9 },
@@ -202,7 +207,7 @@ function unfilled(book: Book, state: BookState): [Side, number][] {
 
 describe('F-219-book: a book that reproduces the LMSR at its level boundaries (specs/market-maker.md 3, 9 step 5)', () => {
   it('F-219-book-build: 1% levels for K = 100 are the spec’s (98 levels, the middle one 5.77 shares for 2.91), priced between their level boundaries', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     expect(book.up).toHaveLength(49);
     expect(book.down).toHaveLength(49);
     expect(book.b / 1e6).toBeCloseTo(144.2695, 3);
@@ -243,8 +248,73 @@ describe('F-219-book: a book that reproduces the LMSR at its level boundaries (s
     );
   });
 
+  it('F-219-book-default: the platform’s book has levels of 0.1% (490 on each side) and a cap of 250 levels for one order, as the simulation (#219) found', () => {
+    expect(BOOK_DEFAULTS).toEqual({ step: 0.001, top: 0.99, maxLevels: 250 });
+    const book = bookForCollateral(100_000_000n);
+    expect(book.up).toHaveLength(490);
+    expect(book.down).toHaveLength(490);
+    expect(book.maxLevels).toBe(250);
+    // The first level is the 50–50.1% one: 0.577 shares for 0.289, and the cash at 99% is the LMSR's, as at any spacing.
+    expect(Number(book.up[0].size) / 1e6).toBeCloseTo(0.5771, 3);
+    expect(Number(book.up[0].cost) / 1e6).toBeCloseTo(0.2888, 3);
+    const topCost = book.up.reduce((s, r) => s + r.cost, 0n);
+    expect(Math.abs(Number(topCost) - book.b * Math.log(50))).toBeLessThanOrEqual(1);
+    expect(Number(reach(book).up) / 1e6).toBeCloseTo(144.2695 * Math.log(99), 2);
+    // The same book as the spec's 1% one at every 10th level boundary: the cash at the level boundaries is the LMSR's.
+    const spec = bookForCollateral(100_000_000n, SPEC);
+    const fine = boundaryPositions(book);
+    const coarse = boundaryPositions(spec);
+    for (let i = 0; i < coarse.length; i += 1)
+      expect(Math.abs(Number(fine[i * 10] - coarse[i]))).toBeLessThanOrEqual(1);
+    expect(buildBook(book.b).up).toEqual(book.up);
+  });
+
+  it('F-219-book-room: one order takes a piece of at most maxLevels levels, counted from the position, and the room is the edge', () => {
+    // The number of levels a move from `from` to `to` takes a piece of, counted from the level boundaries alone: the
+    // boundaries strictly inside the move, and one more.
+    const touched = (book: Book, from: bigint, to: bigint): number => {
+      const [low, high] = from < to ? [from, to] : [to, from];
+      return boundaryPositions(book).filter((x) => x > low && x < high).length + 1;
+    };
+    fc.assert(
+      fc.property(
+        fc.bigInt({ min: 1_000_000n, max: 20_000_000n }),
+        fc.constantFrom<BookOptions>({ step: 0.05, top: 0.95 }, { step: 0.02, top: 0.98 }, { step: 0.1, top: 0.9 }),
+        fc.integer({ min: 1, max: 12 }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.constantFrom(0, 1),
+        fc.constantFrom<'buy' | 'sell'>('buy', 'sell'),
+        fc.boolean(),
+        (collateral, options, cap, where, index, action, onBoundary) => {
+          const book = bookForCollateral(collateral, { ...options, maxLevels: cap });
+          const { up, down } = reach(book);
+          const at = boundaryPositions(book);
+          // A position anywhere in the book, or exactly at a level boundary.
+          const d = onBoundary
+            ? at[Math.floor(where * (at.length - 1))]
+            : -down + BigInt(Math.floor(where * Number(up + down)));
+          const { room, by } = orderRoom(book, d, index, action);
+          const end = capacity(book, { d, cash: 0n }, index, action);
+          const movesUp = (index === 0) === (action === 'buy');
+          const to = (shares: bigint): bigint => (movesUp ? d + shares : d - shares);
+          expect(room).toBeLessThanOrEqual(end);
+          expect(by).toBe(room < end ? 'cap' : 'end');
+          if (room > 0n) expect(touched(book, d, to(room))).toBeLessThanOrEqual(cap);
+          // One micro-share more would take a piece of one level more than the cap (when the end is not the limit).
+          if (by === 'cap') expect(touched(book, d, to(room + 1n))).toBe(cap + 1);
+          // And without a cap the room is the end of the book.
+          const open: Book = { b: book.b, up: book.up, down: book.down };
+          expect(orderRoom(open, d, index, action)).toEqual({ room: end, by: 'end' });
+        },
+      ),
+      { numRuns: NUM_RUNS },
+    );
+  });
+
   it('F-219-book-build: refuses a b so small that a level would hold no share, and bad options', () => {
     expect(() => buildBook(1, { step: 0.01 })).toThrow(RangeError);
+    expect(() => buildBook(1e6, { maxLevels: 0 })).toThrow(RangeError);
+    expect(() => buildBook(1e6, { maxLevels: 2.5 })).toThrow(RangeError);
     expect(() => buildBook(0)).toThrow(RangeError);
     expect(() => buildBook(Number.NaN)).toThrow(RangeError);
     expect(() => buildBook(1e6, { step: 0 })).toThrow(RangeError);
@@ -477,7 +547,7 @@ describe('F-219-book-rounding: every fill is rounded in the maker’s favour (3.
       }),
       { numRuns: NUM_RUNS },
     );
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const levels = book.up[0].size + book.up[1].size + book.up[2].size;
     expect(roundTripCost(book, OPENING, 0, levels)).toBe(0n);
     expect(roundTripCost(book, OPENING, 1, levels)).toBe(0n);
@@ -505,7 +575,7 @@ describe('F-219-book-rounding: every fill is rounded in the maker’s favour (3.
   });
 
   it('F-219-book-rounding: an order past the last level, or in no outcome, is refused', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const { up, down } = reach(book);
     expect(() => quote(book, OPENING, 0, up + 1n)).toThrow(RangeError);
     expect(() => quote(book, OPENING, 1, down + 1n)).toThrow(RangeError);
@@ -523,7 +593,7 @@ describe('F-219-book-rounding: every fill is rounded in the maker’s favour (3.
 
 describe('F-219-book-literal: what is not true of the wording in #219 (3.3)', () => {
   it('F-219-book-literal: in the level 50–51%, the first 90% pays more than the curve and the last 10% less, and the level’s total is the chord', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const level = book.up[0];
     // 5.7715 shares for 2.9146, at a price of 50.5% (3.3).
     expect(Number(level.size) / 1e6).toBeCloseTo(5.7715, 3);
@@ -556,7 +626,7 @@ describe('F-219-book-literal: what is not true of the wording in #219 (3.3)', ()
 
 describe('F-219-book-reserve: the worst case the book can still lose (3.4)', () => {
   it('F-219-book-reserve: from the opening state it is b·ln(2·top), the asks of one side and not both (98.55 for K = 100)', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const reserve = reserveMicro(book, OPENING);
     expect(Number(reserve) / 1e6).toBeCloseTo(98.55, 1);
     const [aboveSide, belowSide] = [reach(book).up - sumCost(book.up), reach(book).down - sumCost(book.down)];
@@ -569,7 +639,7 @@ describe('F-219-book-reserve: the worst case the book can still lose (3.4)', () 
   });
 
   it('F-219-book-reserve: the asks from a price up to 99% add up to b·ln(0.99/p): 30.74 from 80%, 13.75 from 90%, 5.95 from 95%', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     for (const [p, expected] of [
       [0.5, 98.55],
       [0.8, 30.74],
@@ -698,7 +768,7 @@ describe('F-219-book-withdraw: an unfilled level can go and the worst case can o
   });
 
   it('F-219-book-withdraw: from the opening state the outermost ask goes first and the reserve falls by its s·(1 − a)', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const last = book.up.length - 1;
     const level = book.up[last];
     const [before, after] = [
@@ -718,7 +788,7 @@ describe('F-219-book-withdraw: an unfilled level can go and the worst case can o
 
 describe('F-219-book-prices: what a taker meets at a position', () => {
   it('F-219-book-prices: the ask and bid are the levels on either side of the position; none at the ends', () => {
-    const book = bookForCollateral(100_000_000n);
+    const book = bookForCollateral(100_000_000n, SPEC);
     const { up, down } = reach(book);
     const open = yesPrices(book, 0n);
     expect(open.ask).toBeCloseTo(levelPrice(book.up[0]), 12);

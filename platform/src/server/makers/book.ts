@@ -1,4 +1,4 @@
-import { bForCollateral, buildBook, capacity, maxLossMicro, reach, type Book } from '@/lib/book';
+import { bForCollateral, buildBook, maxLossMicro, orderRoom, reach, type Book } from '@/lib/book';
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
 import { decodeBook, encodeBook } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
@@ -8,7 +8,7 @@ import type { MakerState, MarketMaker } from './types';
 
 /**
  * The book, the platform's second market maker (issue #219, `specs/market-maker.md` sections 3, 4 and 9 step 7): the
- * LMSR cut into 1% levels. A level sells a stretch of shares at one price; the cash the maker holds is the LMSR's at
+ * LMSR cut into levels of 0.1%. A level sells a stretch of shares at one price; the cash the maker holds is the LMSR's at
  * every level boundary and the chord of it in between, never less (the bridge lemma, `lib/book.ts`). So its loss is
  * at most `b·ln 2` and the creator's collateral `K = b·ln 2` covers it, as for the LMSR.
  *
@@ -21,10 +21,13 @@ import type { MakerState, MarketMaker } from './types';
  *   rounded up once, so the pool is the value plus at most one micro-unit for each order (`types.ts`, clause 1).
  * - **The price shown** is the curve's, the LMSR's (`prices`): between two level boundaries the price a trade meets is
  *   the level's flat one, and the shown price is the same smooth curve the LMSR shows (section 5 of the spec).
- * - **It ends at its last level.** The book is cut at 99% and 1%. An order that would take the position past it is
- *   refused (`invalid_size`, clause 5) and nothing is written; a market never leaves the book, so the position past
- *   it has a value only so that the pool covers any claim (one unit a share, the price of a certain thing). The
- *   refusal says the largest order of that kind that still works (`limit`), which a quote carries too.
+ * - **It ends at its last level, and an order takes a limited number of levels.** The book is cut at 99% and 1%, and
+ *   an order may take a piece of at most `maxLevels` levels (250 by default: 25 points of price), so that the cost of
+ *   an order is a read of that many levels and no more (`lib/book.ts`, `orderRoom`). An order past either is refused
+ *   (`invalid_size`, clause 5) and nothing is written; a market never leaves the book, so the position past it has a
+ *   value only so that the pool covers any claim (one unit a share, the price of a certain thing). The refusal says
+ *   which of the two stopped it and the largest order of that kind that still works (`limit`), which a quote carries
+ *   too.
  *
  * This file does not import the LMSR's maths: a maker's maths is its own (`tests/unit/maker-imports.test.ts`).
  */
@@ -73,6 +76,35 @@ function curvePrices(state: MakerState): number[] {
   return e.map((v) => v / sum);
 }
 
+/** The net position `d = q_yes − q_no` of a state, as the book counts it. */
+function dOf(state: MakerState): bigint {
+  const [yes, no] = sharesOf(state);
+  return yes - no;
+}
+
+/**
+ * The refusal of an order that goes past what the book gives from here (clause 5: `invalid_size`, nothing written): it
+ * names why, the largest order of that kind that works and the price it ends at, in the message and in `details`.
+ */
+function refusal(state: MakerState, index: number, sharesMicro: bigint, by: 'end' | 'cap'): EngineError {
+  const end = book.limit!(state, index, sharesMicro > 0n ? 'buy' : 'sell');
+  const side = index === 0 ? 'YES' : 'NO';
+  const verb = sharesMicro > 0n ? 'bought' : 'sold';
+  const room = end.sharesMicro < 0n ? -end.sharesMicro : end.sharesMicro;
+  const price = `${(end.priceAfter * 100).toFixed(1)}%`;
+  const why =
+    by === 'cap'
+      ? `one order takes a piece of at most ${bookOf(state).maxLevels} price levels`
+      : 'the book ends at 99% and 1%';
+  return new EngineError(
+    'invalid_size',
+    room === 0n
+      ? `${why}: no more ${side} can be ${verb} from here (its price is ${price})`
+      : `${why}: from here at most ${sharesText(room)} shares of ${side} can be ${verb} in one order, which takes its price to ${price}`,
+    { sharesMicro: sharesMicro.toString(), maxSharesMicro: end.sharesMicro.toString(), priceAfter: end.priceAfter },
+  );
+}
+
 export const book: MarketMaker = {
   type: BOOK_TYPE,
   ui: BOOK_UI,
@@ -89,26 +121,16 @@ export const book: MarketMaker = {
   quote(state, index, sharesMicro) {
     let costMicro = 0n;
     if (sharesMicro !== 0n) {
+      const direction = sharesMicro > 0n ? 'buy' : 'sell';
+      const room = orderRoom(bookOf(state), dOf(state), index, direction);
+      if ((sharesMicro < 0n ? -sharesMicro : sharesMicro) > room.room)
+        throw refusal(state, index, sharesMicro, room.by);
       try {
         costMicro = orderCostMicro(bookOf(state), sharesOf(state), index, sharesMicro);
       } catch (err) {
+        // Only a state that is already past the last level gets here: the room is 0 and was refused above.
         if (!(err instanceof BeyondBookError)) throw err;
-        const end = book.limit!(state, index, sharesMicro > 0n ? 'buy' : 'sell');
-        const side = index === 0 ? 'YES' : 'NO';
-        const verb = sharesMicro > 0n ? 'bought' : 'sold';
-        const room = end.sharesMicro < 0n ? -end.sharesMicro : end.sharesMicro;
-        const price = `${(end.priceAfter * 100).toFixed(1)}%`;
-        throw new EngineError(
-          'invalid_size',
-          room === 0n
-            ? `the book ends at 99% and 1%: no more ${side} can be ${verb} from here (its price is ${price})`
-            : `the book ends at 99% and 1%: from here at most ${sharesText(room)} shares of ${side} can be ${verb}, which takes its price to ${price}`,
-          {
-            sharesMicro: sharesMicro.toString(),
-            maxSharesMicro: end.sharesMicro.toString(),
-            priceAfter: end.priceAfter,
-          },
-        );
+        throw refusal(state, index, sharesMicro, 'end');
       }
     }
     return {
@@ -118,7 +140,7 @@ export const book: MarketMaker = {
     };
   },
   limit(state, index, direction) {
-    const room = capacity(bookOf(state), { d: sharesOf(state)[0] - sharesOf(state)[1], cash: 0n }, index, direction);
+    const { room } = orderRoom(bookOf(state), dOf(state), index, direction);
     const sharesMicro = direction === 'buy' ? room : -room;
     return { sharesMicro, priceAfter: curvePrices(book.apply(state, index, sharesMicro))[index] };
   },

@@ -31,7 +31,8 @@ function states(): bigint[][] {
 
 /**
  * What the maker quotes, or `null` when it refuses the order: clause 5 of the contract lets a maker say `invalid_size`
- * for an order it cannot take (the book ends at its last level). Anything else it throws is a failure.
+ * for an order it cannot take (the book ends at its last level and takes only so many levels for one order).
+ * Anything else it throws is a failure.
  */
 function offered(impl: MarketMaker, state: MakerState, index: number, size: bigint): MakerQuote | null {
   try {

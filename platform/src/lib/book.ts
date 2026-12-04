@@ -62,6 +62,11 @@ export interface Book {
   readonly b: number;
   readonly up: readonly Level[];
   readonly down: readonly Level[];
+  /**
+   * The most levels one order may take a piece of ({@link orderRoom}); no limit when absent. It is stored with the
+   * levels, so a market keeps the cap it opened with.
+   */
+  readonly maxLevels?: number;
 }
 
 /** Position and cash, see the module comment. The opening state is `{ d: 0n, cash: 0n }`. */
@@ -74,11 +79,22 @@ export type Side = 'up' | 'down';
 
 export const OPENING: BookState = { d: 0n, cash: 0n };
 
+/**
+ * What a market's book is built with unless told otherwise. The numbers come from the seeded simulation of #219
+ * (`npm run sim:book`, `scripts/sim-book.ts`, 200 markets): uniform steps of 0.1% in price are the coarsest that keep
+ * the gap to the LMSR (0.27 basis points of a fill on average, 3.6 at the 99th percentile) within the targets (1 and
+ * 10), and a cap of 250 levels for one order (25 points of price, about the collateral from 50%) refuses 0.4% of the
+ * simulated orders.
+ */
+export const BOOK_DEFAULTS = { step: 0.001, top: 0.99, maxLevels: 250 } as const;
+
 export interface BookOptions {
-  /** The step between level boundaries in price, `0.01` for 1% (3.1). The level boundaries are `0.5 ± j·step`. */
+  /** The step between level boundaries in price, `0.001` for 0.1% (3.1). The level boundaries are `0.5 ± j·step`. */
   step?: number;
   /** The last level boundary above 50%: the book is cut there and, mirrored, at `1 − top` (`0.99`). */
   top?: number;
+  /** The most levels one order may take a piece of (`250`): the cost of an order is a read of that many levels. */
+  maxLevels?: number;
 }
 
 const abs = (x: bigint): bigint => (x < 0n ? -x : x);
@@ -110,10 +126,14 @@ function curve(x: number, b: number): number {
  */
 export function buildBook(b: number, options: BookOptions = {}): Book {
   if (!(b > 0) || !Number.isFinite(b)) throw new RangeError(`book: b must be finite and > 0, got ${b}`);
-  const step = options.step ?? 0.01;
-  const top = options.top ?? 0.99;
+  const step = options.step ?? BOOK_DEFAULTS.step;
+  const top = options.top ?? BOOK_DEFAULTS.top;
+  const maxLevels = options.maxLevels ?? BOOK_DEFAULTS.maxLevels;
   if (!(step > 0 && step < 0.5)) throw new RangeError(`book: step must be in (0, 0.5), got ${step}`);
   if (!(top > 0.5 && top < 1)) throw new RangeError(`book: top must be in (0.5, 1), got ${top}`);
+  if (!Number.isInteger(maxLevels) || maxLevels < 1) {
+    throw new RangeError(`book: maxLevels must be a whole number of at least 1, got ${maxLevels}`);
+  }
   const levelsAbove = Math.floor((top - 0.5) / step + 1e-9);
   if (levelsAbove < 1) throw new RangeError(`book: no level boundary between 0.5 and ${top} with step ${step}`);
 
@@ -132,7 +152,7 @@ export function buildBook(b: number, options: BookOptions = {}): Book {
     boundary += size;
     cash = cashHere;
   }
-  return { b, up: levels, down: levels };
+  return { b, up: levels, down: levels, maxLevels };
 }
 
 /**
@@ -193,6 +213,38 @@ export function capacity(book: Book, state: BookState, index: number, action: 'b
   const { up, down } = reach(book);
   const movesUp = (index === 0) === (action === 'buy');
   return larger(0n, movesUp ? up - state.d : state.d + down);
+}
+
+/**
+ * How many shares of outcome `index` one order can buy (`'buy'`) or sell (`'sell'`) from this position, and what
+ * stops it: the end of the book (`'end'`, {@link capacity}) or the book's cap of levels for one order (`'cap'`,
+ * `maxLevels`: an order takes a piece of at most that many levels, the partial ones at its two ends included). The
+ * cap is where the cost of an order is bounded: it reads and adds up at most `maxLevels` levels, however large it is.
+ * With no cap, or when the end is nearer, it is the end.
+ */
+export function orderRoom(
+  book: Book,
+  d: bigint,
+  index: number,
+  action: 'buy' | 'sell',
+): { room: bigint; by: 'end' | 'cap' } {
+  const end = capacity(book, { d, cash: 0n }, index, action);
+  const cap = book.maxLevels;
+  if (cap === undefined) return { room: end, by: 'end' };
+  const at = boundaryPositions(book);
+  const movesUp = (index === 0) === (action === 'buy');
+  let room: bigint;
+  if (movesUp) {
+    // The first boundary above `d` ends the level `d` is in; the order takes `cap` levels from there.
+    let i = 0;
+    while (i + 1 < at.length && at[i + 1] <= d) i += 1;
+    room = at[Math.min(i + cap, at.length - 1)] - d;
+  } else {
+    let j = at.length - 1;
+    while (j > 0 && at[j - 1] >= d) j -= 1;
+    room = d - at[Math.max(j - cap, 0)];
+  }
+  return room < end ? { room: larger(0n, room), by: 'cap' } : { room: end, by: 'end' };
 }
 
 function assertOutcome(index: number): void {

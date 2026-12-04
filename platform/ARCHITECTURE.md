@@ -283,25 +283,29 @@ says who gets the pot when a market resolves; a void gives every fee back.
 
 ### The book as a market maker (issue #219)
 
-The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cut into 1% levels (`lib/book.ts`), which
+The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cut into levels of 0.1% (`lib/book.ts`), which
 holds the LMSR's cash at every level boundary and at least it in between (`specs/market-maker.md`, PR #398). It was
 called the ladder in #219, its levels rungs and its level boundaries knots.
 It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
 choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
 
 - **Frozen as integers.** The levels are computed once, when the market opens, and stored in `markets.maker_params` as
-  text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR). Every price after that is integer arithmetic
-  on what was stored, so a change of runtime or of `lib/book.ts` cannot move a micro-unit of an open market. `b` is
-  `markets.b` and never changes (invariant 4), and the levels are never rewritten.
+  text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR), 490 levels on each side and the cap of
+  levels for one order, about 20 kB. Every price after that is integer arithmetic on what was stored, so a change of
+  runtime or of `lib/book.ts` cannot move a micro-unit of an open market. `b` is `markets.b` and never changes
+  (invariant 4), and the levels are never rewritten: the state of the book is the two share counts of the market, and an
+  order writes no level. The defaults (0.1% steps, a cap of 250 levels for one order, `BOOK_DEFAULTS` in `lib/book.ts`)
+  come from the simulation `npm run sim:book`.
 - **The pool.** `b·ln 2 + min(q) + P(|d|)`, with `d = q_yes − q_no` and `P` the chord of the LMSR's cash between level boundaries. An
   order costs the change of it rounded up once (`lib/book-order.ts`), so the pool is the value plus at most one micro-unit
   an order, as for every maker (clause 1). At a level boundary the book holds exactly the LMSR's cash for one order from
   the opening; after several orders the LMSR's own rounding of each order can keep up to one micro-unit an order more.
-- **It ends at its last level.** An order that would take the position past 99% or below 1% is refused with
-  `invalid_size` (clause 5 of the contract) and nothing is written; a market never leaves the book. The refusal names the
-  largest order of that kind that works (the maker's `limit`: in the message, in `details.maxSharesMicro`, and with the
-  price it ends at in `details.priceAfter`), and a quote carries the same size as `maxSharesMicro` (`null` for the LMSR),
-  which the trade box shows. Resolve, void and the redeem of pairs are the engine's and unchanged: they move money
+- **It ends at its last level, and an order takes at most 250 levels.** An order that would take the position past 99%
+  or below 1%, or take a piece of more than 250 levels (25 points of price, a read of at most 250 levels whatever its
+  size), is refused with `invalid_size` (clause 5 of the contract) and nothing is written; a market never leaves the
+  book. The refusal says which of the two it is and names the largest order of that kind that works (the maker's
+  `limit`: in the message, in `details.maxSharesMicro`, and with the price it ends at in `details.priceAfter`), and a
+  quote carries the same size as `maxSharesMicro` (`null` for the LMSR), which the trade box shows. Resolve, void and the redeem of pairs are the engine's and unchanged: they move money
   between accounts, and the pool covers every claim.
 - **The pages.** The descriptor has no closed forms (`curve` is `UNPRICED`: the trading widget stages no trade on a book
   market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the book's own

@@ -6,25 +6,28 @@ import type { Book, Level } from '@/lib/book';
  * never from floats computed again, which a change of runtime or of `lib/book.ts` could move by a micro-unit. Pure
  * and client-safe.
  *
- * The form is JSON with decimal strings (a level's size and cost are `bigint`):
- * `{"v":1,"up":[["5771550","2914635"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the book never
- * changes (AGENTS.md invariant 4).
+ * The form is JSON with decimal strings (a level's size and cost are `bigint`) and the cap of levels for one order as a
+ * number: `{"v":1,"max":250,"up":[["577155","291463"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the
+ * book never changes (AGENTS.md invariant 4). The default book has 490 levels on each side, about 20 kB of text: it is
+ * read with its market, not with each order, and an order writes none of it (the state of a book is `d` and `cash`).
  */
 
 const VERSION = 1;
-/** More than any book this platform builds (98 levels): a stored text beyond it is not one of ours. */
-const MAX_RUNGS = 1_000;
+/** More than any book this platform builds (490 levels a side): a stored text beyond it is not one of ours. */
+const MAX_LEVELS = 1_000;
 
 /** The stored form of a book's levels. */
 export function encodeBook(book: Book): string {
   const side = (levels: readonly Level[]) => levels.map((r) => [r.size.toString(), r.cost.toString()]);
-  return JSON.stringify({ v: VERSION, up: side(book.up), down: side(book.down) });
+  const max = book.maxLevels === undefined ? {} : { max: book.maxLevels };
+  return JSON.stringify({ v: VERSION, ...max, up: side(book.up), down: side(book.down) });
 }
 
 const DIGITS = /^\d{1,18}$/;
 
 function decodeSide(value: unknown, where: string): Level[] {
-  if (!Array.isArray(value) || value.length > MAX_RUNGS) throw new RangeError(`book: ${where} is not a list of levels`);
+  if (!Array.isArray(value) || value.length > MAX_LEVELS)
+    throw new RangeError(`book: ${where} is not a list of levels`);
   return value.map((entry, i) => {
     if (
       !Array.isArray(entry) ||
@@ -54,6 +57,11 @@ export function decodeBook(text: string, b: number): Book {
   if (!parsed || typeof parsed !== 'object' || (parsed as { v?: unknown }).v !== VERSION) {
     throw new RangeError('book: the stored levels are of a version this server does not know');
   }
-  const { up, down } = parsed as { up?: unknown; down?: unknown };
-  return { b, up: decodeSide(up, 'up'), down: decodeSide(down, 'down') };
+  const { up, down, max } = parsed as { up?: unknown; down?: unknown; max?: unknown };
+  const levels = { up: decodeSide(up, 'up'), down: decodeSide(down, 'down') };
+  if (max === undefined) return { b, ...levels };
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > MAX_LEVELS) {
+    throw new RangeError('book: the stored cap of levels for one order is not a whole number from 1 to ' + MAX_LEVELS);
+  }
+  return { b, ...levels, maxLevels: max };
 }

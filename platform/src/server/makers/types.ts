@@ -33,9 +33,10 @@ import type { MakerUi } from '@/lib/maker-ui';
  * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
  *    pays exactly `K`.
  * 5. **A refusal is an `EngineError` of code `invalid_size`.** A maker that cannot take an order (the book ends at its
- *    last level, 99%) says so by throwing it from `quote`, and nothing is written. The refusal names the largest order
- *    of that kind that works (`limit`, in the message and in `details.maxSharesMicro`). Every maker must take a small
- *    order from the opening state (`tests/helpers/maker-conformance.ts` checks it).
+ *    last level, 99%, and takes a piece of only so many levels for one order) says so by throwing it from `quote`,
+ *    and nothing is written. The refusal names the largest order of that kind that works (`limit`, in the message and
+ *    in `details.maxSharesMicro`). Every maker must take a small order from the opening state
+ *    (`tests/helpers/maker-conformance.ts` checks it).
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
@@ -89,9 +90,10 @@ export interface MarketMaker {
   /** What `sharesMicro` more shares (negative: fewer) of outcome `index` cost, and the prices around it. */
   quote(state: MakerState, index: number, sharesMicro: bigint): MakerQuote;
   /**
-   * For a maker that ends (the book, at 99% and 1%): the largest order of one kind (outcome `index`, a buy or a sell)
-   * that `quote` still takes from this state, signed like `sharesMicro`, and the price of the outcome after it. A
-   * larger order is refused with `invalid_size` and says this size. Absent for a maker that takes any size (the LMSR).
+   * For a maker that ends or caps an order (the book: at 99% and 1%, and at so many levels for one order): the
+   * largest order of one kind (outcome `index`, a buy or a sell) that `quote` still takes from this state, signed like
+   * `sharesMicro`, and the price of the outcome after it. A larger order is refused with `invalid_size` and says this
+   * size. Absent for a maker that takes any size (the LMSR).
    */
   limit?(state: MakerState, index: number, direction: 'buy' | 'sell'): { sharesMicro: bigint; priceAfter: number };
   /** The state after the order. */

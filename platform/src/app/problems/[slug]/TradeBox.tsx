@@ -98,7 +98,7 @@ export function QuoteExtras({
       )}
       {room !== null && (
         <p className="mt-1 flex justify-between" data-testid="trade-limit">
-          <span>Most the market sells here</span>
+          <span>Most in one order</span>
           <span className="font-mono">{sharesText(room < 0n ? -room : room, 2)} shares</span>
         </p>
       )}
