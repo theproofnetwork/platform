@@ -2,6 +2,7 @@
 
 import { useId, useState, type PointerEvent } from 'react';
 import { HoverPopover } from '@/components/ui';
+import { DRAG_SLOP, dayChange, daysText } from '@/lib/chart-measure';
 import { curveWithOrigin, type Forecast } from '@/lib/forecast';
 import { pct } from '@/lib/format';
 import { dateMarks } from '../PriceChart';
@@ -26,7 +27,8 @@ const labelWidth = (chars: number) => chars * 6.2;
  * drawn faintly behind. A vertical line marks 𝔼, the expected solve date, and
  * its label keeps its place under that line. With `axes`, the probabilities
  * are labelled, the time axis has regular date markers, and 𝔼 explains itself
- * on hover.
+ * on hover. With `axes`, dragging (a finger too) shows the change in days from where the press began to
+ * the pointer (#387).
  */
 export function PredictionPlot({
   f,
@@ -109,14 +111,40 @@ export function PredictionPlot({
     });
     return best;
   };
-  const move = (ev: PointerEvent<SVGSVGElement>) => {
-    if (!onHighlight) return;
+  // Drag and hold (#387): where a press began, to show the days from there to the pointer.
+  const [anchor, setAnchor] = useState<{ px: number; x: number; at: number } | null>(null);
+  const dateAt = (px: number) => t0 + ((px - pad.l) / Math.max(width - pad.l - pad.r, 1)) * (t1 - t0);
+  // Where a pointer at `px` points: a market's due date when it is near one, else the date under it.
+  const pointAt = (px: number) => {
+    const m = sorted.find((m) => m.id === near(px));
+    return m ? { x: x(m.at), at: m.at } : { x: px, at: dateAt(px) };
+  };
+  const pointerPx = (ev: PointerEvent<SVGSVGElement>) => {
     const r = ev.currentTarget.getBoundingClientRect();
-    const px = ((ev.clientX - r.left) / r.width) * width;
+    return Math.min(Math.max(((ev.clientX - r.left) / r.width) * width, pad.l), width - pad.r);
+  };
+  const move = (ev: PointerEvent<SVGSVGElement>) => {
+    const px = pointerPx(ev);
     setPointer(px);
+    if (!onHighlight) return;
     const id = near(px);
     if (id !== highlight) onHighlight(id);
   };
+  const down = (ev: PointerEvent<SVGSVGElement>) => {
+    move(ev);
+    if (ev.button !== 0) return;
+    const px = pointerPx(ev);
+    // Captured, so the drag goes on past the plot's edge and its release is seen.
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+    setAnchor({ px, ...pointAt(px) });
+  };
+  const leave = () => {
+    setPointer(null);
+    setAnchor(null);
+    onHighlight?.(null);
+  };
+  const measuring = axes && anchor !== null && pointer !== null && Math.abs(pointer - anchor.px) > DRAG_SLOP;
+  const current = measuring && pointer !== null ? pointAt(pointer) : null;
 
   return (
     <div ref={ref} className={`relative ${className ?? ''}`}>
@@ -126,16 +154,12 @@ export function PredictionPlot({
         height={height}
         role="img"
         aria-label={`Prediction: the probability of a proof by each due date${e === null ? '' : `; expected ${shortDate(e)}`}`}
-        className="block"
-        onPointerMove={onHighlight ? move : undefined}
-        onPointerLeave={
-          onHighlight
-            ? () => {
-                setPointer(null);
-                onHighlight(null);
-              }
-            : undefined
-        }
+        className={axes ? 'block touch-pan-y select-none' : 'block'}
+        onPointerMove={onHighlight || axes ? move : undefined}
+        onPointerDown={axes ? down : undefined}
+        onPointerUp={axes ? () => setAnchor(null) : undefined}
+        onPointerCancel={axes ? leave : undefined}
+        onPointerLeave={onHighlight || axes ? leave : undefined}
       >
         <defs>
           <clipPath id={clip}>
@@ -208,6 +232,20 @@ export function PredictionPlot({
             </g>
           );
         })()}
+        {/* The stretch of a drag, and where it began (#387). */}
+        {anchor && current && (
+          <g pointerEvents="none">
+            <rect
+              x={Math.min(anchor.x, current.x)}
+              y={pad.t}
+              width={Math.abs(current.x - anchor.x)}
+              height={height - pad.t - pad.b}
+              className="fill-accent/10"
+            />
+            <line x1={anchor.x} x2={anchor.x} y1={pad.t} y2={height - pad.b} className="stroke-faint" />
+            <line x1={current.x} x2={current.x} y1={pad.t} y2={height - pad.b} className="stroke-faint" />
+          </g>
+        )}
         {/* A faint guide where the pointer is, so the reach of each due date can be felt. */}
         {pointer !== null && axes && highlight === null && (
           <line
@@ -236,6 +274,19 @@ export function PredictionPlot({
           </text>
         )}
       </svg>
+      {anchor && current && (
+        <div
+          className={`pointer-events-none absolute top-1 border border-rule bg-card px-2 py-1 font-mono text-xs whitespace-nowrap shadow-sm ${
+            current.x > width * 0.6 ? '-translate-x-full -ml-2' : 'ml-2'
+          }`}
+          style={{ left: `${(current.x / width) * 100}%` }}
+        >
+          <div className="font-bold">{daysText(dayChange(anchor.at, current.at))}</div>
+          <div className="text-muted">
+            {shortDate(anchor.at)} → {shortDate(current.at)}
+          </div>
+        </div>
+      )}
       {/* With axes, 𝔼 explains itself on hover (#77). */}
       {eLabelX !== null && axes && e !== null && (
         <div

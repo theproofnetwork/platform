@@ -70,6 +70,20 @@ export function homeQuery(sp: Record<string, string | string[] | undefined>) {
 }
 export type HomeQuery = ReturnType<typeof homeQuery>;
 
+/** What decides which markets the main list has: its status and its search, with the filter bar's tags and statuses in it. */
+const listScope = (h: HomeQuery) => ({ status: h.statusFilter, q: h.q });
+
+/**
+ * The filter the filter bar's Tag list is counted under (#336), or `null` when it shows every tag with the plain counts.
+ * With tags chosen as "and", a tag can only narrow the list, so the Tag list offers the tags the list still has, each
+ * with the number of problems the list would show with it added (`listTagFacets`): the filter is the list's own. With
+ * none chosen, or "any of them", where a tag only widens the list, nothing is left out and nothing is recounted: the
+ * bar looks as it did, and reads the one cheap count of all problems.
+ */
+export function tagFacetFilter(h: HomeQuery): ReturnType<typeof listScope> | null {
+  return h.tags.length > 0 && h.match === 'and' ? listScope(h) : null;
+}
+
 /**
  * The filter of the main list ("All markets", or "Other matches" when searching) for this viewer: a signed-in viewer
  * who is not searching has their held and followed problems pinned above it, so it leaves those out. Also what
@@ -88,8 +102,7 @@ export async function mainListFilter(h: HomeQuery, me: string | undefined, dashb
       : false;
   const pins = dashboard && me !== undefined && !h.q;
   const filter: Omit<MarketListFilter, 'cursor' | 'limit'> = {
-    status: h.statusFilter,
-    q: h.q,
+    ...listScope(h),
     search: rankedAllowed ? searchMode : 'keyword',
     semanticAllowed,
     exceptHeldBy: pins ? me : undefined,

@@ -688,6 +688,10 @@ export function CommentForm({
             value={body}
             onChange={setBody}
             preview={preview}
+            onPreviewChange={(on) => {
+              if (on) track('comment_previewed');
+              setPreview(on);
+            }}
             // Says what it takes, in place of the Markdown mark beside it (#158, #171).
             placeholder={`${placeholder} (Markdown supported)`}
             autoFocus={autoFocus}
@@ -702,17 +706,6 @@ export function CommentForm({
                 Cancel
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="md"
-              disabled={body.trim().length === 0 && !preview}
-              onClick={() => {
-                if (!preview) track('comment_previewed');
-                setPreview((p) => !p);
-              }}
-            >
-              {preview ? 'Edit' : 'Preview'}
-            </Button>
             {signedOut ? (
               <Button asChild size="md" className="px-4">
                 <SignInLink
