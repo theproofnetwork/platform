@@ -64,7 +64,9 @@ import { postComment, react, removeComment, vote } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
+import { setMarketFade } from '@/server/book-fade';
 import { createMarket, marketCollateralMicro, trade, treasuryAccount } from '@/server/engine';
+import { placeLimitOrder } from '@/server/limit-orders';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
@@ -678,6 +680,84 @@ async function seedFees(
     count++;
   }
   return count;
+}
+
+/**
+ * Book markets (#219): two markets whose maker is the book, on two problems of their own. The first has market orders and
+ * other people's open limit orders on both sides, so the depth view, the open orders of whoever signs in as one of them, and
+ * the limit form have something to show. The second has deep real orders on both sides of its price and the fade set to
+ * act at once, so the market maker's levels near the price are pulled (`makerState` is `faded`). No random draws.
+ */
+async function seedBook(
+  challenges: Awaited<ReturnType<typeof seedChallenges>>,
+  verifier: Verifier,
+  admin: Account,
+  traders: Account[],
+) {
+  const keys = [...challenges.keys()].filter((k) => k !== 'collatz');
+  const open = async (key: string, collateral: number) => {
+    const created = await createMarket(
+      {
+        challengeId: challenges.get(key)!.challenge.id,
+        verifierId: verifier.id,
+        creatorId: admin.id,
+        dueAt: new Date(Date.now() + 300 * DAY),
+        collateralMicro: unitsToMicro(collateral),
+        maker: 'book',
+      },
+      db,
+    );
+    const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+    return {
+      id: created.marketId,
+      yes: rows.find((o) => o.label === 'yes')!.id,
+      no: rows.find((o) => o.label === 'no')!.id,
+    };
+  };
+  const rest = (
+    who: Account,
+    marketId: string,
+    outcome: 'yes' | 'no',
+    side: 'buy' | 'sell',
+    shares: number,
+    level: number,
+  ) =>
+    placeLimitOrder(
+      {
+        accountId: who.id,
+        marketId,
+        outcome,
+        side,
+        sharesMicro: unitsToMicro(shares),
+        limitLevel: level,
+        idempotencyKey: null,
+        via: null,
+      },
+      db,
+    );
+  const first = await open(keys[0], 100);
+  await trade(traders[1].id, first.id, first.yes, unitsToMicro(30), unitsToMicro(1000), null, db);
+  await trade(traders[2].id, first.id, first.no, unitsToMicro(12), unitsToMicro(1000), null, db);
+  let orders = 0;
+  for (const [who, outcome, level, shares] of [
+    [traders[1], 'yes', 44, 40],
+    [traders[2], 'yes', 41, 25],
+    [traders[3], 'no', 52, 30],
+    [traders[2], 'no', 58, 20],
+  ] as const) {
+    await rest(who, first.id, outcome, 'buy', shares, level);
+    orders += 1;
+  }
+  const second = await open(keys[1], 100);
+  await setMarketFade(second.id, { rule: { holdMs: 0 } }, admin, db);
+  for (const [who, outcome, shares] of [
+    [traders[1], 'yes', 150],
+    [traders[2], 'no', 150],
+  ] as const) {
+    await rest(who, second.id, outcome, 'buy', shares, 49);
+    orders += 1;
+  }
+  return orders;
 }
 
 /** Traders who only trade in markets that resolve, so the ranking is long enough to fold (#78). */
@@ -1891,6 +1971,7 @@ async function main() {
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
   const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
+  const bookOrders = await seedBook(challenges, verifier, dev.admin, traders);
   // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
   const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
   const giftCollateral = marketCollateralMicro();
@@ -1918,7 +1999,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it, two book markets with ${bookOrders} open limit orders (the market maker's levels pulled in one)
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

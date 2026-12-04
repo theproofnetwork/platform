@@ -24,7 +24,8 @@ const VERSION = 2;
  * form is told from it by `"seq"`, the first key `encodeFade` writes. Anything that asks "has this market faded?" asks this.
  */
 export const FADE_PREFIX = '{"v":2,"seq"';
-export const isFadeForm = (params: string | null | undefined): params is string => params?.startsWith(FADE_PREFIX) === true;
+export const isFadeForm = (params: string | null | undefined): params is string =>
+  params?.startsWith(FADE_PREFIX) === true;
 const MAX_LEVELS = 1_000;
 const MAX_LAYERS = 8;
 const MAX_REST = 400;

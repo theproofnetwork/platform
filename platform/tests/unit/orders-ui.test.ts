@@ -299,7 +299,11 @@ describe('limit orders: what crosses the book at once (F-219)', () => {
 // -- the preview ------------------------------------------------------------
 
 describe('limit orders: the preview (F-219)', () => {
-  const cross = (nowMicro: bigint, cashMicro = 0n, ownYesLevel: number | null = null) => ({ nowMicro, cashMicro, ownYesLevel });
+  const cross = (nowMicro: bigint, cashMicro = 0n, ownYesLevel: number | null = null) => ({
+    nowMicro,
+    cashMicro,
+    ownYesLevel,
+  });
   const base = { outcome: 'yes' as const, side: 'buy' as const, level: 45, sizeMicro: 10n * M };
 
   it('F-219-orders-16: a buy shows the most it can cost, a sale the least it brings: the order at its limit', () => {
@@ -315,7 +319,9 @@ describe('limit orders: the preview (F-219)', () => {
     const p = previewOf({ ...base, cross: null });
     expect(p.fit).toBe('unknown');
     expect(sp(p.sentence)).toBe('Buys at 45% or better; the rest stays open.');
-    expect(previewOf({ ...base, side: 'sell', cross: null }).sentence).toBe('Sells at 45% or better; the rest stays open.');
+    expect(previewOf({ ...base, side: 'sell', cross: null }).sentence).toBe(
+      'Sells at 45% or better; the rest stays open.',
+    );
   });
 
   it('F-219-orders-18: all of it crosses: it fills now, for about what the book’s levels say', () => {

@@ -8,13 +8,7 @@ import { OUTCOME } from '@/components/outcome';
 import { SignInLink } from '@/components/SignInLink';
 import { Button, cn, Fine, SegmentedControl } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
-import {
-  getBook,
-  LEVELS,
-  placeLimitOrder,
-  type BookJson,
-  type OrderSide,
-} from '@/lib/orders-client';
+import { getBook, LEVELS, placeLimitOrder, type BookJson, type OrderSide } from '@/lib/orders-client';
 import {
   addShares,
   checkSize,
@@ -327,7 +321,11 @@ export function LimitOrderForm({
             You hold {sharesText(held, 2)} {name}.
           </p>
         ) : (
-          <p>{side === 'buy' ? 'Limit order: buys only at your price or better.' : 'Limit order: sells only at your price or better.'}</p>
+          <p>
+            {side === 'buy'
+              ? 'Limit order: buys only at your price or better.'
+              : 'Limit order: sells only at your price or better.'}
+          </p>
         )}
         {/* What placing it did, read out when it arrives. */}
         <div aria-live="polite" aria-atomic="true">
@@ -355,9 +353,7 @@ export function LimitOrderForm({
           <SignInLink>Sign in</SignInLink>
         </Button>
       )}
-      <Fine className="mt-3">
-        Amounts are in {CURRENCY}, play money.
-      </Fine>
+      <Fine className="mt-3">Amounts are in {CURRENCY}, play money.</Fine>
     </div>
   );
 }

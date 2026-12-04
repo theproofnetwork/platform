@@ -2622,11 +2622,9 @@ export const AdminBookFadeMarket = z
   .object({
     marketId: Id,
     slug: z.string(),
-    applies: z
-      .boolean()
-      .meta({
-        description: 'Whether the market has a book at all. False for an LMSR market, and the rest is then empty.',
-      }),
+    applies: z.boolean().meta({
+      description: 'Whether the market has a book at all. False for an LMSR market, and the rest is then empty.',
+    }),
     maker: z.string(),
     status: z.string(),
     mode: FadeMode.meta({ description: 'What is in force: the market’s own mode, else the setting.' }),

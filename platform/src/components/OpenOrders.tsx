@@ -3,14 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { cancelLimitOrder, listOpenOrders, routeMissing, type MyLimitOrderJson } from '@/lib/orders-client';
-import {
-  cancelledText,
-  holdsText,
-  levelText,
-  orderTitle,
-  pagePath,
-  refusalText,
-} from '@/lib/orders-ui';
+import { cancelledText, holdsText, levelText, orderTitle, pagePath, refusalText } from '@/lib/orders-ui';
 import { shares as sharesText } from '@/lib/format';
 import { MESSAGES } from './orders';
 import { OUTCOME } from './outcome';
@@ -144,7 +137,11 @@ export function OpenOrders({
             <span className="flex items-center gap-1">
               On hold
               <Tip content="Reserved for your open order. Returned if you cancel.">
-                <span tabIndex={0} aria-label="Reserved for your open order. Returned if you cancel." className="cursor-help rounded-full border border-rule px-1 normal-case">
+                <span
+                  tabIndex={0}
+                  aria-label="Reserved for your open order. Returned if you cancel."
+                  className="cursor-help rounded-full border border-rule px-1 normal-case"
+                >
                   ?
                 </span>
               </Tip>
@@ -210,7 +207,7 @@ export function OrderRow({
         )}
       </div>
       <span className="font-mono">{levelText(o.limitLevel)}</span>
-      <span className="font-mono">
+      <span className="font-mono whitespace-nowrap">
         {sharesText(o.filledMicro, 2)} / {sharesText(o.sharesMicro, 2)}
       </span>
       <span className="font-mono">{holds ?? ''}</span>

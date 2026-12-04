@@ -310,6 +310,23 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
   market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the book's own
   integer prices (`sharesForStake`). The shown price is the LMSR's curve.
 - **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
+- **The fade (#219, `specs/market-maker.md` 7.1).** Where real orders give depth, the maker takes back its own unfilled levels
+  and offers them again when the depth goes (`lib/book-fade.ts`, pure; `server/book-fade.ts`, the hook and the admin reads).
+  It is reversible by construction: a taken-back level goes on a shelf in the stored state (`maker_params` in its layered form,
+  `{"v":2,"seq":…,"layers":[…]}`, told from the recipe, which is also version 2, by the `"seq"` prefix), not out of it, and a filled
+  level never goes. Only the levels in a band of 10 points round the reference price (the middle of the best bid and ask of the
+  whole book) fade, never the tails at 90 and above or 10 and below; a level goes only after 12 hours of depth (the hold advances at
+  events, not by a timer) and with hysteresis (out at 125% of the level's size in real depth, back at 75%). A return to a state the
+  market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
+  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers) and the stale levels retire. The reference
+  price is the mid of the whole book, so cancelling one side of the real depth can move it with no trade and make a return stale;
+  that is the rule working. The worst loss of all layers together never exceeds `K`.
+  The hook (`runFade`) runs in the transaction of every order that can change the depth (a market order, a limit order, a cancel),
+  after the trade and under the market's lock; it reads the real depth once through `depthSource` (`depthByLevel`), and a failure
+  rolls back its savepoint, not the order. `book_fade` is `auto` (default) or `off` (the kill switch, which restores every faded
+  market at once), per market too; `book_fade_events` is the audit, one row per event. The public part is `makerState` on the Market
+  response (`whole`, `faded`, `layered`, since, why), with no exposure or reserve numbers; admins read the rest at `/admin/book-fade`.
+  `scripts/book-fade-sim.ts` is the simulation behind the defaults.
 
 ### Limit orders on a book (issue #219)
 

@@ -427,6 +427,8 @@ export function stepFade(input: StepInput): FadeStep {
   // The ones that are stale (an ask at or below the price, a bid at or above it, anything below what its layer has filled)
   // would be sold at a loss until the maker's price meets the book's: the old state costs b·KL. If that is more than a
   // tenth of the reserve nothing else is using, a new layer at the price of the day takes their place instead.
+  // Stale needs no trade: the reference is the mid of the whole book, so cancelling one side of the real depth moves it off
+  // the layer's price and the faded levels near it are then on the wrong side. The cost is b·KL(book ‖ maker), above 0.
   const stale = candidates.filter((c) => c.stale);
   let anchor: Layer | null = null;
   let staleCost: number | undefined;
