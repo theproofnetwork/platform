@@ -160,7 +160,7 @@ verifier is part of what was traded, so a newer release doesn't take over old ma
 A market's collateral is what its creator puts in as the market maker's most possible loss, and it fixes `b = collateral / ln 2`
 (invariant 4): a larger collateral is a deeper market, where one share or one unit moves the odds less (`p(1−p)/b` per share).
 `POST /markets` takes an optional `collateralMicro`, and the create page a slider for it (`lib/market-depth.ts` holds the maths
-and the limits, `app/create/CollateralField.tsx` the control, `app/problems/[slug]/Depth.tsx` the "Depth" line on the market page).
+and the limits, `app/create/CollateralField.tsx` the control, `CollateralLine` in `app/problems/[slug]/TradeBox.tsx` the collateral line of the trade box).
 
 - **Limits.** At least the usual collateral (`marketCollateralMicro()`, 100 units by default, which is also what is asked when
   nothing is), at most `MAX_MARKET_COLLATERAL_MICRO`, 500 units at first (half of what a new account holds; a creator who puts

@@ -5,6 +5,7 @@ import type { MarketJson } from '@/components/market-types';
 import type { CreateVerifier } from '@/lib/create-market';
 import { buildAnotherMarket, buildNewMarket } from '@/lib/create-market';
 import {
+  collateralHint,
   depthSummary,
   liquidityUnits,
   lossShare,
@@ -23,7 +24,7 @@ vi.mock('next/navigation', () => ({
 }));
 const { CollateralField, collateralToAsk, microOf } = await import('@/app/create/CollateralField');
 const { NewForm, AnotherForm } = await import('@/app/create/CreateLive');
-const { Depth, depthHint } = await import('@/app/problems/[slug]/Depth');
+const { CollateralLine } = await import('@/app/problems/[slug]/TradeBox');
 
 const UNIT = 1_000_000n;
 const K100 = (100n * UNIT).toString();
@@ -236,55 +237,26 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
   } as MarketJson;
 }
 
-describe('F-386: the Depth line on the market page', () => {
-  it('shows the collateral and how far one share moves the odds at the price now', () => {
-    const html = renderToStaticMarkup(createElement(Depth, { market: market(), several: false }));
-    expect(html).toContain('>Depth</h2>');
-    expect(html).toContain('Collateral');
-    expect(html).toContain(money(100n * UNIT, 0));
-    expect(html).toMatch(/one share moves the odds <span[^>]*>0\.17<\/span> points/);
-    // At 63% a share moves it less: 0.63 · 0.37 / 144.27 = 0.16 points.
-    const moved = market({
-      outcomes: [
-        { id: 'y', label: 'yes', sharesMicro: '0', price: 0.63 },
-        { id: 'n', label: 'no', sharesMicro: '0', price: 0.37 },
-      ],
-    });
-    expect(renderToStaticMarkup(createElement(Depth, { market: moved, several: false }))).toMatch(
-      />0\.16<\/span> points/,
-    );
-  });
+describe('F-386: the collateral line of the trade box', () => {
+  const line = (m: MarketJson) => renderToStaticMarkup(createElement(CollateralLine, { market: m }));
 
-  it('a deeper market says so: 300 gives 0.058 points, and names its due date among several', () => {
-    const deep = market({ collateralMicro: K300, b: 432_808_512 });
-    const html = renderToStaticMarkup(createElement(Depth, { market: deep, several: true }));
-    expect(html).toContain('Depth · by 31 Jan 2027');
-    expect(html).toContain(money(300n * UNIT, 0));
-    expect(html).toMatch(/>0\.058<\/span> points/);
-  });
-
-  it('an ended market shows only its collateral', () => {
-    const html = renderToStaticMarkup(
-      createElement(Depth, {
-        market: market({
-          status: 'resolved',
-          outcomes: [
-            { id: 'y', label: 'yes', sharesMicro: '0', price: 1 },
-            { id: 'n', label: 'no', sharesMicro: '0', price: 0 },
-          ],
-        }),
-        several: false,
-      }),
-    );
+  it('shows the market’s collateral, and nothing of how far one share moves the odds', () => {
+    const html = line(market());
+    expect(html).toContain('>Collateral<');
     expect(html).toContain(money(100n * UNIT, 0));
     expect(html).not.toContain('one share moves');
+    expect(html).not.toContain('Depth');
   });
 
-  it('the tooltip says what it is, what b is, and what a 10-unit buy does from here', () => {
-    const hint = depthHint(market());
-    expect(hint).toContain('the most it can lose, b · ln 2, with b = 144.');
-    expect(hint).toContain('A larger one is a deeper market');
-    expect(hint).toContain(`From 50.0%, a buy of ${money(10n * UNIT, 0)} on Yes takes them to 53.3%.`);
-    expect(depthHint(market({ status: 'resolved' }))).not.toContain('a buy of');
+  it('a deeper market shows its larger collateral, and an ended one shows it too', () => {
+    expect(line(market({ collateralMicro: K300, b: 432_808_512 }))).toContain(money(300n * UNIT, 0));
+    expect(line(market({ status: 'resolved' }))).toContain(money(100n * UNIT, 0));
+  });
+
+  it('the hover says what the collateral is, what b is, and that a larger one is a deeper market', () => {
+    const tip = collateralHint(144_269_504);
+    expect(tip).toContain('the most it can lose, b · ln 2, with b = 144.');
+    expect(tip).toContain('A larger one is a deeper market');
+    expect(tip).not.toMatch(/a buy of|From 50.0%|move less/);
   });
 });

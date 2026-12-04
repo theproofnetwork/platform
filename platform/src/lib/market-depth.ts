@@ -3,7 +3,7 @@ import { MICRO_PER_UNIT, MICRO_PER_UNIT_NUMBER } from './money';
 
 /**
  * How deep a market is, and what its creator may choose (issue #386). Pure and client-safe: the create page's
- * slider and the market page's "Depth" line read it, the engine checks with it.
+ * slider and the trade box's collateral line read it, the engine checks with it.
  *
  * The market maker's collateral `K` is the most it can lose, `b · ln 2`, so `b = K / ln 2`: a larger collateral
  * is a deeper market, and one share or one unit spent moves the odds less (`p(1−p)/b` per share at price `p`).
@@ -19,6 +19,14 @@ export const MAX_MARKET_COLLATERAL_MICRO = 500n * MICRO_PER_UNIT;
 
 /** The slider moves in steps of this many units, from the minimum. */
 export const COLLATERAL_STEP_UNITS = 10;
+
+/**
+ * What the hover on a market's collateral says (the trade box's collateral line): what the collateral is, how it fixes
+ * `b` (in units), and that a larger one is a deeper market.
+ */
+export function collateralHint(sizeMicro: number): string {
+  return `The market maker’s collateral: the most it can lose, b · ln 2, with b = ${Math.round(sizeMicro / 1_000_000)}. A larger one is a deeper market.`;
+}
 
 /** The spend the page shows next to "one share", for comparison: a small buy. */
 export const SAMPLE_BUY_UNITS = 10;
