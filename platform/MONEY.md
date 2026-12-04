@@ -110,7 +110,9 @@ every order, and the pot is paid out with it.
 4. An open market's maker holds its pool and its fee pot. The pool is the maker's value for the state (`C(q)` for the LMSR)
    plus dust: from 0 to one micro-unit for each order and one more. It covers the larger outcome's shares, and each
    outcome's positions add up to its shares. The pot is the sum of the fees of the market's orders, and each order's fee
-   is what its `fee` ledger rows took.
+   is what its `fee` ledger rows took. This is the contract of every maker, not the LMSR's alone: it is also what lets a
+   YES and NO pair be closed for one unit from the pool whichever maker prices (`server/makers/types.ts`, checked on each
+   registered type by `tests/helpers/maker-conformance.ts`).
 5. An ended market's pool and fee pot are 0 and it has no position.
 6. Rounding never favours the trader: buying and selling back and forth never gains, one trade cut into many never
    gains, and a YES and a NO share together cost at least the 1 they pay. A creator who trades alone in their own

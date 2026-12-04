@@ -17,6 +17,25 @@ import type { MakerUi } from '@/lib/maker-ui';
  * What it is not: the share counts (`outcomes.shares_micro`), positions, the ledger, the fee and the redeem of a YES
  * and NO pair. Those are the same for every maker, in `engine.ts`; a maker's cost never includes a fee, and the fee
  * never moves its state or its price.
+ *
+ * What the rest of the platform relies on, which a maker must keep (the engine and `money-check.ts` do not ask the
+ * maker, they assume it; `tests/helpers/maker-conformance.ts` is these as checks, run on every registered type):
+ *
+ * 1. **The pool is the value of the state.** An order costs `valueMicro(after) − valueMicro(before)`, rounded up once
+ *    (a sell's proceeds down), so the cost of a path does not depend on the path, and an open market's pool is
+ *    `valueMicro(state)` plus at most one micro-unit for each order and one for the collateral
+ *    (`checkMoney`'s tolerance), never less.
+ * 2. **A pair is worth one unit.** Closing a YES and NO pair takes a unit of each from the share counts and one unit
+ *    from the pool (the engine's redeem, for every maker): `valueMicro(q − (u, u)) = valueMicro(q) − u`, to float
+ *    error. A maker whose value does not move like that cannot sit behind the engine's redeem.
+ * 3. **The pool covers the claim.** `poolMicro(state)` is at least the larger outcome's shares, so the winners can
+ *    always be paid, and the creator loses at most its collateral.
+ * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
+ *    pays exactly `K`.
+ *
+ * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
+ * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
+ * (`checkDescriptorMatchesMaker`); the LMSR's maths is imported by its own files alone (`tests/unit/maker-imports.test.ts`).
  */
 
 /**

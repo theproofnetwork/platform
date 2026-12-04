@@ -22,10 +22,11 @@ export const SOURCE_REASONS = ['grant'] as const satisfies readonly LedgerReason
 export const SINK_REASONS: readonly LedgerReason[] = [];
 
 /**
- * Float slack when a market maker's balance is set against `C(q)`, which is computed in `number`: the balance
- * must be at least `C(q)` and at most `C(q)` plus one micro-unit of rounding per order (and one for the
- * collateral). A thousandth of a micro-unit is far above the float's error (about 1e-7 at 1e9) and far below a
- * rounding step.
+ * Float slack when a market maker's pool is set against its value for the state (`C(q)` for the LMSR), which is
+ * computed in `number`: the pool must be at least the value and at most the value plus one micro-unit of rounding per
+ * order (and one for the collateral). That is the maker's contract, the same for every type (`server/makers/types.ts`,
+ * kept by `tests/helpers/maker-conformance.ts`). A thousandth of a micro-unit is far above the float's error (about
+ * 1e-7 at 1e9) and far below a rounding step.
  */
 const FLOAT_SLACK_MICRO = 0.001;
 

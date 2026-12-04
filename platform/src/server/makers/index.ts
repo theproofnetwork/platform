@@ -6,7 +6,9 @@ export type { MakerQuote, MakerState, MarketMaker } from './types';
 
 /**
  * The market makers, by `markets.maker` (issue #408). To add a type: write it next to `lmsr.ts`, register it here and
- * describe it for the pages in `lib/maker-ui.ts`. The default type for new markets (`default_market_maker`,
+ * describe it for the pages in `lib/maker-ui.ts` (a descriptor in a file of its own, as `lib/lmsr-ui.ts`, with its
+ * closed forms: `curve`, `weight`, `depthModel`). `tests/helpers/maker-conformance.ts` then holds it to what the engine
+ * assumes (`types.ts`). The default type for new markets (`default_market_maker`,
  * `server/settings.ts`) is one of these, and so is every type a market has.
  *
  * Everything that has to know which type a market is goes through `getMaker`. Nothing but this file and a maker's own
