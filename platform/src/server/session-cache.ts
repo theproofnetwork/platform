@@ -25,12 +25,17 @@ export interface RenewedSession {
  * Whether a path is a page that may renew the copy. Not the API (`/api/v1`
  * reads the session from Postgres anyway, and `/api/auth` sets its own
  * cookies), and not what is served to anyone alike and may be cached in
- * public (`/docs`, `/agent.md`, the preview images): a response that sets a
+ * public (`/docs`, `/agent.md`, the changelog's feed, the preview images): a response that sets a
  * session cookie must never be.
  */
 export function renewsOn(pathname: string): boolean {
   if (/^\/(api|_next|assets)\//.test(pathname)) return false;
-  if (['/healthz', '/docs', '/agent.md', '/preview', '/favicon.ico', '/icon.svg'].includes(pathname)) return false;
+  if (
+    ['/healthz', '/docs', '/agent.md', '/changelog/feed.xml', '/preview', '/favicon.ico', '/icon.svg'].includes(
+      pathname,
+    )
+  )
+    return false;
   return !pathname.endsWith('/image');
 }
 

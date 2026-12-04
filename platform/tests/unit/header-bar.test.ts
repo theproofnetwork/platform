@@ -17,8 +17,24 @@ describe('the header bar (issue #77)', () => {
   it('F-366: About is in the top bar for everyone, signed in or not; the footer keeps it and links the source', async () => {
     expect(navLinks(false).some((l) => l.label === 'About' && l.href === '/about')).toBe(true);
     const { FOOTER_LINKS } = await import('@/components/Footer');
-    expect(FOOTER_LINKS.map((l) => l.label)).toEqual(['About', 'Terms', 'Privacy', 'API', 'Site numbers', 'GitHub']);
+    expect(FOOTER_LINKS.map((l) => l.label)).toEqual([
+      'About',
+      'Terms',
+      'Privacy',
+      'API',
+      'Site numbers',
+      'Changelog',
+      'GitHub',
+    ]);
     expect(FOOTER_LINKS.find((l) => l.label === 'GitHub')?.href).toBe('https://github.com/theproofnetwork/platform');
+  });
+
+  it('F-221: the footer links the changelog, which has the roadmap as a section', async () => {
+    const { FOOTER_LINKS } = await import('@/components/Footer');
+    expect(FOOTER_LINKS.find((l) => l.label === 'Changelog')?.href).toBe('/changelog');
+    // Once: the footer has no second link to the changelog, and the GitHub link is still alone.
+    expect(FOOTER_LINKS.filter((l) => l.href.endsWith('/changelog'))).toHaveLength(1);
+    expect(FOOTER_LINKS.filter((l) => l.label === 'GitHub')).toHaveLength(1);
   });
 });
 
