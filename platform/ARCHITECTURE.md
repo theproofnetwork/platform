@@ -105,8 +105,10 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   equals. "Relevant", the page's default, does not count votes yet.
 - **A very low score starts a comment folded** (#365): below -5, six accounts' worth, the comment shows as one line with
   "show". Every comment folds with `[–]` into its author, score and "N replies": a plain `<details>`, so it works
-  without JavaScript. The state is the page's own: not saved, and a poll never changes it. A comment a link opened
-  the page on is never folded.
+  without JavaScript. The `[–]` is on the comment's top left, where the folded line has its `[+]`. Each comment has
+  its own flag (`lib/comment-fold.ts`) and a reply's `<details>` is inside its parent's: folding a comment hides its
+  whole thread, folding a reply only its own, and showing the parent again leaves every reply as it was. The state is
+  the page's own: not saved, and a poll never changes it. A comment a link opened the page on is never folded.
 - **A market lists its holders, with exact shares and a rounded profit** (#217, `GET /markets/{id}/holders`,
   `server/holders.ts`). Every account's exact positions are public already (#47, #262), so the list adds nothing that
   isn't: it shows them from the market's side, for everyone, with no opt-out and not only after resolution. The tape

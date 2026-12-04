@@ -44,6 +44,7 @@ import {
   type CommentSort,
 } from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
+import { isOpen, withOpen, type Folds } from '@/lib/comment-fold';
 import { scoreText, startsFolded, type CommentVote } from '@/lib/comment-votes';
 import { Reactions, type ReactionsJson } from './Reactions';
 import { Votes } from './Votes';
@@ -203,6 +204,9 @@ export function Comments({
   const [posted, setPosted] = useState<Set<string>>(new Set());
   // Comments an admin removed here (#314): shown removed at once, until the next poll leaves them out.
   const [removedHere, setRemovedHere] = useState<Set<string>>(new Set());
+  // The comments a person folded or showed by hand (#365), each with its own flag: kept here, not in the comment,
+  // so a poll, a re-sort or another page of replies never loses it.
+  const [folds, setFolds] = useState<Folds>(() => new Map());
   const [loadingMore, setLoadingMore] = useState(false);
   const listUrl = useCallback(
     (order: CommentSort, people: boolean, cursor?: string) =>
@@ -352,6 +356,8 @@ export function Comments({
     isPosted: (id) => posted.has(id),
     isAdmin: viewer.isAdmin === true,
     wasRemoved: (id) => removedHere.has(id),
+    folds,
+    fold: (id, open) => setFolds((f) => withOpen(f, id, open)),
     removed: (id) => {
       setRemovedHere((xs) => new Set(xs).add(id));
       void refresh();
@@ -538,6 +544,10 @@ interface Tree {
   wasRemoved: (id: string) => boolean;
   /** A comment the viewer, an admin, just removed. */
   removed: (id: string) => void;
+  /** The comments folded or shown by hand, by id (`comment-fold.ts`). */
+  folds: Folds;
+  /** A person folds (`open` false) or shows one comment. */
+  fold: (id: string, open: boolean) => void;
 }
 
 /** Whether the linked comment is this one or somewhere under it: a link must open on it, never on a fold. */
@@ -551,20 +561,33 @@ function holdsFocus(id: string, tree: Tree, depth = 0): boolean {
  * own, so every level of an answer is indented again.
  *
  * Each is a plain `<details>` (#365): "[–]" folds the comment and everything under it into one line, with its
- * author, score and "N replies" and a "show" to open it again, and works before any script has loaded. The state is the
- * page's own: not saved, and a poll never changes it. Only its start is decided here: a comment with a very low
- * score (`startsFolded`) starts folded, unless a link opened the page on it or on a reply to it.
+ * author, score and "N replies" and a "show" to open it again, and works before any script has loaded. The "[–]" sits
+ * at the comment's top left, where the "[+]" of the folded line is, so folding and showing are one place. Each
+ * comment has its own flag (`comment-fold.ts`) and the replies' `<details>` are inside their parent's: folding a
+ * comment hides its whole thread, folding a reply folds only that reply's, and showing the parent again leaves
+ * every reply as it was. The state is the page's own: not saved, and a poll never changes it. Only its start is
+ * decided here: a comment with a very low score (`startsFolded`) starts folded, unless a link opened the page on
+ * it or on a reply to it.
  */
 function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   const [busy, setBusy] = useState(false);
   const [replying, setReplying] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  const details = useRef<HTMLDetailsElement>(null);
+  // How it starts is decided once, as it first shows; after that only the person's choice counts.
   const [startsOpen] = useState(() => !startsFolded(c.score, c.removed) || holdsFocus(c.id, tree));
+  const open = isOpen(tree.folds, c.id, startsOpen);
 
   const replies = tree.children(c.id);
   const remaining = Math.max(0, c.replyCount - replies.length);
   const removed = c.removed || tree.wasRemoved(c.id);
+  // The control's name: what folding it would hide, or, folded, what the one line shows.
+  const withReplies = c.replyCount > 0 ? ' and its replies' : '';
+  const facts = [
+    removed ? null : `${scoreText(c.score)} ${Math.abs(c.score) === 1 ? 'point' : 'points'}`,
+    c.replyCount > 0 ? (c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`) : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   async function more() {
     setBusy(true);
@@ -584,20 +607,34 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   }
 
   return (
-    <details ref={details} open={startsOpen} className="group/fold relative">
+    <details
+      open={open}
+      // The browser toggles it; the flag follows. Set from here (the thread line), the event finds it already so.
+      onToggle={(e) => {
+        if (e.currentTarget.open !== open) tree.fold(c.id, e.currentTarget.open);
+      }}
+      className="group/fold relative"
+    >
+      {/* First in the thread, so first in the tab order and for a reader. */}
       <summary
-        title="Fold or show this comment and its replies"
+        aria-label={
+          open
+            ? `Fold the comment by @${c.author.handle}${withReplies}`
+            : `Show the comment by @${c.author.handle}${withReplies}${facts ? ` (${facts})` : ''}`
+        }
+        aria-expanded={open}
+        title={open ? 'Fold this comment and its replies' : 'Show this comment and its replies'}
         className={cn(
           'cursor-pointer list-none font-sans text-xs text-muted select-none hover:text-ink [&::-webkit-details-marker]:hidden',
-          // Folded: one line. Open: only the [–], in the comment's top right corner as on Hacker News, out of its way.
-          'block py-2 group-open/fold:absolute group-open/fold:top-2.5 group-open/fold:right-0 group-open/fold:z-10 group-open/fold:p-0 group-open/fold:pl-2',
+          // Folded: one line, the [+] first. Open: only the [–], at the same spot on the comment's top left, on
+          // the author's line (`CommentItem` leaves room), a click target of 30 x 32 px, as large as before.
+          'block pt-2.5 pb-1.5 group-open/fold:absolute group-open/fold:top-0 group-open/fold:left-0 group-open/fold:z-10 group-open/fold:pr-2',
         )}
       >
         <span className="hidden group-open/fold:inline">
           <span aria-hidden="true" className="font-mono">
             [–]
           </span>
-          <span className="sr-only">Fold this comment and its replies</span>
         </span>
         <span className="group-open/fold:hidden">
           <span aria-hidden="true" className="font-mono">
@@ -618,6 +655,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
       </summary>
       <CommentItem
         c={c}
+        foldable
         highlight={tree.focus === c.id}
         anchor={tree.focus === c.id && tree.anchored}
         you={tree.you}
@@ -641,7 +679,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
             aria-label={`Fold the comment by @${c.author.handle} and its replies`}
             title="Fold this thread"
             onClick={() => {
-              if (details.current) details.current.open = false;
+              tree.fold(c.id, false);
               track('thread_folded');
             }}
             className="group absolute inset-y-0 -left-1.5 w-3.5 cursor-pointer focus-visible:outline-1 focus-visible:outline-ink"
@@ -821,6 +859,7 @@ function LinkedThread({ linked, tree }: { linked: CommentThreadJson; tree: Tree 
 
 function CommentItem({
   c,
+  foldable = false,
   highlight = false,
   anchor = false,
   you,
@@ -830,6 +869,8 @@ function CommentItem({
   onReply,
 }: {
   c: CommentJson;
+  /** A thread's own comment: the [–] that folds it sits on its author's line, at the left (`Thread`). */
+  foldable?: boolean;
   /** The comment a link opened the page on. */
   highlight?: boolean;
   /** Carries the id the link's `#comment-<id>` scrolls to. */
@@ -850,8 +891,10 @@ function CommentItem({
       className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-2 ring-accent/50')}
     >
       <div className="min-w-0 flex-1">
-        {/* Right padding: the [–] of a foldable comment sits in the corner (`Thread`). */}
-        <div className="flex flex-wrap items-baseline gap-x-2 pr-9 font-sans text-[13px] text-muted">
+        {/* Left padding: the [–] of a foldable comment sits there, where the folded line has its [+] (`Thread`). */}
+        <div
+          className={cn('flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted', foldable && 'pl-9')}
+        >
           {c.agent && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
