@@ -4,6 +4,7 @@
  * assembles it in `server/cards.ts`.
  */
 import { forecast, type Forecast } from './forecast';
+import { weightOf } from './maker-ui';
 import { cleanVersions } from './verifier-versions';
 
 export interface CardMarket {
@@ -16,7 +17,8 @@ export interface CardMarket {
   resolvedOutcome: 'yes' | 'no' | null;
   /** YES now. */
   yes: number;
-  /** The market's liquidity `b` (issue #386): the weight of its price in the forecast. */
+  /** The market maker's type and size `b` (issue #386, #408): what its maker makes of them is the weight of its price in the forecast. */
+  maker: string;
   b: number;
   /** YES a day ago (`CHANGE_WINDOW_MS`), `null` if it has never traded. */
   yesDayAgo: number | null;
@@ -78,11 +80,11 @@ export function challengeForecasts(card: CardJson): { now: Forecast | null; dayA
   const at = (m: CardMarket) => Date.parse(m.dueAt);
   return {
     now: forecast(
-      open.map((m) => ({ at: at(m), price: m.yes, weight: m.b })),
+      open.map((m) => ({ at: at(m), price: m.yes, weight: weightOf(m) })),
       now,
     ),
     dayAgo: forecast(
-      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes, weight: m.b })),
+      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes, weight: weightOf(m) })),
       now - CHANGE_WINDOW_MS,
     ),
   };

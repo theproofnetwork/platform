@@ -43,7 +43,9 @@ import {
   type CreateVerifier,
   type PendingMarketJson,
 } from '@/lib/create-market';
+import { feeText } from '@/lib/fee';
 import { clock, day, money } from '@/lib/format';
+import { makerUi } from '@/lib/maker-ui';
 import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
 import { useDraft } from '@/components/useDraft';
@@ -77,6 +79,10 @@ export interface CreateInitial {
   /** The most one may be (`maxMarketCollateralMicro`, issue #386). */
   maxCollateralMicro: string;
   giftAvailable: boolean;
+  /** The market maker a market opened now gets, and the fee and the creator's share of it, as set now (#408). */
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
   viewer: { signedIn: boolean; balanceMicro: string | null };
   pending: PendingMarketJson[];
 }
@@ -99,6 +105,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
     minMicro,
     maxMicro,
     valueMicro: chosen > maxMicro ? maxMicro : chosen,
+    maker: initial.maker,
     onChange: setChosen,
   };
   // A free creation (#381) covers the usual collateral only: with more chosen, the creator pays all of it.
@@ -149,6 +156,9 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
           short={short}
           giftAvailable={gifted}
           giftSkipped={giftAvailable && !gifted}
+          maker={initial.maker}
+          tradeFeeBps={initial.tradeFeeBps}
+          creatorFeeShareBps={initial.creatorFeeShareBps}
         />
       </div>
 
@@ -158,12 +168,15 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
 }
 
 /** What opening costs, and what comes back. */
-function Cost({
+export function Cost({
   collateralMicro,
   balanceMicro,
   short,
   giftAvailable,
   giftSkipped = false,
+  maker,
+  tradeFeeBps,
+  creatorFeeShareBps,
 }: {
   collateralMicro: string;
   balanceMicro: string | null;
@@ -171,7 +184,11 @@ function Cost({
   giftAvailable: boolean;
   /** A free creation is there but covers the usual collateral only, and more is chosen: the creator pays all of it. */
   giftSkipped?: boolean;
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
 }) {
+  const ui = makerUi(maker);
   return (
     <Panel title="What it costs" className="self-start">
       <KeyValue label="Your collateral cost">
@@ -190,11 +207,28 @@ function Cost({
         </KeyValue>
       )}
       {short && <Note ok={false}>Your balance is below the collateral.</Note>}
+      <KeyValue label="Market maker" className="mt-1">
+        <span>{ui.label}</span>
+      </KeyValue>
       <Fine>
         {giftAvailable
           ? 'You have a free market creation. The platform covers the collateral and receives what remains when the market resolves.'
-          : `The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes back to you.${giftSkipped ? ' A free creation covers the usual collateral only, so with more you pay all of it and keep the creation.' : ''}`}
+          : `${ui.collateralNote}${giftSkipped ? ' A free creation covers the usual collateral only, so with more you pay all of it and keep the creation.' : ''}`}
       </Fine>
+      {tradeFeeBps > 0 && (
+        <Fine>
+          {giftAvailable ? (
+            `Every trade pays a fee of ${feeText(tradeFeeBps)}, kept in the market. The platform covers the collateral, so the fees go to the platform. If the market is voided, every fee is paid back.`
+          ) : (
+            <>
+              Every trade pays a fee of {feeText(tradeFeeBps)}, kept in the market. When it resolves, the fees first
+              repay what you lost, up to your collateral
+              {creatorFeeShareBps > 0 ? `, and ${feeText(creatorFeeShareBps)} of the rest is yours` : ''}; what is left
+              goes to the platform. If the market is voided, every fee is paid back.
+            </>
+          )}
+        </Fine>
+      )}
       <Fine>
         If the verifier checks the statement first, the market opens once it passes. The check counts toward your
         verification quota.{' '}

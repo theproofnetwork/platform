@@ -1,25 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { sharesForCost } from '@/lib/lmsr';
+import { makerUi } from '@/lib/maker-ui';
 import type { MarketJson, OutcomeLabel, QuoteJson } from './market-types';
 
 /**
  * Ported from acceptodds. The shares `stakeMicro` buys of outcome `idx` on the
- * board as given, rounded down. The engine only takes a share count; quote it
- * on the live board, and send that quote, not the stake, as the order's bound.
+ * board as given, rounded down, as the market's maker prices them (`lib/maker-ui.ts`).
+ * The engine only takes a share count; quote it on the live board, and send that
+ * quote, not the stake, as the order's bound.
  */
 export function sharesForStake(market: MarketJson, idx: number, stakeMicro: bigint): bigint {
-  return BigInt(
-    Math.floor(
-      sharesForCost(
-        market.outcomes.map((o) => Number(o.sharesMicro)),
-        idx,
-        Number(stakeMicro),
-        market.b,
-      ),
-    ),
-  );
+  return makerUi(market.maker).sharesForStake(market.outcomes, idx, stakeMicro, market.b);
 }
 
 /**

@@ -5,3 +5,5 @@ package-lock.json
 next-env.d.ts
 public/
 config/institution-domains.json
+# Numbers captured once from the code before it moved (#408): compared exactly, never reflowed.
+tests/unit/fixtures/lmsr-curve-golden.json

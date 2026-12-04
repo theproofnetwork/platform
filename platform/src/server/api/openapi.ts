@@ -547,7 +547,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Quote a hypothetical trade',
       description:
-        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be, and `redeemedPairsMicro` and `redeemPayoutMicro` say what the order would close (below).',
+        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. `feeMicro` is the trade fee on top (0 until an admin sets one): a buy needs `costMicro + feeMicro`, a sell receives `−costMicro − feeMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be, and `redeemedPairsMicro` and `redeemPayoutMicro` say what the order would close (below).',
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
@@ -564,7 +564,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Place an order',
       description:
-        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone: the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
+        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
       scope: 'trade',
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
@@ -1451,6 +1451,35 @@ export function buildRegistry(): OpenAPIRegistry {
       errors: { 404: 'not_found', 409: 'invite_used: an account was made with it.' },
     }),
   );
+  // -- admin: settings (issue #408) --------------------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/settings',
+      tags: ['meta'],
+      summary: 'Settings',
+      description:
+        'Admins only. The settings an admin changes without a deploy: the market maker a new market gets (`defaultMarketMaker`), the trade fee in basis points (`tradeFeeBps`, 100 = 1%) and the creator’s share of the fees (`creatorFeeShareBps`), with what each may be set to (`allowed`) and who changed one last. Nothing set: no fee, no share, and the first market maker.',
+      scope: 'admin',
+      ok: { status: 200, schema: S.AdminSettings, description: 'The settings.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'patch',
+      path: '/admin/settings',
+      tags: ['meta'],
+      summary: 'Change settings',
+      description:
+        'Admins only. Sets the settings given; the others stay. All or none: one value not allowed refuses the request, and so does a key that is not a setting. It applies to the next order or market, and is written to the event log (`settings.changed`). A market keeps the market maker and the creator’s share it opened with.',
+      scope: 'admin',
+      request: { ...body(S.AdminSettingsRequest) },
+      ok: { status: 200, schema: S.AdminSettings, description: 'The settings after the change.' },
+      errors: {
+        400: 'validation_error: a value out of its range (`allowed`), not a whole number, an unknown market maker, or an unknown key.',
+      },
+    }),
+  );
   r.registerPath(
     op({
       method: 'delete',
@@ -1482,7 +1511,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number. 2026-12-04 (issue #408): markets have `maker` and `creatorFeeShareBps`; quotes, fills and orders have `feeMicro`, the fee on the cash of a trade (0 until an admin sets one); admins read and change the settings at `GET`/`PATCH /admin/settings`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

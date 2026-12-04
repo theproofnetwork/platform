@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { costToTrade } from '@/lib/lmsr';
-import { logit } from '@/lib/forecast';
+import { lmsrCurve, logit } from '@/lib/lmsr-curve';
 import {
   betBlocked,
   boundNote,
@@ -18,7 +18,8 @@ import {
   stageTotals,
 } from '@/lib/staging';
 
-const B = 700_000_000; // b = 700 \$ in micro-units
+const B = 700_000_000; // b = 700 $ in micro-units
+const CURVE = lmsrCurve(B);
 
 describe('I77-AC6: the trading widget stages bets that move each market to the belief', () => {
   it('dragging a market to a belief stages the bet whose price after is that belief, to the cent', () => {
@@ -27,7 +28,7 @@ describe('I77-AC6: the trading widget stages bets that move each market to the b
         fc.double({ min: 0.02, max: 0.98, noNaN: true }),
         fc.double({ min: 0.02, max: 0.98, noNaN: true }),
         (p, q) => {
-          const s = stageForBelief(p, q, B);
+          const s = stageForBelief(p, q, CURVE);
           if (!s) {
             expect(Math.abs(q - p)).toBeLessThan(0.01);
             return;
@@ -35,7 +36,7 @@ describe('I77-AC6: the trading widget stages bets that move each market to the b
           expect(s.amountMicro).toBeGreaterThan(0);
           expect(s.side).toBe(q > p ? 'yes' : 'no');
           // A cent's rounding moves the price by far less than a tenth of a point.
-          expect(Math.abs(stagedPrice(p, B, s)! - q)).toBeLessThan(1e-3);
+          expect(Math.abs(stagedPrice(p, CURVE, s)! - q)).toBeLessThan(1e-3);
         },
       ),
     );
@@ -45,13 +46,13 @@ describe('I77-AC6: the trading widget stages bets that move each market to the b
     const p = 0.31;
     const board = [B * logit(p), 0];
     const buy = { side: 'yes' as const, amountMicro: 300_000_000 };
-    const shares = stagedShares(p, B, buy)!;
+    const shares = stagedShares(p, CURVE, buy)!;
     expect(costToTrade(board, 0, shares, B)).toBeCloseTo(300_000_000, 0);
     const sell = { side: 'yes' as const, amountMicro: -100_000_000 };
-    const sold = stagedShares(p, B, sell)!;
+    const sold = stagedShares(p, CURVE, sell)!;
     expect(sold).toBeLessThan(0);
     expect(costToTrade(board, 0, sold, B)).toBeCloseTo(-100_000_000, 0);
-    expect(orderShares(p, B, buy)).toBe(BigInt(Math.floor(shares)));
+    expect(orderShares(p, CURVE, buy)).toBe(BigInt(Math.floor(shares)));
   });
 
   it('reads typed amounts: +300, −100, 12.5; refuses the rest', () => {
@@ -81,7 +82,7 @@ describe('I77-AC6: a Bet never costs more than was shown (review of #78)', () =>
         fc.constantFrom('yes' as const, 'no' as const),
         (p, units, sell, side) => {
           const s = { side, amountMicro: (sell ? -1 : 1) * units * 1_000_000 };
-          const n = orderShares(p, B, s);
+          const n = orderShares(p, CURVE, s);
           fc.pre(n !== null);
           const board = [B * logit(p), 0];
           const cost = costToTrade(board, side === 'yes' ? 0 : 1, Number(n), B);
@@ -92,9 +93,9 @@ describe('I77-AC6: a Bet never costs more than was shown (review of #78)', () =>
   });
 
   it('says what is wrong with a stage that can’t be an order, and totals buys and sales apart', () => {
-    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: 1e15 })).toMatch(/too large/);
-    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: -1e15 })).toMatch(/more than the market can pay/);
-    expect(stageProblem(0.5, B, { side: 'yes', amountMicro: 300_000_000 })).toBeNull();
+    expect(stageProblem(0.5, CURVE, { side: 'yes', amountMicro: 1e15 })).toMatch(/too large/);
+    expect(stageProblem(0.5, CURVE, { side: 'yes', amountMicro: -1e15 })).toMatch(/more than the market can pay/);
+    expect(stageProblem(0.5, CURVE, { side: 'yes', amountMicro: 300_000_000 })).toBeNull();
     expect(stageTotals([{ amountMicro: 300 }, { amountMicro: 200 }, { amountMicro: -100 }])).toEqual({
       buysMicro: 500,
       salesMicro: 100,

@@ -11,6 +11,7 @@ import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui'
 import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
+import { curveOf } from '@/lib/maker-ui';
 import {
   afterPlacing,
   beliefOf,
@@ -113,7 +114,7 @@ export function TradingWidget({
   // Shares held, in micro-shares, as numbers: for sizing and drawing only.
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
-  const belief = (m: MarketJson) => beliefOf(yesOf(m), m.b, stageOf(m.id) ?? null);
+  const belief = (m: MarketJson) => beliefOf(yesOf(m), curveOf(m), stageOf(m.id) ?? null);
   const setStage = (marketId: string, staged: Omit<Stage, 'marketId'> | null) => {
     let s = staged;
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
@@ -126,7 +127,7 @@ export function TradingWidget({
     // those, and the amount is what they must fetch at least.
     const m = markets.find((x) => x.id === marketId);
     if (s && m && s.amountMicro < 0 && s.sharesMicro === undefined && !s.before) {
-      const n = orderShares(yesOf(m), m.b, s);
+      const n = orderShares(yesOf(m), curveOf(m), s);
       if (n !== null) s = { ...s, sharesMicro: Math.max(Number(n), -heldOf(m, s.side)) };
     }
     const next = s;
@@ -185,9 +186,9 @@ export function TradingWidget({
         key = kept.key;
       } else {
         // A stage's own leg starts from the price its sale leaves behind.
-        const from = leg.role === 'main' ? legStart(yesOf(m), m.b, s) : yesOf(m);
-        const problem = from === null ? 'more than the market can pay back.' : stageProblem(from, m.b, leg);
-        const sized = from === null ? null : orderShares(from, m.b, leg);
+        const from = leg.role === 'main' ? legStart(yesOf(m), curveOf(m), s) : yesOf(m);
+        const problem = from === null ? 'more than the market can pay back.' : stageProblem(from, curveOf(m), leg);
+        const sized = from === null ? null : orderShares(from, curveOf(m), leg);
         if (problem || sized === null) {
           out.push({ ok: false, text: `${label}: ${problem ?? 'too small to trade.'}` });
           hold();
@@ -200,9 +201,9 @@ export function TradingWidget({
         // is lost and Bet replays it, a poll in between already shows its effect, and sizing the buy then would
         // apply the sale twice and buy too little.
         if (leg.role === 'before') {
-          const mainFrom = legStart(yesOf(m), m.b, s);
+          const mainFrom = legStart(yesOf(m), curveOf(m), s);
           const main = { side: s.side, amountMicro: s.amountMicro, sharesMicro: s.sharesMicro };
-          const mainShares = mainFrom === null ? null : orderShares(mainFrom, m.b, main);
+          const mainShares = mainFrom === null ? null : orderShares(mainFrom, curveOf(m), main);
           if (mainShares !== null)
             keys.current.set(`${leg.marketId}:main`, {
               stage: `${main.side}:${main.amountMicro}:${main.sharesMicro ?? ''}`,
@@ -295,10 +296,10 @@ export function TradingWidget({
   const sel = selected && (stageOf(selected.id) ?? null);
   const side = sel?.side ?? 'yes';
   const selP = selected ? yesOf(selected) : 0;
-  const selQ = selected && sel ? stagedPrice(selP, selected.b, sel) : null;
-  const selShares = selected && sel ? stagedShares(selP, selected.b, sel) : null;
+  const selQ = selected && sel ? stagedPrice(selP, curveOf(selected), sel) : null;
+  const selShares = selected && sel ? stagedShares(selP, curveOf(selected), sel) : null;
   // The sale a drag stages before the leg typed or shown, as shares (#78).
-  const selSold = selected && sel?.before ? stagedShares(selP, selected.b, sel.before) : null;
+  const selSold = selected && sel?.before ? stagedShares(selP, curveOf(selected), sel.before) : null;
   const overSell =
     selected &&
     sel &&
@@ -329,7 +330,7 @@ export function TradingWidget({
                 if (busy || unresolved.has(m.id)) return;
                 setDraft(null);
                 // From the market price; against shares held, those are sold first (#78).
-                setStage(m.id, stageForTarget(yesOf(m), m.b, heldOf(m, 'yes'), heldOf(m, 'no'), q));
+                setStage(m.id, stageForTarget(yesOf(m), curveOf(m), heldOf(m, 'yes'), heldOf(m, 'no'), q));
               }}
             />
           )}
@@ -388,7 +389,7 @@ export function TradingWidget({
               <div className="mt-2 text-xs text-muted">
                 {sel && sel.amountMicro !== 0 ? (
                   selQ === null ? (
-                    <span className="text-down">{stageProblem(selP, selected.b, sel)}</span>
+                    <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
                   ) : (
                     <>
                       {pct(selP)} → {pct(selQ)} ·{' '}

@@ -6,6 +6,7 @@ import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
 import { imagePackageUrl } from '@/lib/image-link';
+import { makerUi } from '@/lib/maker-ui';
 import { problemSourcePath } from '@/lib/source-view';
 import { TitleText } from '@/components/TitleText';
 import { plainTitle } from '@/lib/title-math';
@@ -41,6 +42,8 @@ export function ContractBody({ market }: { market: MarketJson }) {
   // can be changed or deleted by its owner (#148), the copy can't.
   const copy = problemSourcePath(market.problem, '', challenge.id);
   const imagePage = imagePackageUrl(verifier.locator.image);
+  // The size parameter is the market maker's (issue #408): a type with none has no such row.
+  const { sizeLabel } = makerUi(market.maker);
   return (
     <div className="space-y-5">
       <Section title="Terms">
@@ -66,9 +69,11 @@ export function ContractBody({ market }: { market: MarketJson }) {
             {money(market.collateralMicro)}
             {market.gifted && ' (funded by the platform)'}
           </Row>
-          <Row label="Liquidity b">
-            <Mono>{market.b}</Mono>
-          </Row>
+          {sizeLabel && (
+            <Row label={`${sizeLabel[0].toUpperCase()}${sizeLabel.slice(1)}`}>
+              <Mono>{market.b}</Mono>
+            </Row>
+          )}
         </Rows>
       </Section>
 
