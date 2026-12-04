@@ -191,6 +191,11 @@ void refunds escrow and reverses fills with the fee included.
   A market that moves one way from 50% to 90% and resolves YES has a volume of `b·ln(5) = 232` for a loss of 84.8: the
   fee would have to be 36.5%. Repaying takes churn, many trades back and forth. Whether our markets have that is not
   known here. Step 1 of section 9 gives the query.
+
+  The table is for a fee of a flat share of the cash. The fee decided in #408 has the form `f·min(p, 1−p)·shares`, which
+  yields about 60% of `δ` on volume: the simulation (`npm run sim:book`, #421) needs about 297× `K` to repay all of `K`,
+  not 200×. At realistic turnover (2× to 20× `K`) the pot repays 1.3% to 10.6% of a loss, so the fee is not funding.
+  What it does is make a wash cycle cost something (0.49% of its volume at 50%).
 - **Who pays, who gets it.** Charge the taker of each fill, proportional to the cash of the fill, with no minimum per
   order (a minimum would make a split order cost more; the LMSR's path independence says it should not). The pot sits in
   the maker account. At resolution: the creator's realised loss `max(0, K − what comes back)` is refunded first, the rest goes
