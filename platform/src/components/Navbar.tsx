@@ -7,7 +7,9 @@ import { viewerFromHeaders } from '@/server/auth';
 import type { Account } from '@/db/schema';
 import { accountNetWorth } from '@/server/views';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
+import { currentRelease } from '@/server/version';
 import { Logo } from './Logo';
+import { ReleaseLink } from './ReleaseLink';
 import { SignInLink } from './SignInLink';
 import { NavTabs } from './NavTabs';
 import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './ui';
@@ -46,6 +48,7 @@ async function ViewerNavbar() {
         className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
       />
       <div className="flex items-center gap-3 sm:gap-5">
+        <ReleaseLink release={currentRelease()} />
         {viewer ? (
           <>
             {/* Net worth reads the viewer's positions: their handle and the tabs don't wait for it (#289). */}

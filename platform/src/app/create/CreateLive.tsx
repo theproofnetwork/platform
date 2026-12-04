@@ -400,18 +400,14 @@ export function NewForm({
         )}
       </Field>
       <div className="mt-2.5 font-sans text-[13px] text-muted">
-        <div className="flex items-baseline justify-between">
-          <span>Description (optional)</span>
-          <Button type="button" variant="quiet" onClick={() => setPreview((p) => !p)}>
-            {preview ? 'Edit' : 'Preview'}
-          </Button>
-        </div>
+        <span className="block">Description (optional)</span>
         <MarkdownEditor
           label="Description (optional)"
           maxLength={20_000}
           value={description}
           onChange={setDescription}
           preview={preview}
+          onPreviewChange={setPreview}
           placeholder="What it says in words, where it comes from, why it is stated this way."
         />
       </div>

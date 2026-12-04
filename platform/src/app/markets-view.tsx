@@ -9,6 +9,7 @@ import { CreatorBanned, ScrollingList } from '@/components/ScrollingList';
 import { Bar, ListSkeleton } from '@/components/Skeleton';
 import { Suspense } from 'react';
 import { homeQuery, mainListFilter, one, PAGE, STATUSES, type HomeQuery, type Status } from '@/server/home-list';
+import { homeTagOptions } from '@/server/home-tags';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -33,7 +34,7 @@ import {
 } from '@/components/ui';
 import { hrefWith, joinWords } from '@/lib/filters';
 import { shares } from '@/lib/format';
-import { problemPath } from '@/lib/links';
+import { problemPath, REPOSITORY_URL } from '@/lib/links';
 import { createPath } from '@/lib/paths';
 import { asTextNote, type MarketSort } from '@/lib/query';
 import { EXPLORED_COOKIE } from '@/lib/tutorial';
@@ -106,6 +107,8 @@ const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
 /** The tags the filter bar can search: `GET /api/v1/tags` has them all. */
 const TAGS_ALL = 500;
+/** Tags suggested beside "Filter by" whatever their use, before the most used ones (as many as `TAGS_SHOWN`). */
+const TAGS_PINNED = ['millennium problems'];
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
@@ -393,9 +396,13 @@ export async function MarketsView({
  * The filter bar of the list (#336): the status and the tag as filters, each a chip once set, and "Order by" with the
  * orders the list has (#28). Its tags are read, so it streams in behind a placeholder of its size. The search words
  * stay in the address (`keep`); the page's own `shown` and cursors don't, so a new filter starts at the first page.
+ *
+ * Once tags are chosen as "and", the Tag list has only the tags that can still be chosen with them, each counted
+ * under the list's own filter (`homeTagOptions`). The options follow the address, which the page reads again on every
+ * click, so a click gets the bar's answer in the same render as the list's.
  */
 async function HomeBar({ h }: { h: HomeQuery }) {
-  const tags = await listTags({ limit: TAGS_ALL });
+  const tagChoices = await homeTagOptions(h, TAGS_ALL);
   const fields: FilterField[] = [
     {
       kind: 'choice',
@@ -415,18 +422,19 @@ async function HomeBar({ h }: { h: HomeQuery }) {
       values: h.tags,
       // Several tags are "and" until the viewer asks for any of them.
       combine: { value: h.match, key: 'match' },
-      options: [
-        // A tag that isn't among those listed (an old link) stays chosen, so the bar never hides what it filters by.
-        ...h.tags.filter((c) => !tags.some((t) => t.tag === c)).map((c) => ({ value: c, label: c })),
-        ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: String(t.problems) })),
-      ],
+      // With tags chosen as "and" the options and counts are under the filter, so they follow every click (#336).
+      refines: true,
+      options: tagChoices,
     },
   ];
+  // The suggestions are among the options, so with tags chosen as "and" they are only tags that can still be chosen.
+  const suggested = suggestedTags(tagChoices.map((o) => ({ tag: o.value })));
   return (
     <FilterBar
       path="/"
       label="Filter and order the markets"
       fields={fields}
+      suggested={{ key: 'tag', values: suggested }}
       keep={h.typed ? { q: h.typed } : {}}
       order={{
         sortKey: 'sort',
@@ -499,17 +507,31 @@ async function ResultCount({ lists, h }: { lists: Promise<Lists>; h: HomeQuery }
   );
 }
 
-/** The most used tags, and "more". */
+/** The tags suggested on their own (beside "Filter by", or above the list on a phone): the pinned ones some problem has, then the most used. */
+function suggestedTags(tags: { tag: string }[]): string[] {
+  const pinned = TAGS_PINNED.filter((p) => tags.some((t) => t.tag === p));
+  return [
+    ...pinned,
+    ...tags
+      .map((t) => t.tag)
+      .filter((t) => !pinned.includes(t))
+      .slice(0, TAGS_SHOWN),
+  ];
+}
+
+/** The suggested tags, and "more". */
 async function Tags({ current }: { current: string[] }) {
-  const tags = await listTags({ limit: TAGS_MORE });
-  if (tags.length === 0) return null;
+  // All of them, so a pinned tag outside the most used is found; "more" lists the most used.
+  const all = await listTags({ limit: TAGS_ALL });
+  if (all.length === 0) return null;
+  const tags = all.slice(0, TAGS_MORE);
   return (
     <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
       <span className="mr-0.5">Tags:</span>
-      {tags.slice(0, TAGS_SHOWN).map((t) => (
-        <TagLink key={t.tag} tag={t.tag} current={current.includes(t.tag)} count={t.problems} />
+      {suggestedTags(all).map((tag) => (
+        <TagLink key={tag} tag={tag} current={current.includes(tag)} count={all.find((t) => t.tag === tag)?.problems} />
       ))}
-      {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
+      {all.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
     </nav>
   );
 }
@@ -834,9 +856,6 @@ function Pnl({ of }: { of?: { change: bigint; basis: bigint } }) {
     </>
   );
 }
-
-/** The platform's source; private until launch, so the link 404s for visitors until then. */
-const REPOSITORY_URL = 'https://github.com/theproofnetwork/proofexchange.org';
 
 /** The strip under the headline: the institutions traders are from, the ranking's boards (#239). */
 async function Institutions() {
