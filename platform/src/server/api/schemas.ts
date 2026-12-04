@@ -468,6 +468,28 @@ export const ProblemRef = z
   .object({ id: Id, number: ProblemNumber, slug: z.string(), title: z.string(), url: PageUrl, tags: Tags })
   .meta({ id: 'ProblemRef', description: 'The problem a market is listed and discussed under.' });
 
+/** The reference price of a market and what it is made of (issue #219, `lib/reference-price.ts`). */
+const MarketReference = z
+  .object({
+    price: Price.meta({
+      description:
+        'The reference price, YES: the market maker’s price while no resting order is near it; with resting depth, the mid of the best bid and ask, weighted by how much of the depth near the price is resting orders (the rest being the maker’s), or the last trade when the spread is over 10 points. Never outside the maker’s own bid and ask.',
+    }),
+    bid: Price.nullable().meta({
+      description:
+        'The best YES bid, the maker’s and the resting orders’ together; `null` where nothing is bid (the end of the book).',
+    }),
+    ask: Price.nullable().meta({ description: 'The best YES ask, as `bid`; `null` where nothing is offered.' }),
+    realDepth: z.number().min(0).meta({
+      description:
+        'The resting orders’ depth near the price, as the liquidity `b` (micro-shares) that moves the price as far per share. 0 with no resting order near it. No account is ever named.',
+    }),
+    makerDepth: z.number().min(0).meta({
+      description: 'The market maker’s depth, as `b` (micro-shares): the market’s `b` while all its levels stand.',
+    }),
+  })
+  .meta({ id: 'MarketReference' });
+
 export const Market = z
   .object({
     id: Id,
@@ -505,6 +527,10 @@ export const Market = z
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
+    reference: MarketReference.nullable().optional().meta({
+      description:
+        'Added 2026-12-04 (issue #219). The market’s reference price after its latest fill, with what it was made of: the price the pages show as its YES price. `null` or absent for a market that has not traded since it was added, and for one that ended. `outcomes[].price` keeps its meaning, the market maker’s own price; they are equal while no resting order is near it, which is every market today.',
+    }),
     volumeMicro: Micro,
     orderCount: z.number().int(),
     lastTradeAt: TimestampOrNull,
@@ -856,7 +882,7 @@ export const PriceHistory = z
   .meta({
     id: 'PriceHistory',
     description:
-      'A market’s YES price over time, oldest first: the price it opened at, then the last fill in each of `points` equal slices of time from its first fill to now. Empty before any fill.',
+      'A market’s YES price over time, oldest first: the price it opened at, then the last fill in each of `points` equal slices of time from its first fill to now. Empty before any fill. Since 2026-12-04 (issue #219) a point after a fill is the market’s reference price at that fill when it has one, else the price the fill left; the two are equal while no resting order is near the price.',
   });
 
 export const ProblemForecast = z
@@ -867,10 +893,17 @@ export const ProblemForecast = z
         id: Id,
         slug: z.string(),
         dueAt: Timestamp,
-        yes: Price.meta({ description: 'YES now: the market’s P(solved by `dueAt`).' }),
+        yes: Price.meta({
+          description:
+            'YES now: the market’s P(solved by `dueAt`). Since 2026-12-04 (issue #219) its reference price when it has one (`Market.reference`), else the market maker’s price; equal while no resting order is near the price.',
+        }),
         yesDayAgo: Price.nullable().meta({ description: 'YES a day ago; null if it has never traded.' }),
         fitted: Price.meta({
           description: 'The non-decreasing fit to the YES prices (isotonic regression) at this due date.',
+        }),
+        weight: z.number().min(0).optional().meta({
+          description:
+            'Added 2026-12-04 (issue #219). What this market’s price counts for in the fit: the market maker’s depth plus the resting orders’ depth near the price, as `b` in micro-shares (only the ratios between markets count). A market’s `b` while no order rests near its price.',
         }),
       }),
     ),
@@ -1041,6 +1074,10 @@ export const Tape = z
         costMicro: Micro,
         priceBefore: OutcomePriceBefore,
         priceAfter: OutcomePriceAfter,
+        referencePrice: Price.nullable().optional().meta({
+          description:
+            'Added 2026-12-04 (issue #219). The market’s reference price after this fill, as a YES probability whatever `outcome` is: what its charts draw. `null` for a fill from before it. See `Market.reference`.',
+        }),
         createdAt: Timestamp,
       }),
     ),

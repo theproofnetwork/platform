@@ -328,6 +328,27 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
 - **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 - **Not a shadow target.** A book market writes no `maker_shadow_fills` row: it has nothing to be compared with.
 
+### The reference price (issue #219)
+
+What the pages show as a market's YES price is its reference price, `lib/reference-price.ts` (`specs/market-maker.md`
+section 7): the maker's price while no real order rests near it, and once some do, the maker's price moved toward the
+mid of the best bid and ask (the maker's and the resting orders' together) by the resting orders' share of the depth
+near the price (`R / (R + M)`, both as the `b` that moves the price as far per share, so that depths add); a spread over
+10 points reads the last trade. It never leaves the maker's quote, and without real depth it is the maker's price
+exactly: the LMSR has none, and a book has none until limit orders rest in it, so no page changes for them.
+
+- **Stored with the fill.** `orders.reference_price`, `best_bid`, `best_ask`, `real_depth` and `maker_depth` (all null for
+  a fill from before) are written in the fill's own insert, and `markets.headline` (the sort price) and the same four
+  figures on the market in its update (`server/reference.ts`): no statement of their own. The real depth is read only for a
+  maker with levels of its own (`MarketMaker.standing`), through `setDepthSource` (`depthByLevel` of the limit orders). A
+  change of the book that is no fill asks `currentReference` and the engine stores it.
+- **Read by the pages, not by the money.** The cards, sparklines, day change, `𝔼` and the chart read `reference` (the
+  market, `MarketJson.reference`) and `referencePrice` (a fill) before the old columns; `outcomes[].price`, `priceBefore`
+  and `priceAfter` keep their meaning, the maker's. Marks, sale values, quotes and the trade box stay on the maker's
+  price: they are what a trade would meet. Nothing the engine or `money:check` reads depends on these columns.
+- **The forecast weights** a market by `makerDepth + realDepth` when it has a snapshot (`weightOf(market, depth)`),
+  else by its maker's `b`: the same number while nothing rests in it.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

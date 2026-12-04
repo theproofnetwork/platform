@@ -668,8 +668,21 @@ export const markets = pgTable(
       .default(sql`0`),
     orderCount: integer('order_count').notNull().default(0),
     lastTradeAt: timestamp('last_trade_at', { withTimezone: true, mode: 'date' }),
-    /** The YES price after the latest fill, for sorting. A probability, not money. */
+    /**
+     * The YES price after the latest fill, for sorting. A probability, not money. Since #219 it is the reference
+     * price (`lib/reference-price.ts`), which is the maker's price while no real order rests in the market.
+     */
     headline: doublePrecision('headline'),
+    /**
+     * What the reference price was made of at the latest fill (issue #219), the same as `orders.best_bid` and the
+     * rest: the best YES bid and ask (the maker's and the resting orders' together; null where there is none), and the
+     * real and the maker's depth as `b` in micro-shares. Null for a market whose latest fill is from before it.
+     * Written with `headline` in the fill's own transaction; a cache for the market's page, never read by the engine.
+     */
+    bestBid: doublePrecision('best_bid'),
+    bestAsk: doublePrecision('best_ask'),
+    realDepth: doublePrecision('real_depth'),
+    makerDepth: doublePrecision('maker_depth'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -755,6 +768,19 @@ export const orders = pgTable(
       .default(sql`0`),
     priceBefore: doublePrecision('price_before').notNull(),
     priceAfter: doublePrecision('price_after').notNull(),
+    /**
+     * What the market's price was after this fill, as the pages read it (issue #219, `lib/reference-price.ts`), all in
+     * YES terms and all null for a fill from before the reference price: `reference_price` is the YES price the
+     * charts and cards use (the maker's price while no real order rests in the market, which is `price_after` as YES);
+     * `best_bid` and `best_ask`, the maker's and the resting orders' together (null where there is none); `real_depth`
+     * and `maker_depth`, the depth near the price as `b` in micro-shares, which weigh the market in a forecast. A
+     * record of the fill's moment, written in its transaction under the market's lock, never read by the engine.
+     */
+    referencePrice: doublePrecision('reference_price'),
+    bestBid: doublePrecision('best_bid'),
+    bestAsk: doublePrecision('best_ask'),
+    realDepth: doublePrecision('real_depth'),
+    makerDepth: doublePrecision('maker_depth'),
     idempotencyKey: text('idempotency_key'),
     /** How the order arrived: `web` for a session, `api` for an API key. A record, never read by the engine. */
     via: text('via', { enum: ['web', 'api'] }),
@@ -766,6 +792,14 @@ export const orders = pgTable(
   (t) => [
     check('orders_redeemed_not_negative', sql`${t.redeemedMicro} >= 0`),
     check('orders_fee_not_negative', sql`${t.feeMicro} >= 0`),
+    check(
+      'orders_reference_range',
+      sql`(${t.referencePrice} is null or ${t.referencePrice} between 0 and 1)
+        and (${t.bestBid} is null or ${t.bestBid} between 0 and 1)
+        and (${t.bestAsk} is null or ${t.bestAsk} between 0 and 1)
+        and (${t.realDepth} is null or ${t.realDepth} >= 0)
+        and (${t.makerDepth} is null or ${t.makerDepth} >= 0)`,
+    ),
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
     // Trending (`server/trending.ts`) reads the last day's or week's trades.
     index('orders_created_idx').on(t.createdAt),

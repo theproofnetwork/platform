@@ -24,6 +24,7 @@ import { track } from '@/lib/track';
 import {
   dueDateHistory,
   pickedMarket,
+  yesOf as fillYes,
   type FillJson,
   type MarketJson,
   type PositionJson,
@@ -49,6 +50,7 @@ import {
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { weightOf } from '@/lib/maker-ui';
+import { shownYes } from '@/lib/reference-price';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
@@ -154,19 +156,16 @@ function leadMarket(markets: MarketJson[]): MarketJson | undefined {
   return markets.find((m) => m.status === 'open') ?? markets[markets.length - 1];
 }
 
+/** The YES price the page shows for a market: its reference price when it has one (issue #219), else its maker's. */
 function yesOf(m: MarketJson): number {
-  return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+  return shownYes(m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5, m.reference);
 }
 
 /** A market's YES price at `at` from its fills: the last fill's at or before it, else the price it opened at. */
 export function yesAt(fills: FillJson[], at: number): number | null {
   if (fills.length === 0) return null;
-  const yes = (f: FillJson, after: boolean) => {
-    const p = after ? f.priceAfter : f.priceBefore;
-    return f.outcome === 'yes' ? p : 1 - p;
-  };
   const before = fills.findLast((f) => Date.parse(f.createdAt) <= at);
-  return before ? yes(before, true) : yes(fills[0], false);
+  return before ? fillYes(before, true) : fillYes(fills[0], false);
 }
 
 /**
@@ -747,7 +746,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m) })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m, m.reference) })),
     now,
   );
 

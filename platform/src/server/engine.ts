@@ -26,6 +26,7 @@ import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
+import { marketColumns, orderColumns, referenceAfter, tradeYes } from './reference';
 import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
 import { requireCurrent } from './verifier-deprecation';
 
@@ -714,6 +715,11 @@ async function runTrade(
       .set({ sharesMicro: sql`${outcomes.sharesMicro} + ${sharesMicro}` })
       .where(eq(outcomes.id, outcomeId));
 
+    // The price the pages read after this fill (issue #219, `reference.ts`): the maker's, until real orders rest in the
+    // market. It goes in the fill's own row and on the market, in the statements the fill already makes.
+    const afterState = board.maker.apply(board.state, index, sharesMicro);
+    const reference = await referenceAfter(tx, market, afterState, tradeYes(index, priced.costMicro, sharesMicro));
+
     const [order] = await tx
       .insert(orders)
       .values({
@@ -726,6 +732,7 @@ async function runTrade(
         redeemedMicro: pairsMicro,
         priceBefore: priced.priceBefore,
         priceAfter: priced.priceAfter,
+        ...orderColumns(reference),
         idempotencyKey,
         via,
       })
@@ -747,7 +754,6 @@ async function runTrade(
       });
     }
 
-    const afterState = board.maker.apply(board.state, index, sharesMicro);
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;
     await tx
       .update(markets)
@@ -756,7 +762,7 @@ async function runTrade(
         feePotMicro: sql`${markets.feePotMicro} + ${feeMicro}`,
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
-        headline: board.maker.yesPrice(afterState),
+        ...marketColumns(reference),
       })
       .where(eq(markets.id, marketId));
     await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
