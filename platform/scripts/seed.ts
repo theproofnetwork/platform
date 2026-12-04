@@ -107,6 +107,17 @@ function shuffle<T>(items: readonly T[]): T[] {
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/**
+ * The repository the made-up challenges say they come from, at a commit of it that exists (#227). It used to be
+ * theproofnetwork/challenges, which is gone: every link of a seeded market's contract to the original gave 404. Now
+ * the repository and commit links open. The seed's Lean modules are made up and exist only in the fake copy, so a
+ * link to one of their files on GitHub still has nothing to show.
+ */
+const CHALLENGE_REPO = {
+  repoUrl: 'https://github.com/theproofnetwork/open-problems',
+  commit: '70106dca090caede45d8753e4d14261b0efa149a',
+};
+
 // -- the data ------------------------------------------------------------------
 
 const PEOPLE = [
@@ -134,12 +145,24 @@ interface ChallengeSeed {
   yesLean: number;
   /**
    * A real repository and commit, so the market page can show the statement's
-   * Lean source. Without it, a placeholder commit that doesn't exist.
+   * Lean source. Without it, the made-up repository (`CHALLENGE_REPO`).
    */
   git?: { repoUrl: string; commit: string };
   /** Without `git`: the module's Lean file, kept by the fake snapshot, so the statement shows and is searchable. */
   lean?: string;
 }
+
+/** A module of the fake repository that no challenge names: the definitions the Collatz statement imports (#227). */
+const COLLATZ_DEFS = {
+  module: 'Challenges.CollatzDefs',
+  lean: `namespace Challenges.CollatzDefs
+
+/-- One step of the Collatz map: halve an even number, send an odd \`n\` to \`3n + 1\`. -/
+def step (n : ℕ) : ℕ := if n % 2 = 0 then n / 2 else 3 * n + 1
+
+end Challenges.CollatzDefs
+`,
+};
 
 const CHALLENGES: ChallengeSeed[] = [
   {
@@ -150,10 +173,14 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.Collatz',
     theorem: 'Challenges.Collatz.collatz',
     yesLean: 0.25,
-    lean: `namespace Challenges.Collatz
+    // Imports its own definitions, as the Prove2Me entries of open-problems do: the statement box links
+    // `Challenges.CollatzDefs`, a file of the copy (`COLLATZ_DEFS`), and leaves `Mathlib.Tactic` plain (#227).
+    lean: `import Mathlib.Tactic
+import Challenges.CollatzDefs
 
-/-- One step of the Collatz map: halve an even number, send an odd \`n\` to \`3n + 1\`. -/
-def step (n : ℕ) : ℕ := if n % 2 = 0 then n / 2 else 3 * n + 1
+namespace Challenges.Collatz
+
+open Challenges.CollatzDefs
 
 /-- Every positive number reaches 1 when the Collatz map is iterated. -/
 theorem collatz (n : ℕ) (hn : 1 ≤ n) : ∃ k, step^[k] n = 1 := sorry
@@ -368,7 +395,8 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     locator: {
       git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
       folder: 'src',
-      image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
+      // The name of the real image (`lean-build`, as PRODUCTION.md registers it), with a made-up digest (#227).
+      image: `ghcr.io/theproofnetwork/lean-build@sha256:${sha256(`image:${commit}`)}`,
     },
     manifest: standIn,
     createdBy: admin.id,
@@ -411,8 +439,8 @@ async function seedChallenges(creators: Account[], verifierId: string) {
         verifierId,
         locator: {
           git: {
-            repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
-            commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
+            repoUrl: seed.git?.repoUrl ?? CHALLENGE_REPO.repoUrl,
+            commit: seed.git?.commit ?? CHALLENGE_REPO.commit,
           },
           params: { module: seed.module, theorem: seed.theorem },
         },
@@ -1106,7 +1134,7 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
         slug: seed.slug,
         verifierId: verifier.id,
         locator: {
-          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          git: CHALLENGE_REPO,
           params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(people).id,
@@ -1318,7 +1346,7 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
         slug: seed.slug,
         verifierId: on.id,
         locator: {
-          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          git: CHALLENGE_REPO,
           params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: by ?? pick(people).id,
@@ -1627,7 +1655,7 @@ async function main() {
 
   // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run). The
   // made-up challenges' Lean files are kept by the snapshot, so their statements are searchable.
-  const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
+  const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY), COLLATZ_DEFS].filter(
     (c) => c.lean !== undefined,
   );
   // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the
@@ -1637,14 +1665,10 @@ async function main() {
   const spec = process.env.SNAPSHOT_STORE;
   const copies = !!spec && spec !== 'queue';
   const repoFiles = Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]));
-  const readme = copies ? [fakeReadme({ repoUrl: 'https://github.com/theproofnetwork/challenges', commit: '' })] : [];
+  const readme = copies ? [fakeReadme({ ...CHALLENGE_REPO, commit: '' })] : [];
   const repoLines = [...Object.values(repoFiles), ...readme].reduce((n, text) => n + countedLines(text), 0);
   setSnapshotter(
-    fakeSnapshotter(
-      repoFiles,
-      { 'https://github.com/theproofnetwork/challenges': repoLines },
-      copies ? storeFromSpec(spec) : undefined,
-    ),
+    fakeSnapshotter(repoFiles, { [CHALLENGE_REPO.repoUrl]: repoLines }, copies ? storeFromSpec(spec) : undefined),
   );
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
