@@ -22,6 +22,7 @@ npm run contract:build                                   # after changing src/li
 scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
+npm run sim:book -- --seed 1 --markdown                  # the book against the LMSR, simulated (#219): scripts/sim-book.ts, no database
 ```
 
 ## Sign-up and sign-in
