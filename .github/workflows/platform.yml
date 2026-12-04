@@ -1,4 +1,11 @@
 # Checks the platform (platform/), integration tests on a real Postgres included.
+#
+# The parts run side by side, so the wait is the slowest of them and not their sum (#364):
+#   static       lint, typecheck, migrations check, Workers build
+#   unit         the tests that need no database, their files side by side
+#   integration  the tests on Postgres, in 4 shards, each on its own database
+#   check        waits for those and fails if one failed: the one name to require, as before
+# Each test job writes its slowest files to its summary (platform/tests/timing-reporter.ts).
 name: Platform
 
 on:
@@ -13,12 +20,64 @@ permissions:
 
 concurrency:
   group: platform-${{ github.ref }}
-  cancel-in-progress: true
+  # A new push to a pull request replaces its run. A run on main is finished, so that every merge is checked.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  CI: "1"
 
 jobs:
-  check:
+  static:
+    name: static
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: platform/.node-version
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run db:check
+      - run: npm run build:workers
+
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: platform/.node-version
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      # The "unit" project of vitest.config.mts: everything outside tests/integration.
+      - name: Unit tests
+        run: npx vitest run --project unit --passWithNoTests --reporter=default --reporter=github-actions --reporter=./tests/timing-reporter.ts
+        env:
+          TEST_TIMINGS_TITLE: Unit tests
+
+  integration:
+    # The 4 is the number of shards: change it here, in the matrix and in the test step.
+    name: integration (${{ matrix.shard }}/4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      # A failed shard does not hide what the others found.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: platform
@@ -33,21 +92,44 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/proofexchange_test
       DATABASE_URL: postgres://postgres:test@127.0.0.1:5432/proofexchange_test
-      CI: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: platform/.node-version
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - name: Install pgvector in the disposable database
+          cache: npm
+          cache-dependency-path: platform/package-lock.json
+      # The pgvector build of an earlier run (infra/postgres/ci-pgvector.sh). A change to this workflow, to the scripts
+      # or to the image they build on makes a new one.
+      - name: Restore the pgvector build
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/pgvector
+          key: pgvector-${{ hashFiles('.github/workflows/platform.yml', 'infra/postgres/Dockerfile', 'infra/postgres/install-pgvector.sh', 'infra/postgres/ci-pgvector.sh') }}
+      # pgvector needs nothing from npm, so it goes into the database while npm ci runs.
+      - name: Install the packages, and pgvector in the database beside it
         run: |
-          docker cp ../infra/postgres/install-pgvector.sh '${{ job.services.postgres.id }}:/tmp/install-pgvector.sh'
-          docker exec -u root '${{ job.services.postgres.id }}' sh /tmp/install-pgvector.sh
-          docker exec '${{ job.services.postgres.id }}' psql -U postgres -d proofexchange_test -Atc "select name from pg_available_extensions where name = 'vector'" | grep -qx vector
-      - run: npm run db:check
+          sh ../infra/postgres/ci-pgvector.sh '${{ job.services.postgres.id }}' "$RUNNER_TEMP/pgvector" > "$RUNNER_TEMP/pgvector.log" 2>&1 &
+          pgvector=$!
+          npm ci --prefer-offline --no-audit --no-fund
+          wait "$pgvector" || { cat "$RUNNER_TEMP/pgvector.log"; exit 1; }
+          cat "$RUNNER_TEMP/pgvector.log"
       - run: npm run db:migrate
-      - run: npm run test:all
-      - run: npm run build:workers
+      # The files are dealt out by the seconds they take (tests/shard-weights.json), the same deal in every shard. Each
+      # shard runs its files one after the other on its own database, as the whole suite did.
+      - name: Integration tests, shard ${{ matrix.shard }} of 4
+        run: npx vitest run --project integration --passWithNoTests --shard=${{ matrix.shard }}/4 --reporter=default --reporter=github-actions --reporter=./tests/timing-reporter.ts
+        env:
+          TEST_TIMINGS_TITLE: Integration tests, shard ${{ matrix.shard }} of 4
+
+  # The name `check` is the one this workflow had as a single job.
+  check:
+    name: check
+    if: ${{ always() }}
+    needs: [static, unit, integration]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "static: ${{ needs.static.result }}, unit: ${{ needs.unit.result }}, integration: ${{ needs.integration.result }}"
+          [ '${{ needs.static.result }}' = success ] && [ '${{ needs.unit.result }}' = success ] && [ '${{ needs.integration.result }}' = success ]
