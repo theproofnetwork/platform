@@ -101,6 +101,8 @@ const ROUTES = [
   'admin/comments/[id]',
   'admin/institution-logos/[name]',
   'admin/settings',
+  'admin/book-fade',
+  'admin/book-fade/[id]',
   'admin/markets/migrate-to-book',
 ];
 

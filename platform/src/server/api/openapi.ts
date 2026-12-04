@@ -1560,6 +1560,65 @@ export function buildRegistry(): OpenAPIRegistry {
       },
     }),
   );
+  // -- the book's reversible fade (issue #219) ------------------------------
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/book-fade',
+      tags: ['meta'],
+      summary: 'The book’s fade: settings and markets',
+      description:
+        'Admins only. A market with a book (`maker: "book"`) offers its levels as a standing maker. When real orders give depth next to a level, the maker takes the level back (it fades, with no money moved and nothing refunded early), and offers it again when that depth goes (specs/market-maker.md 7.1). This gives the settings (`mode`: `auto` or `off`, the kill switch; the rule\'s numbers) and the markets that have faded or been set on their own, the ones with the most events first. `GET /admin/book-fade/{id}` has one market in full.',
+      scope: 'admin',
+      ok: { status: 200, schema: S.AdminBookFade, description: 'The settings and the markets.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'patch',
+      path: '/admin/book-fade',
+      tags: ['meta'],
+      summary: 'Change the book’s fade settings',
+      description:
+        "Admins only. Sets the mode (`auto`, the default, or `off`) and any of the rule's numbers for every market without a setting of its own; what is left out stays. Setting `off` brings every faded level back at once, at the state it left, in one transaction per market.",
+      scope: 'admin',
+      request: { ...body(S.BookFadeSettingsRequest) },
+      ok: { status: 200, schema: S.AdminBookFade, description: 'The settings after the change.' },
+      errors: { 400: 'validation_error: a number out of its range, or `inPct` not below `outPct`.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/admin/book-fade/{id}',
+      tags: ['meta'],
+      summary: 'One market’s fade',
+      description:
+        'Admins only, read-only. What the fade of a book market is doing: its mode and rule, the reference price and the band, the real depth as a `b` and what the maker still supplies, exposure and posted reserve against the budget, every layer and level, the fades waiting out their hold, and the last events. For a market without a book, `applies` is false.',
+      scope: 'admin',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.AdminBookFadeMarket, description: 'The market’s fade.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'patch',
+      path: '/admin/book-fade/{id}',
+      tags: ['meta'],
+      summary: 'Change one market’s fade',
+      description:
+        'Admins only. Gives one market its own mode and/or rule numbers, which win over the settings; `null` goes back to the setting. The rule runs at once, so `off` brings the market’s faded levels back now.',
+      scope: 'admin',
+      request: { params: idParam, ...body(S.BookFadeMarketRequest) },
+      ok: { status: 200, schema: S.AdminBookFadeMarket, description: 'The market’s fade after the change.' },
+      errors: {
+        400: 'validation_error: a number out of its range, or `inPct` not below `outPct`.',
+        404: 'not_found',
+        409: 'invalid_market: the market has no book.',
+      },
+    }),
+  );
   // -- admin: LMSR markets to the book (issue #219) ------------------------------
   r.registerPath(
     op({
@@ -1636,7 +1695,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number. 2026-12-04 (issue #365): votes on comments at `POST /comments/{id}/vote`; comments carry `score` and `myVote`, and the feed `score`; `sort=top` on `GET /problems/{id}/comments`; the `sort` now orders the replies inside their parent too (the previews, and `GET /comments/{id}/replies?sort=`, which stays oldest first without it). 2026-12-04 (issue #408): markets have `maker` and `creatorFeeShareBps`; quotes, fills and orders have `feeMicro`, the fee on the cash of a trade (0 until an admin sets one); admins read and change the settings at `GET`/`PATCH /admin/settings`. 2026-12-04: admins block an institution’s icon at `PUT /admin/institution-logos/{name}`. 2026-12-04 (issue #219): a market’s `maker` can be `book` (the LMSR in steps of 0.1%), set as the admin default at `PATCH /admin/settings`; an order that would go past 99% or below 1% on one is refused with `invalid_size`, which names the largest order that works in `details.maxSharesMicro`; a quote carries it as `maxSharesMicro` (`null` for an `lmsr` market). An order may walk the whole book: there is no cap of levels for one order. 2026-12-04 (issue #219): limit orders on a market with a book (`hasBook`, new on a market): `POST /markets/{id}/limit-orders`, `DELETE /limit-orders/{id}`, `GET /me/limit-orders` and the book’s depth by level at `GET /markets/{id}/book`; market orders on such a market meet resting orders first, and their cost is the whole walk; new error codes `limit_orders_unsupported`, `self_cross`, `order_not_open` and `too_many_fills`. 2026-12-04 (issue #219): markets have an optional `reference`, the reference price after the latest fill with the best bid and ask and the depth it was made of; tape items an optional `referencePrice`; the markets of `GET /problems/{id}/forecast` an optional `weight`. `yes` there and in `GET /markets/{id}/history` read the reference price when a market has one; `outcomes[].price`, `priceBefore` and `priceAfter` keep their meaning. They are equal to the market maker’s price while no resting order is near it. 2026-12-04 (issue #219): admins move open LMSR markets to the book at `GET`/`POST /admin/markets/migrate-to-book`; a market’s `maker` can then change from `lmsr` to `book` while it is open.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number. 2026-12-04 (issue #365): votes on comments at `POST /comments/{id}/vote`; comments carry `score` and `myVote`, and the feed `score`; `sort=top` on `GET /problems/{id}/comments`; the `sort` now orders the replies inside their parent too (the previews, and `GET /comments/{id}/replies?sort=`, which stays oldest first without it). 2026-12-04 (issue #408): markets have `maker` and `creatorFeeShareBps`; quotes, fills and orders have `feeMicro`, the fee on the cash of a trade (0 until an admin sets one); admins read and change the settings at `GET`/`PATCH /admin/settings`. 2026-12-04: admins block an institution’s icon at `PUT /admin/institution-logos/{name}`. 2026-12-04 (issue #219): a market’s `maker` can be `book` (the LMSR in steps of 0.1%), set as the admin default at `PATCH /admin/settings`; an order that would go past 99% or below 1% on one is refused with `invalid_size`, which names the largest order that works in `details.maxSharesMicro`; a quote carries it as `maxSharesMicro` (`null` for an `lmsr` market). An order may walk the whole book: there is no cap of levels for one order. 2026-12-04 (issue #219): limit orders on a market with a book (`hasBook`, new on a market): `POST /markets/{id}/limit-orders`, `DELETE /limit-orders/{id}`, `GET /me/limit-orders` and the book’s depth by level at `GET /markets/{id}/book`; market orders on such a market meet resting orders first, and their cost is the whole walk; new error codes `limit_orders_unsupported`, `self_cross`, `order_not_open` and `too_many_fills`. 2026-12-04 (issue #219): markets have an optional `reference`, the reference price after the latest fill with the best bid and ask and the depth it was made of; tape items an optional `referencePrice`; the markets of `GET /problems/{id}/forecast` an optional `weight`. `yes` there and in `GET /markets/{id}/history` read the reference price when a market has one; `outcomes[].price`, `priceBefore` and `priceAfter` keep their meaning. They are equal to the market maker’s price while no resting order is near it. 2026-12-04 (issue #219): a book market’s maker takes back its unfilled levels where real orders give depth, and offers them again when it goes; admins read and set that (`book_fade`: `auto` or `off`, per market or for all) at `GET`/`PATCH /admin/book-fade` and `/admin/book-fade/{id}`, a book market carries `makerState` (`whole`, `faded` or `layered`, since when, why), and a level the maker has taken back shows on the book with nothing from the maker. 2026-12-04 (issue #219): admins move open LMSR markets to the book at `GET`/`POST /admin/markets/migrate-to-book`; a market’s `maker` can then change from `lmsr` to `book` while it is open.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [
