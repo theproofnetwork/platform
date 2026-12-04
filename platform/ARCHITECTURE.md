@@ -92,7 +92,8 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   (`lib/stats-banner.ts`, a pure `shouldShowBanner`): never again within 7 days, then only when a fact reaches its floor
   that was not among the closed ones, and always after 30 days, when the browser forgets it. The bar's facts link to
   `/stats`, a public page with every number for every period, and the footer links to it too, so the numbers stay
-  reachable once the bar is closed. **People on the site now** (`server/live-visitors.ts`) is the one number that
+  reachable once the bar is closed; a browser that closed it finds "Show it again" there (`ReopenStatsBar`), which
+  removes the cookie, whatever the week and the facts say. **People on the site now** (`server/live-visitors.ts`) is the one number that
   is not counted here: it is read from Umami's `/api/websites/{id}/active` with a read-only token (the secret
   `UMAMI_API_TOKEN`), kept half a minute per isolate beside the counts rather than inside them, given 1.5 seconds,
   and `null` when anything is missing or fails (the answer of `GET /stats` then carries `liveVisitors: null`, and

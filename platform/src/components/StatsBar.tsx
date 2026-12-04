@@ -137,7 +137,7 @@ export function StatsBar({
           variant="ghost"
           size="text"
           aria-label="Close this bar for a week"
-          title="Close"
+          title="Close for a week. The Site numbers page opens it again."
           onClick={close}
           className="shrink-0 p-1"
         >

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ReopenStatsBar } from '@/components/ReopenStatsBar';
 import { EmptyState, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
 import { withCurrency } from '@/lib/format';
 import { STATS_PERIODS, type SiteStats, type StatsPeriod } from '@/lib/site-stats';
@@ -71,6 +72,7 @@ export default async function StatsPage() {
     <main>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">Site numbers</h1>
       <p className="mb-6 text-center text-[15px] text-subtle">The site in numbers. None of them is about a person.</p>
+      <ReopenStatsBar />
       {!all ? (
         <EmptyState>The numbers could not be counted just now. Try again in a minute.</EmptyState>
       ) : (

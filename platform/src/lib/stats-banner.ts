@@ -19,6 +19,14 @@ export const STATS_BANNER_CLOSED_DAYS = 7;
 /** How long the browser remembers that it was closed, in days: after this the bar comes back as if never closed. */
 export const STATS_BANNER_FORGET_DAYS = 30;
 
+/** Whether a `document.cookie` string holds the cookie of a closed bar: the `/stats` page offers to open it again. */
+export function hasClosedCookie(cookies: string): boolean {
+  return cookies.split(';').some((c) => c.trim().startsWith(`${STATS_BANNER_COOKIE}=`));
+}
+
+/** The `document.cookie` assignment that removes the cookie of a closed bar: the bar is shown again at once. */
+export const REOPEN_COOKIE = `${STATS_BANNER_COOKIE}=; path=/; max-age=0; samesite=lax`;
+
 /** How long one set of facts stays up before the next fades in, in milliseconds. */
 export const STATS_BANNER_TURN_MS = 7_000;
 

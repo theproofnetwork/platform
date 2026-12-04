@@ -4,7 +4,9 @@ import {
   bannerHeldClosed,
   closedCookieValue,
   factToken,
+  hasClosedCookie,
   parseClosedCookie,
+  REOPEN_COOKIE,
   shouldShowBanner,
   STATS_BANNER_CLOSED_DAYS,
   STATS_BANNER_FORGET_DAYS,
@@ -131,5 +133,17 @@ describe('when a closed bar comes back (#372)', () => {
         },
       ),
     );
+  });
+});
+
+describe('opening a closed bar again (#372)', () => {
+  it('I372-AC18: a browser that closed the bar can open it again from the numbers page: the cookie is seen, and removed', () => {
+    const value = closedCookieValue(NOW, [factToken(volume)]);
+    expect(hasClosedCookie(`theme=dark; stats_banner_closed=${value}; other=1`)).toBe(true);
+    expect(hasClosedCookie(`stats_banner_closed=1`)).toBe(true);
+    expect(hasClosedCookie('')).toBe(false);
+    expect(hasClosedCookie('theme=dark; not_stats_banner_closed=1')).toBe(false);
+    // The assignment that removes it: the same name and path, no value, already expired.
+    expect(REOPEN_COOKIE.startsWith('stats_banner_closed=; path=/; max-age=0;')).toBe(true);
   });
 });
