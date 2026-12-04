@@ -614,13 +614,14 @@ export const markets = pgTable(
       .references(() => accounts.id),
     /**
      * The type of market maker that prices it (issue #408, `server/makers/`): `lmsr` for every market there was.
-     * Set when it opens, from the setting `default_market_maker`, and never changed.
+     * Set when it opens, from the setting `default_market_maker`; an admin may move an open LMSR market to `book`
+     * (`server/book-migration.ts`), which also sets `maker_params`. Nothing else changes it.
      */
     maker: text('maker').notNull().default('lmsr'),
     /**
      * What the maker froze when the market opened, besides `b`, as text only the maker reads (`server/makers/`, issue
      * #219): the book's levels, as integers, so that a market is priced from what was stored and never from a float
-     * computed again. Null for a maker that has none (the LMSR). Set with the market and never changed.
+     * computed again. Null for a maker that has none (the LMSR). Set with the market, or by the move to the book.
      */
     makerParams: text('maker_params'),
     /**

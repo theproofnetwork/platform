@@ -101,6 +101,7 @@ const ROUTES = [
   'admin/comments/[id]',
   'admin/institution-logos/[name]',
   'admin/settings',
+  'admin/markets/migrate-to-book',
 ];
 
 export const ROUTE_FILES = ROUTES;
