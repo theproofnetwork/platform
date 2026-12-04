@@ -102,6 +102,9 @@ const ROUTES = [
   'admin/institution-logos/[name]',
   'admin/settings',
   'admin/book-shadow',
+  'admin/book-fade',
+  'admin/book-fade/[id]',
+  'markets/[id]/maker-book',
 ];
 
 export const ROUTE_FILES = ROUTES;

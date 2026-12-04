@@ -809,6 +809,39 @@ export const makerShadowFills = pgTable(
 );
 
 /**
+ * What the book's reversible fade did to a market (issue #219, `specs/market-maker.md` 7.1, `server/book-fade.ts`): one
+ * row each time levels faded out, came back, were retired, or a layer was re-anchored. The market's state now is in
+ * `markets.maker_params`; this is how it got there, written in the order's transaction under the market's lock and never
+ * read back by the engine. No money moves in a fade, so no ledger row goes with it.
+ */
+export const bookFadeEvents = pgTable(
+  'book_fade_events',
+  {
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    /** The event's number in its market, from 1, in the order they happened under the lock. */
+    seq: integer('seq').notNull(),
+    kind: text('kind').$type<'out' | 'in' | 'reanchor' | 'retire' | 'restore'>().notNull(),
+    /** The market's `order_count` when it happened: whose transaction it was in. */
+    orderCount: integer('order_count').notNull(),
+    /** The reference price the rule used, in whole percent. */
+    referenceTicks: integer('reference_ticks'),
+    /** The levels that moved, `{layer, side, sizeMicro, costMicro, lo, hi}` with sizes as decimal strings. No account on it. */
+    levels: jsonb('levels').$type<unknown[]>().notNull(),
+    /** For a re-anchor: `{id, anchorTicks, b, reserveMicro}` of the new layer. */
+    layer: jsonb('layer').$type<Record<string, unknown> | null>(),
+    /** What the stale return would have cost, in micro-units, when one was weighed. */
+    staleCostMicro: money('stale_cost_micro'),
+    /** The worst loss of everything held and posted before and after (7.1, Budget): never above the collateral. */
+    reserveBeforeMicro: money('reserve_before_micro').notNull(),
+    reserveAfterMicro: money('reserve_after_micro').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.marketId, t.seq] })],
+);
+
+/**
  * Problems an account follows, for the home page's "Following" section. A
  * preference, not market state: the engine never reads it.
  */

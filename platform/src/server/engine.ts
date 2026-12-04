@@ -20,6 +20,7 @@ import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
+import { runFade } from './book-fade';
 import { recordShadowFill } from './book-shadow';
 import { getMaker, type MakerState, type MarketMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
@@ -748,6 +749,10 @@ async function runTrade(
     }
 
     const afterState = board.maker.apply(board.state, index, sharesMicro);
+    // The reversible fade of the book (issue #219, 7.1): the rule is run on what the real book holds now, under this
+    // transaction's lock, and the market's maker state is stored with this order's own update if it changed. A layered
+    // book also keeps each layer's position there, which this order moved. The fade moves no money (`book-fade.ts`).
+    const nextParams = (await runFade(tx, market, afterState, market.orderCount + 1)) ?? afterState.params ?? null;
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;
     await tx
       .update(markets)
@@ -757,6 +762,7 @@ async function runTrade(
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
         headline: board.maker.yesPrice(afterState),
+        ...(nextParams !== (market.makerParams ?? null) ? { makerParams: nextParams } : {}),
       })
       .where(eq(markets.id, marketId));
     await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
