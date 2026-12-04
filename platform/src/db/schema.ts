@@ -14,12 +14,14 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Manifest } from '@/lib/contract';
+import { MAX_CREATOR_FEE_SHARE_BPS } from '@/lib/fee';
 import type { Values } from '@/lib/contract/parameters';
 import type { RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
@@ -99,6 +101,8 @@ export const accounts = pgTable(
      * `qedmarket`, which seeds many markets. Set by an operator in the database.
      */
     maxOpenRuns: integer('max_open_runs').default(10),
+    /** Unused market sponsorships, including the signup gift (issue #381). */
+    freeMarketCreations: integer('free_market_creations').notNull().default(1),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -121,9 +125,24 @@ export const accounts = pgTable(
     bannedBy: uuid('banned_by').references((): AnyPgColumn => accounts.id, { onDelete: 'set null' }),
     /** Why, for the record: shown to admins, never in public. */
     banReason: text('ban_reason'),
+    /**
+     * The person asked to delete the account (#360, `server/deletion.ts`). For the 7 days after, the account is
+     * disabled (its sessions and API keys are gone) and signing in again clears this and keeps it; after them, the
+     * daily job turns it into a tombstone. Nothing else changes on request.
+     */
+    deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true, mode: 'date' }),
+    /**
+     * When the deletion was completed (#360): the row is a **tombstone**. Its handle is `deleted-<short id>`, its name
+     * "Deleted user", its personal fields are cleared and its Better Auth user is gone (`user_id` null). Its balance,
+     * positions, orders and ledger are untouched: the money still adds up, a payout still credits it, and nobody
+     * can act as it. Never cleared.
+     */
+    deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
   },
   (t) => [
     uniqueIndex('accounts_handle_key').on(t.handle),
+    // For a handle looked up as typed, whatever its case (#360): the unique index above is exact.
+    index('accounts_handle_lower_idx').on(sql`lower(${t.handle})`),
     uniqueIndex('accounts_user_id_key')
       .on(t.userId)
       .where(sql`user_id is not null`),
@@ -133,6 +152,51 @@ export const accounts = pgTable(
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
     check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
+    check('accounts_free_market_creations_not_negative', sql`${t.freeMarketCreations} >= 0`),
+    check('accounts_deleted_was_requested', sql`${t.deletedAt} is null or ${t.deletionRequestedAt} is not null`),
+  ],
+);
+
+/**
+ * The addresses of deleted accounts (#360), as a keyed hash and nothing else: not the address, not the account, so a
+ * row says only that an address was used and deleted, and the table can't be turned back into addresses without
+ * the key (`DELETED_EMAIL_SECRET`). A sign-up whose address hashes to a row is refused, so deleting an account and
+ * signing up again is not a second starting grant. Written by `server/deletion.ts` when a deletion completes, and
+ * read where an address is let in.
+ */
+export const deletedEmails = pgTable('deleted_emails', {
+  /** HMAC-SHA256 of the address, trimmed and lower-cased, hex. */
+  emailHash: text('email_hash').primaryKey(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+/**
+ * The handles an account had before it changed to its current one (#360), one row per change, never updated and never
+ * shown. Two jobs, both by the handle in lower case (`handle_lower`, as `accounts.handle` is):
+ *
+ * - **Reserved:** until `reserved_until` (90 days after the change) nobody but `account_id` can take the handle, so
+ *   no one can pick up a name people still associate with this account.
+ * - **Redirected:** while no account holds the handle, `/u/<handle>`, the API's lookups by handle and an
+ *   `@handle` mention in a comment still lead to `account_id`, for as long as nobody has the handle.
+ *
+ * The newest row of an account also tells when it last changed its handle (once in 30 days). Written only by
+ * `server/handles.ts`, in the transaction that changes `accounts.handle`.
+ */
+export const handleHistory = pgTable(
+  'handle_history',
+  {
+    id: bigserial('id', { mode: 'bigint' }).primaryKey(),
+    handleLower: text('handle_lower').notNull(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    changedAt: timestamp('changed_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    reservedUntil: timestamp('reserved_until', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (t) => [
+    index('handle_history_handle_idx').on(t.handleLower, t.changedAt),
+    index('handle_history_account_idx').on(t.accountId, t.changedAt),
+    check('handle_history_reserved_after_change', sql`${t.reservedUntil} > ${t.changedAt}`),
   ],
 );
 
@@ -174,6 +238,33 @@ export const termsAcceptances = pgTable(
     acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('terms_acceptances_account_version_key').on(t.accountId, t.version)],
+);
+
+/**
+ * The links on a profile (#371): one row per site, at most one per account and site. `kind` is one of
+ * `LINK_KINDS` (`lib/profile-links.ts`) and `value` what that file's check stored: a handle or id, or for the
+ * website its `https://` address. Only `server/profile-links.ts` writes it, so the kinds live in code, not in a
+ * database enum: a new site needs no migration.
+ *
+ * `verified_at` is empty for every row until a way to verify a link exists (OAuth for GitHub and ORCID, a link
+ * back for websites): it is the one place the proof will be recorded, and it is emptied when the value changes,
+ * so a mark never outlives what it was given for. Public, like the profile; cleared by `clearProfileLinks`.
+ */
+export const accountLinks = pgTable(
+  'account_links',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    value: text('value').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.kind] }),
+    check('account_links_value_length', sql`char_length(${t.value}) between 1 and 320`),
+  ],
 );
 
 /**
@@ -510,12 +601,32 @@ export const markets = pgTable(
     dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
     status: marketStatus('status').notNull().default('open'),
     b: doublePrecision('b').notNull(),
-    /** What the creator paid in: the market maker's maximum loss. Back to the creator, less payouts, at resolution. */
+    /** The market maker's maximum loss. What remains at resolution goes back to whoever funded it. */
     collateralMicro: money('collateral_micro').notNull(),
+    /** The treasury for a gifted market. Null means the creator paid. */
+    collateralSponsorId: uuid('collateral_sponsor_id').references(() => accounts.id),
     /** This market's maker: the account holding its collateral and its takings. */
     makerAccountId: uuid('maker_account_id')
       .notNull()
       .references(() => accounts.id),
+    /**
+     * The type of market maker that prices it (issue #408, `server/makers/`): `lmsr` for every market there was.
+     * Set when it opens, from the setting `default_market_maker`, and never changed.
+     */
+    maker: text('maker').notNull().default('lmsr'),
+    /**
+     * The fees its trades paid and it still holds (issue #408): in the maker's account, with the collateral and the
+     * cost of the trades, and counted apart. Paid out when it resolves (`creatorPayout`, `lib/fee.ts`) or given back
+     * when it is voided; 0 once it ended.
+     */
+    feePotMicro: money('fee_pot_micro')
+      .notNull()
+      .default(sql`0`),
+    /**
+     * The share of the fees left after its creator's loss is repaid that the creator gets (issue #408), in basis
+     * points: the setting `creator_fee_share_bps` when it opened, so a later change does not touch it.
+     */
+    creatorFeeShareBps: integer('creator_fee_share_bps').notNull().default(0),
     /** No FK: `outcomes` references `markets`. */
     resolvedOutcomeId: uuid('resolved_outcome_id'),
     /** The passing submission that resolved it YES: the solution, and who submitted it. */
@@ -561,6 +672,14 @@ export const markets = pgTable(
     index('markets_created_idx').on(t.createdAt, t.id),
     // A user's page lists the markets they created.
     index('markets_created_by_idx').on(t.createdBy),
+    index('markets_collateral_sponsor_idx')
+      .on(t.collateralSponsorId)
+      .where(sql`${t.collateralSponsorId} is not null`),
+    check('markets_fee_pot_not_negative', sql`${t.feePotMicro} >= 0`),
+    check(
+      'markets_creator_fee_share',
+      sql`${t.creatorFeeShareBps} between 0 and ${sql.raw(String(MAX_CREATOR_FEE_SHARE_BPS))}`,
+    ),
     check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
     check('markets_pause_has_cause', sql`(${t.pausedAt} is null) = (${t.pausedFor} is null)`),
     check('markets_paused_for', sql`${t.pausedFor} in ('admin', 'verifier', 'challenge')`),
@@ -609,6 +728,22 @@ export const orders = pgTable(
       .references(() => outcomes.id, { onDelete: 'cascade' }),
     sharesMicro: money('shares_micro').notNull(),
     costMicro: money('cost_micro').notNull(),
+    /**
+     * The YES and NO pairs this order closed (issue #218), in micro-shares of each outcome. Each paid exactly 1
+     * micro-unit, as a `redeem` pair of ledger rows. What an account still holds is what its orders bought less this
+     * for both outcomes of the market, and its net stake in a market is its cost less what the redeems paid it.
+     */
+    redeemedMicro: money('redeemed_micro')
+      .notNull()
+      .default(sql`0`),
+    /**
+     * The fee this order paid (issue #408), on the cash of the trade: on top of `cost_micro` for a buy, out of its
+     * proceeds for a sell. Never negative, and 0 while the fee setting is 0. It went into the market's fee pot as a
+     * pair of `fee` ledger rows. A void gives back `cost_micro` and this.
+     */
+    feeMicro: money('fee_micro')
+      .notNull()
+      .default(sql`0`),
     priceBefore: doublePrecision('price_before').notNull(),
     priceAfter: doublePrecision('price_after').notNull(),
     idempotencyKey: text('idempotency_key'),
@@ -620,6 +755,8 @@ export const orders = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (t) => [
+    check('orders_redeemed_not_negative', sql`${t.redeemedMicro} >= 0`),
+    check('orders_fee_not_negative', sql`${t.feeMicro} >= 0`),
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
     // Trending (`server/trending.ts`) reads the last day's or week's trades.
     index('orders_created_idx').on(t.createdAt),
@@ -674,6 +811,10 @@ export const pendingMarkets = pgTable(
     problemId: uuid('problem_id').references(() => problems.id),
     dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
     slug: text('slug'),
+    /** The collateral the creator chose, paid when it opens (issue #386); `null`: the default, as it is then. */
+    collateralMicro: money('collateral_micro'),
+    /** The creator agreed to open this market only with a sponsorship. */
+    requireGift: boolean('require_gift').notNull().default(false),
     status: pendingMarketStatus('status').notNull().default('checking'),
     /** Once opened. */
     marketId: uuid('market_id').references(() => markets.id),
@@ -712,7 +853,12 @@ export const positions = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.outcomeId] }), index('positions_outcome_id_idx').on(t.outcomeId)],
 );
 
-/** `refund`: what a voided market gives back, to its traders and its creator (issue #16). */
+/**
+ * `refund`: what a voided market gives back, to its traders and its creator (issue #16). `redeem`: a YES and a NO
+ * share paid out as 1 credit from the market's pool, the pool's half negative (issue #218). `fee`: a trade's fee, the
+ * trader's half negative, paid into the market's fee pot; and what the pot pays out when the market resolves, to its
+ * creator and to the treasury, the maker's half negative (issue #408).
+ */
 export const ledgerReason = pgEnum('ledger_reason', [
   'grant',
   'trade',
@@ -721,6 +867,8 @@ export const ledgerReason = pgEnum('ledger_reason', [
   'adjustment',
   'refund',
   'transfer',
+  'redeem',
+  'fee',
 ]);
 
 /**
@@ -1141,6 +1289,11 @@ export const comments = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
     removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
     removedReason: text('removed_reason'),
+    /**
+     * Up votes minus down votes (#365): a count kept here and changed in the same transaction as the vote
+     * (`vote`), so a list never counts rows. Never recomputed: a banned or deleted account's votes still count.
+     */
+    score: integer('score').notNull().default(0),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1195,6 +1348,31 @@ export const commentReactions = pgTable(
   (t) => [
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_reactions_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * Up and down votes on comments (#365), as on Reddit: at most one per account and comment, +1 or -1, changeable
+ * and removable (a removed vote is no row). `comments.score` is their sum, kept by `vote` in
+ * `server/comments.ts`, the only writer. Not market state, and nothing here is money. The vote of an account
+ * that is banned or later deleted stays in `comments.score`, which is never recomputed.
+ */
+export const commentVotes = pgTable(
+  'comment_votes',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    value: smallint('value').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_votes_account_id_idx').on(t.accountId),
+    check('comment_votes_value', sql`${t.value} in (-1, 1)`),
   ],
 );
 
@@ -1278,6 +1456,20 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   key: text('key').primaryKey(),
   tokens: doublePrecision('tokens').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
+/**
+ * Settings an admin changes without a deploy (issue #408): one row per key, the value as JSON. Read by
+ * `server/settings.ts`, which alone knows the keys, their types and their defaults; a key without a row has its
+ * default. Every change is also in the `events` log (`settings.changed`), under the admin; the row keeps only who
+ * made the last one and when.
+ */
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  /** The admin's account. */
+  updatedBy: uuid('updated_by').references(() => accounts.id, { onDelete: 'set null' }),
 });
 
 export type Account = typeof accounts.$inferSelect;

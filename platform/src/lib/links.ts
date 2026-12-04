@@ -68,3 +68,6 @@ export function problemSharePath(problem: ProblemRef): string {
 export function profilePath(handle: string): string {
   return `/u/${encodeURIComponent(handle)}`;
 }
+
+/** The platform's source, public on GitHub: linked from the footer and the home page's introduction (#366). */
+export const REPOSITORY_URL = 'https://github.com/theproofnetwork/platform';

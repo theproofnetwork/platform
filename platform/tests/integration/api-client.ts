@@ -18,6 +18,7 @@ type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) 
 
 const ROUTES = [
   'version',
+  'stats',
   'openapi.json',
   'verifiers',
   'verifiers/[id]',
@@ -29,6 +30,7 @@ const ROUTES = [
   'markets/[id]',
   'markets/[id]/quote',
   'markets/[id]/orders',
+  'markets/[id]/holders',
   'markets/[id]/submissions',
   'markets/[id]/pause',
   'markets/[id]/resume',
@@ -48,11 +50,13 @@ const ROUTES = [
   'comments/[id]/replies',
   'comments/[id]/thread',
   'comments/[id]/reaction',
+  'comments/[id]/vote',
   'accounts',
   'accounts/[handle]',
   'accounts/[handle]/comments',
   'accounts/[handle]/positions',
   'accounts/[handle]/ban',
+  'handles/[handle]',
   'submissions/[id]',
   'submissions/[id]/evidence',
   'submissions/[id]/source',
@@ -75,6 +79,8 @@ const ROUTES = [
   'me/tokens',
   'me/tokens/[id]',
   'me/password',
+  'me/handle',
+  'me/delete',
   'me/terms',
   'me/agent-code',
   'mail/unsubscribe',
@@ -86,11 +92,14 @@ const ROUTES = [
   'agent/link/answer',
   'ranking',
   'ranking/institutions',
+  'institutions',
+  'institutions/[name]',
   'problems/[id]/forecast',
   'markets/[id]/history',
   'admin/invites',
   'admin/invites/[id]/revoke',
   'admin/comments/[id]',
+  'admin/settings',
 ];
 
 export const ROUTE_FILES = ROUTES;

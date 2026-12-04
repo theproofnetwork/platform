@@ -3,14 +3,18 @@ import {
   cardKind,
   cardVerifier,
   challengeForecasts,
+  pointsAbs,
+  pointsLabel,
   priceChange,
-  shiftArrow,
+  shiftLabel,
+  shiftTone,
   totalVolumeMicro,
   verifierShortName,
   type CardJson,
   type CardMarket,
 } from '@/lib/cards';
 import { expectedShiftDays } from '@/lib/forecast';
+import { HYPERBOLIC_TYPE, registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2027-01-01T00:00:00Z');
@@ -21,6 +25,8 @@ function market(
   yes: number,
   yesDayAgo: number | null,
   status: CardMarket['status'] = 'open',
+  b = 144_269_504,
+  maker = 'lmsr',
 ): CardMarket {
   return {
     id,
@@ -30,6 +36,8 @@ function market(
     status,
     resolvedOutcome: null,
     yes,
+    maker,
+    b,
     yesDayAgo,
     volumeMicro: '1000000',
     history: [],
@@ -68,10 +76,50 @@ describe('I77-AC5: the market and challenge cards', () => {
     expect(expectedShiftDays(now, dayAgo)!).toBeGreaterThan(0);
   });
 
-  it('𝔼 moving later shows ▼ red (the prices sank), earlier ▲ green', () => {
-    expect(shiftArrow(5)).toBe('down');
-    expect(shiftArrow(-3)).toBe('up');
-    expect(shiftArrow(0)).toBeNull();
+  it('F-386: the forecast weighs a market by its b: a deeper market’s price counts for more in a dip', () => {
+    const dip = (b1: number, b2: number) =>
+      card([market('a', 10, 0.6, 0.6, 'open', b1), market('b', 20, 0.4, 0.4, 'open', b2)]);
+    expect(challengeForecasts(dip(100, 100)).now!.curve.map((p) => p.price)).toEqual([0.5, 0.5]);
+    // Three times the collateral, three times the weight: (3 · 0.6 + 0.4) / 4.
+    expect(challengeForecasts(dip(300, 100)).now!.curve[0].price).toBeCloseTo(0.55, 12);
+    expect(challengeForecasts(dip(100, 300)).dayAgo!.curve[0].price).toBeCloseTo(0.45, 12);
+  });
+
+  it('F-408: the weight of a price is what its maker says, so a second maker’s size is not read as an LMSR b', () => {
+    const remove = registerHyperbolicMaker();
+    try {
+      // The same 60% / 40% dip: an LMSR market with b = 100 and a hyperbolic one with s = 400. By the raw sizes the pool
+      // would sit at 44%; the hyperbolic weight is √s = 20, so the LMSR price carries it (100 · 0.6 + 20 · 0.4) / 120.
+      const dip = card([
+        market('a', 10, 0.6, 0.6, 'open', 100),
+        market('b', 20, 0.4, 0.4, 'open', 400, HYPERBOLIC_TYPE),
+      ]);
+      expect(challengeForecasts(dip).now!.curve[0].price).toBeCloseTo((100 * 0.6 + 20 * 0.4) / 120, 12);
+      // A type this page does not know weighs one, as every market did before there was a weight.
+      const unknown = card([market('a', 10, 0.6, 0.6, 'open', 100), market('b', 20, 0.4, 0.4, 'open', 400, 'later')]);
+      expect(challengeForecasts(unknown).now!.curve[0].price).toBeCloseTo((100 * 0.6 + 1 * 0.4) / 101, 12);
+    } finally {
+      remove();
+    }
+  });
+
+  it('𝔼 moving shows as signed days, with no arrow', () => {
+    expect(shiftLabel(5)).toBe('+5d');
+    expect(shiftLabel(-3)).toBe('−3d');
+    expect(shiftLabel(0)).toBe('±0d');
+  });
+
+  it('a price move shows as signed points, like a ticker', () => {
+    expect(pointsLabel(0.03)).toBe('+3');
+    expect(pointsLabel(-0.015)).toBe('−1.5');
+    expect(pointsLabel(0.005)).toBe('+0.5');
+    expect(pointsAbs(-0.0349)).toBe('3.5');
+  });
+
+  it('𝔼 moving later is red, earlier green, no change grey', () => {
+    expect(shiftTone(5)).toBe('later');
+    expect(shiftTone(-3)).toBe('earlier');
+    expect(shiftTone(0)).toBe('same');
   });
 
   it('the market card shows a price change of half a point or more, and none for a market never traded', () => {

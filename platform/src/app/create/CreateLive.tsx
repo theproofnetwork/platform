@@ -32,6 +32,8 @@ import {
   defaultVerifierIndex,
   DUE_PRESETS,
   dueFromLocal,
+  dueIsTaken,
+  freeDefaultDue,
   marketSource,
   pathOf,
   PENDING_LABEL,
@@ -41,12 +43,15 @@ import {
   type CreateVerifier,
   type PendingMarketJson,
 } from '@/lib/create-market';
+import { feeText } from '@/lib/fee';
 import { clock, day, money } from '@/lib/format';
+import { makerUi } from '@/lib/maker-ui';
 import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
 import { useDraft } from '@/components/useDraft';
 import { anotherDraft, anotherKey, createDraft, createKey, saveDraft, type CreateDraft } from '@/lib/drafts';
 import { track } from '@/lib/track';
+import { CollateralField, collateralToAsk, type DepthChoice } from './CollateralField';
 
 /** One statement a problem's markets are on: another market on it needs only a due date. */
 export interface AnotherTarget {
@@ -69,7 +74,15 @@ export interface CreateInitial {
     problem: { id: string; number: number; title: string; url: string };
     targets: AnotherTarget[];
   } | null;
+  /** The usual collateral, and the least one (`marketCollateralMicro`). */
   collateralMicro: string;
+  /** The most one may be (`maxMarketCollateralMicro`, issue #386). */
+  maxCollateralMicro: string;
+  giftAvailable: boolean;
+  /** The market maker a market opened now gets, and the fee and the creator's share of it, as set now (#408). */
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
   viewer: { signedIn: boolean; balanceMicro: string | null };
   pending: PendingMarketJson[];
 }
@@ -80,8 +93,23 @@ export interface CreateInitial {
  * market, a `202` to its pending page.
  */
 export function CreateLive({ initial }: { initial: CreateInitial }) {
-  const { another, viewer } = initial;
-  const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < BigInt(initial.collateralMicro);
+  const { another, viewer, giftAvailable } = initial;
+  const minMicro = BigInt(initial.collateralMicro);
+  const short = !giftAvailable && viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < minMicro;
+  // The collateral to put in (issue #386): from the usual one up to the most, and never more than the balance.
+  const [chosen, setChosen] = useState(minMicro);
+  const balance = viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro);
+  const most = BigInt(initial.maxCollateralMicro);
+  const maxMicro = balance !== null && balance < most ? (balance > minMicro ? balance : minMicro) : most;
+  const depth: DepthChoice = {
+    minMicro,
+    maxMicro,
+    valueMicro: chosen > maxMicro ? maxMicro : chosen,
+    maker: initial.maker,
+    onChange: setChosen,
+  };
+  // A free creation (#381) covers the usual collateral only: with more chosen, the creator pays all of it.
+  const gifted = giftAvailable && depth.valueMicro === minMicro;
   // What was typed before signing in, for the form (#140's review): back in it, to open or not.
   const keptNew = useDraft(viewer.signedIn && !another ? createKey : null, (d) => createDraft(d, initial.verifiers));
   const keptAnother = useDraft(viewer.signedIn && another ? anotherKey(another.problem.id) : null, (d) =>
@@ -108,6 +136,8 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             targets={another.targets}
             disabled={short}
             signedOut={!viewer.signedIn}
+            depth={depth}
+            requireGift={gifted}
           />
         ) : (
           <NewForm
@@ -116,9 +146,20 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             verifiers={initial.verifiers}
             disabled={short}
             signedOut={!viewer.signedIn}
+            depth={depth}
+            requireGift={gifted}
           />
         )}
-        <Cost collateralMicro={initial.collateralMicro} balanceMicro={viewer.balanceMicro} short={short} />
+        <Cost
+          collateralMicro={depth.valueMicro.toString()}
+          balanceMicro={viewer.balanceMicro}
+          short={short}
+          giftAvailable={gifted}
+          giftSkipped={giftAvailable && !gifted}
+          maker={initial.maker}
+          tradeFeeBps={initial.tradeFeeBps}
+          creatorFeeShareBps={initial.creatorFeeShareBps}
+        />
       </div>
 
       {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
@@ -127,19 +168,38 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
 }
 
 /** What opening costs, and what comes back. */
-function Cost({
+export function Cost({
   collateralMicro,
   balanceMicro,
   short,
+  giftAvailable,
+  giftSkipped = false,
+  maker,
+  tradeFeeBps,
+  creatorFeeShareBps,
 }: {
   collateralMicro: string;
   balanceMicro: string | null;
   short: boolean;
+  giftAvailable: boolean;
+  /** A free creation is there but covers the usual collateral only, and more is chosen: the creator pays all of it. */
+  giftSkipped?: boolean;
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
 }) {
+  const ui = makerUi(maker);
   return (
     <Panel title="What it costs" className="self-start">
-      <KeyValue label="Collateral">
-        <b>{money(collateralMicro)}</b>
+      <KeyValue label="Your collateral cost">
+        {giftAvailable ? (
+          <span className="flex items-center gap-2">
+            <s className="text-muted decoration-down">{money(collateralMicro)}</s>
+            <b className="text-down">Free</b>
+          </span>
+        ) : (
+          <b>{money(collateralMicro)}</b>
+        )}
       </KeyValue>
       {balanceMicro !== null && (
         <KeyValue label="Your balance" className="mt-1">
@@ -147,20 +207,39 @@ function Cost({
         </KeyValue>
       )}
       {short && <Note ok={false}>Your balance is below the collateral.</Note>}
+      <KeyValue label="Market maker" className="mt-1">
+        <span>{ui.label}</span>
+      </KeyValue>
       <Fine>
-        The collateral is the market maker’s most it can lose; it is the same for every market. When the market
-        resolves, whatever the market maker has left after paying the winning shares comes back to you.
+        {giftAvailable
+          ? 'You have a free market creation. The platform covers the collateral and receives what remains when the market resolves.'
+          : `${ui.collateralNote}${giftSkipped ? ' A free creation covers the usual collateral only, so with more you pay all of it and keep the creation.' : ''}`}
       </Fine>
+      {tradeFeeBps > 0 && (
+        <Fine>
+          {giftAvailable ? (
+            `Every trade pays a fee of ${feeText(tradeFeeBps)}, kept in the market. The platform covers the collateral, so the fees go to the platform. If the market is voided, every fee is paid back.`
+          ) : (
+            <>
+              Every trade pays a fee of {feeText(tradeFeeBps)}, kept in the market. When it resolves, the fees first
+              repay what you lost, up to your collateral
+              {creatorFeeShareBps > 0 ? `, and ${feeText(creatorFeeShareBps)} of the rest is yours` : ''}; what is left
+              goes to the platform. If the market is voided, every fee is paid back.
+            </>
+          )}
+        </Fine>
+      )}
       <Fine>
-        If the verifier first checks the statement, the market is pending until it passes, and you pay only when it
-        opens. The check itself counts against your verification quota.
+        If the verifier checks the statement first, the market opens once it passes. The check counts toward your
+        verification quota.{' '}
+        {giftAvailable ? 'You use the gift when the market opens.' : 'You pay when the market opens.'}
       </Fine>
     </Panel>
   );
 }
 
 /** Posts the request and goes where the answer says; returns a message when it was refused. */
-function useCreate() {
+function useCreate(requireGift: boolean) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -176,12 +255,13 @@ function useCreate() {
       const res = await fetch('/api/v1/markets', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(built.body),
+        body: JSON.stringify({ ...built.body, requireGift }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 201) {
         track('market_created', { pending: false });
         router.push(pathOf(body.url));
+        router.refresh(); // the balance in the header: the collateral has just left it
         return;
       }
       if (res.status === 202) {
@@ -192,7 +272,7 @@ function useCreate() {
       const code: string | undefined = body?.error?.code ?? (res.status === 401 ? 'unauthorized' : undefined);
       track('market_refused', { reason: code ?? String(res.status) });
       setNote({ ok: false, text: (code && CREATE_MESSAGES[code]) || body?.error?.message || 'Something went wrong.' });
-      if (res.status === 401) router.refresh();
+      if (res.status === 401 || code === 'market_gift_unavailable') router.refresh();
     } catch {
       setNote({ ok: false, text: 'The request failed. Check your connection and try again.' });
     }
@@ -241,9 +321,16 @@ function DueField({ value, onChange, disabled }: { value: string; onChange: (v: 
 
 const noSubscribe = () => () => {};
 
-/** The due date typed, or by default a year from now in the browser's time zone (none on the server). */
-function useDefaultDue(initial: string | null = null): [string, (v: string) => void] {
-  const fallback = useSyncExternalStore(noSubscribe, defaultDue, () => '');
+/**
+ * The due date typed, or by default a year from now in the browser's time zone (none on the server); with `dues`,
+ * the existing markets' (ISO), on a day none of them has (issue #388).
+ */
+function useDefaultDue(initial: string | null = null, dues: string[] = []): [string, (v: string) => void] {
+  const fallback = useSyncExternalStore(
+    noSubscribe,
+    () => (dues.length > 0 ? freeDefaultDue(dues) : defaultDue()),
+    () => '',
+  );
   const [typed, setTyped] = useState<string | null>(initial);
   return [typed ?? fallback, setTyped];
 }
@@ -253,13 +340,18 @@ export function NewForm({
   verifiers,
   disabled: short,
   signedOut,
+  requireGift = false,
   kept = null,
+  depth,
 }: {
   verifiers: CreateVerifier[];
   disabled: boolean;
   signedOut: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `createDraft`. */
   kept?: CreateDraft | null;
+  /** The collateral to choose (issue #386); without it the market takes the usual one. */
+  depth?: DepthChoice;
 }) {
   const [index, setIndex] = useState(() => {
     const keptIndex = verifiers.findIndex((v) => v.slug === kept?.verifier);
@@ -275,7 +367,7 @@ export function NewForm({
   const [due, setDue] = useDefaultDue(kept?.due || null);
   // No custom URL any more (#171): the slug is always made from the statement and the due date.
   const slug = '';
-  const { busy, note, send } = useCreate();
+  const { busy, note, send } = useCreate(requireGift);
   const disabled = !verifier || busy || short;
   const source = marketSource(repo);
   const commit = editedCommit ?? source.commit ?? '';
@@ -308,7 +400,13 @@ export function NewForm({
     e.preventDefault();
     if (!verifier) return;
     void send(
-      buildNewMarket({ title, description, verifier, repo, commit, inputs: values }, due, slug),
+      buildNewMarket(
+        { title, description, verifier, repo, commit, inputs: values },
+        due,
+        slug,
+        undefined,
+        collateralToAsk(depth),
+      ),
       verifier.source === 'required',
     );
   }
@@ -340,7 +438,7 @@ export function NewForm({
                   name="repository"
                   value={repo}
                   onChange={(e) => changeRepo(e.target.value)}
-                  placeholder="https://github.com/you/statements"
+                  placeholder="https://github.com/you/repo/blob/<commit>/File.lean"
                   autoComplete="off"
                   spellCheck={false}
                   disabled={disabled}
@@ -400,24 +498,21 @@ export function NewForm({
         )}
       </Field>
       <div className="mt-2.5 font-sans text-[13px] text-muted">
-        <div className="flex items-baseline justify-between">
-          <span>Description (optional)</span>
-          <Button type="button" variant="quiet" onClick={() => setPreview((p) => !p)}>
-            {preview ? 'Edit' : 'Preview'}
-          </Button>
-        </div>
+        <span className="block">Description (optional)</span>
         <MarkdownEditor
           label="Description (optional)"
           maxLength={20_000}
           value={description}
           onChange={setDescription}
           preview={preview}
+          onPreviewChange={setPreview}
           placeholder="What it says in words, where it comes from, why it is stated this way."
         />
       </div>
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
+      {depth && <CollateralField depth={depth} disabled={disabled} />}
       <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || unready} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
@@ -491,31 +586,47 @@ export function AnotherForm({
   targets,
   disabled: short,
   signedOut,
+  requireGift = false,
   kept = null,
+  depth,
 }: {
   problem: { id: string; number: number };
   targets: AnotherTarget[];
   disabled: boolean;
   signedOut: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `anotherDraft`. */
   kept?: { challengeId: string; due: string; slug: string } | null;
+  /** The collateral to choose (issue #386); without it the market takes the usual one. */
+  depth?: DepthChoice;
 }) {
   const [index, setIndex] = useState(() => {
     const was = targets.findIndex((t) => t.challengeId === kept?.challengeId);
     return Math.max(0, was >= 0 ? was : targets.findIndex((t) => t.ready));
   });
   const target = targets[index] as AnotherTarget | undefined;
-  const [due, setDue] = useDefaultDue(kept?.due || null);
+  const [due, setDue] = useDefaultDue(kept?.due || null, target?.dues);
   // No custom URL any more (#171): the slug is always made from the statement and the due date.
   const slug = '';
-  const { busy, note, send } = useCreate();
+  const { busy, note, send } = useCreate(requireGift);
+  // Said before the button, not after it is refused (issue #388): a market is already due at exactly that time.
+  const taken = target !== undefined && due !== '' && dueIsTaken(due, target.dues);
   const disabled = !target?.ready || busy || short;
   const keep = () => target && saveDraft(anotherKey(problem.id), { challengeId: target.challengeId, due, slug });
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!target) return;
-    void send(buildAnotherMarket({ challengeId: target.challengeId, problemId: problem.id }, due, slug), false);
+    void send(
+      buildAnotherMarket(
+        { challengeId: target.challengeId, problemId: problem.id },
+        due,
+        slug,
+        undefined,
+        collateralToAsk(depth),
+      ),
+      false,
+    );
   }
 
   return (
@@ -553,7 +664,9 @@ export function AnotherForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
-      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled} busy={busy} />
+      {taken && <Note ok={false}>A market on this statement is already due at that time. Pick another due date.</Note>}
+      {depth && <CollateralField depth={depth} disabled={disabled} />}
+      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || taken} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>
     </form>
@@ -648,7 +761,7 @@ export function CreateIntro({ add }: { add: boolean }) {
   return (
     <>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {add ? 'Add Due Date' : 'Open a market'}
+        {add ? 'Add a due date' : 'Open a market'}
       </h1>
       {!add && (
         <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">

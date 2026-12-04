@@ -1,8 +1,14 @@
-const LINKS = [
-  { href: '/about', label: 'About' },
+import { REPOSITORY_URL } from '@/lib/links';
+import { aboutPath, statsPath } from '@/lib/nav';
+
+/** The footer's links, in order: the pages about the site, and the source on GitHub (#366). */
+export const FOOTER_LINKS = [
+  { href: aboutPath, label: 'About' },
   { href: '/terms', label: 'Terms' },
   { href: '/privacy', label: 'Privacy' },
   { href: '/docs', label: 'API' },
+  { href: statsPath, label: 'Site numbers' },
+  { href: REPOSITORY_URL, label: 'GitHub' },
 ] as const;
 
 /**
@@ -13,7 +19,7 @@ const LINKS = [
 export function Footer() {
   return (
     <footer className="mx-auto flex max-w-6xl justify-center gap-x-4 px-4 pt-4 pb-8 font-sans text-xs sm:px-6">
-      {LINKS.map((l) => (
+      {FOOTER_LINKS.map((l) => (
         <a key={l.href} href={l.href} className="text-faint hover:text-ink">
           {l.label}
         </a>

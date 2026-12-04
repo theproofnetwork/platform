@@ -2,16 +2,20 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import type { MarketJson, OutcomeLabel, PositionJson } from '@/components/market-types';
+import type { MarketJson, OutcomeLabel, PositionJson, QuoteJson } from '@/components/market-types';
+import { HelpMark } from '@/components/HelpMark';
 import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
-import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
+import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger, Tip } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
+import { makerUi, type MakerUi } from '@/lib/maker-ui';
 import { parseAmount } from '@/lib/money';
+import { redeemedBy } from '@/lib/redeem';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
+import { heldIn, RedeemNote } from './RedeemNote';
 
 /** The quick amounts under the amount: each adds to it. */
 export const QUICK_ADD = [10, 100, 500, 1000] as const;
@@ -52,6 +56,75 @@ export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string;
 }
 
 /**
+ * What the quote says besides the amount, before the order (#408): the fee (a buy pays it on top, a sell has it taken
+ * off: the amount above says which) and with it what a buy pays in all, with a "?" where the maker says what the fee
+ * does; and where the trade takes the price, for a maker whose price a trade moves.
+ */
+export function QuoteExtras({
+  quote,
+  mode,
+  side,
+  ui,
+  closesAll,
+}: {
+  quote: QuoteJson;
+  mode: 'buy' | 'sell';
+  side: OutcomeLabel;
+  ui: MakerUi;
+  /** Every share bought is closed against the other side at once: the cost line already says what is paid. */
+  closesAll: boolean;
+}) {
+  const fee = BigInt(quote.feeMicro ?? '0');
+  return (
+    <>
+      {fee > 0n && (
+        <>
+          <p className="mt-1 flex justify-between" data-testid="trade-fee">
+            <span>
+              Fee
+              {ui.feeTip && <HelpMark tip={ui.feeTip} label="About the fee" />}
+            </span>
+            <span className="font-mono">{money(fee)}</span>
+          </p>
+          {mode === 'buy' && !closesAll && (
+            <p className="flex justify-between" data-testid="trade-total">
+              <span>You pay in all</span>
+              <b className="font-mono text-[15px] text-ink">{money(BigInt(quote.costMicro) + fee)}</b>
+            </p>
+          )}
+        </>
+      )}
+      {ui.priceImpact && (
+        <p className="mt-1 flex justify-between" data-testid="price-impact">
+          <span>{side === 'yes' ? 'Yes' : 'No'} price</span>
+          <span className="font-mono">
+            {pct(quote.priceBefore, true)} → {pct(quote.priceAfter, true)}
+          </span>
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * The lines the market's maker adds besides the fee and the price (`MakerUi.tradeLines`): for the LMSR the market's
+ * collateral, with what it is on hover. A maker without such a line shows none. Of the market, not of the quote, so
+ * they are there before an amount is typed.
+ */
+export function TradeLines({ market, ui }: { market: Pick<MarketJson, 'collateralMicro' | 'b'>; ui: MakerUi }) {
+  return ui.tradeLines(market).map((line) => (
+    <p key={line.label} className="mt-1 flex justify-between" data-testid="trade-line">
+      <Tip content={line.tip}>
+        <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+          {line.label}
+        </span>
+      </Tip>
+      <span className="font-mono">{money(line.valueMicro, 0)}</span>
+    </p>
+  ));
+}
+
+/**
  * The trade box (#171), after Polymarket's: one market, Buy or Sell, Yes or No at their prices, an amount
  * with quick adds, and one Trade button. Buying stakes an amount and shows what it wins; selling sells
  * shares held. The market is the one picked on the page (a due date in the chart or in "Solved by"), or
@@ -71,6 +144,7 @@ export function TradeBox({
   onTimeline,
   problemTitle,
   shareUrl,
+  shareImage,
 }: {
   /** The problem's title and link, for the first-trade screen (#171). */
   problemTitle: string;
@@ -84,11 +158,19 @@ export function TradeBox({
   onFilled: () => void;
   /** Opens the timeline estimator; left out when there is only one market to estimate. */
   onTimeline?: () => void;
+  /** Its picture, for "Include image" there (#383): a path on this site, and its file's name without `.png`. */
+  shareImage?: { path: string; fileName: string };
 }) {
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
-  const [first, setFirst] = useState<{ side: OutcomeLabel; title: string; due: string; url: string } | null>(null);
+  const [first, setFirst] = useState<{
+    side: OutcomeLabel;
+    title: string;
+    due: string;
+    url: string;
+    image?: { path: string; fileName: string };
+  } | null>(null);
   const { send, busy, note } = useOrder(market.id, () => {
     setAmount('');
     onFilled();
@@ -110,6 +192,11 @@ export function TradeBox({
         : -value;
   const quote = useQuote(market.id, side, order !== null && order !== 0n ? order : null, market.outcomes);
   const cost = quote ? BigInt(quote.costMicro) : null;
+  // The fee comes with the quote, said before the order (#408): on top of a buy's cost, out of a sell's proceeds.
+  const fee = quote ? BigInt(quote.feeMicro ?? '0') : 0n;
+  const ui = makerUi(market.maker);
+  // The pairs this order closes, said before it (#218): the engine's rule on what the page shows the account holds.
+  const redeemPairs = quote && order !== null && signedIn ? redeemedBy(heldIn(positions, market.id), side, order) : 0n;
 
   function add(units: number) {
     const now = value !== null && value > 0n ? value : 0n;
@@ -123,7 +210,7 @@ export function TradeBox({
     const r = await send(side, order.toString(), quote.costMicro);
     if (r.ok && firstBuy) {
       markFirstTradeShown();
-      setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl });
+      setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl, image: shareImage });
     }
   }
 
@@ -262,15 +349,25 @@ export function TradeBox({
             ) : quote && cost !== null && order !== null ? (
               mode === 'buy' ? (
                 <p className="flex justify-between">
-                  <span>
-                    To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
-                  </span>
-                  <b className="font-mono text-[15px] text-up">{money(order)}</b>
+                  {order > redeemPairs ? (
+                    <>
+                      <span>
+                        To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
+                      </span>
+                      <b className="font-mono text-[15px] text-up">{money(order - redeemPairs)}</b>
+                    </>
+                  ) : (
+                    // Every share bought is closed against the other side at once: nothing is left to win.
+                    <>
+                      <span>You pay · avg {pct(Number(cost) / Number(order))}</span>
+                      <b className="font-mono text-[15px] text-ink">{money(cost + fee)}</b>
+                    </>
+                  )}
                 </p>
               ) : (
                 <p className="flex justify-between">
                   <span>You receive</span>
-                  <b className="font-mono text-[15px] text-ink">{money(-cost)}</b>
+                  <b className="font-mono text-[15px] text-ink">{money(-cost - fee)}</b>
                 </p>
               )
             ) : mode === 'sell' ? (
@@ -278,6 +375,11 @@ export function TradeBox({
                 You hold {sharesText(held, 2)} {side.toUpperCase()}.
               </p>
             ) : null}
+            {quote && order !== null && (
+              <QuoteExtras quote={quote} mode={mode} side={side} ui={ui} closesAll={order <= redeemPairs} />
+            )}
+            {redeemPairs > 0n && <RedeemNote pairsMicro={redeemPairs} side={side} mode={mode} />}
+            <TradeLines market={market} ui={ui} />
             {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
           </div>
 

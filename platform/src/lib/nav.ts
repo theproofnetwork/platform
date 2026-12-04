@@ -7,11 +7,17 @@ export const submitPickerPath = '/submit';
 export const portfolioPath = '/portfolio';
 export const accountPath = '/account';
 
+/** The page about the site: why prediction markets, and how rewards work (#235). */
+export const aboutPath = '/about';
+
+/** The site's numbers, every one for every period (#372): the page the bar at the top and the footer link to. */
+export const statsPath = '/stats';
+
 /**
  * The header bar's tabs (issue #77's mockup): Markets, Portfolio, Ranking,
- * Open and Submit. Portfolio only for a signed-in viewer (`signedIn`); the rest
- * for everyone. Open is `/create`, which explains opening a market and asks to
- * sign in when signed out (issue #72).
+ * Open and Submit, and About (#366, as the footer had it alone). Portfolio only
+ * for a signed-in viewer (`signedIn`); the rest for everyone. Open is `/create`,
+ * which explains opening a market and asks to sign in when signed out (issue #72).
  */
 export const NAV_LINKS = [
   { href: '/', label: 'Markets', title: 'Every market' },
@@ -19,6 +25,7 @@ export const NAV_LINKS = [
   { href: rankingPath, label: 'Ranking', title: 'Traders by realised profit' },
   { href: createPath, label: 'Open', title: 'Open a market' },
   { href: submitPickerPath, label: 'Submit', title: 'Submit a proof' },
+  { href: aboutPath, label: 'About', title: 'Why prediction markets, and how rewards work' },
 ] as const;
 
 /** The tabs a viewer sees. */

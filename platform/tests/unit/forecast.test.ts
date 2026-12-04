@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import {
-  betToPrice,
-  expectedGain,
-  expectedShiftDays,
-  forecast,
-  incoherent,
-  isotonic,
-  logit,
-  priceAfterSpend,
-} from '@/lib/forecast';
+import { expectedShiftDays, forecast, incoherent, isotonic } from '@/lib/forecast';
 import { costToTrade, prices } from '@/lib/lmsr';
+import { betToPrice, expectedGain, logit, priceAfterSpend } from '@/lib/lmsr-curve';
 
 const DAY = 86_400_000;
 
@@ -79,6 +71,31 @@ describe('I77-AC3: the expected solve date (𝔼) of a problem’s markets', () 
     const then = forecast([{ at: 10 * DAY, price: 0.5 }], 0);
     expect(expectedShiftDays(now, then)).toBe(5);
     expect(expectedShiftDays(now, null)).toBeNull();
+  });
+
+  it('F-386: weights each market by its b, so a price in a deeper market counts for more', () => {
+    // A dip: day 10 says 0.6, day 20 says 0.4. Equal b pools them to 0.5; with 3 : 1 the pool is (3·0.6 + 0.4) / 4.
+    const dip = (a: number | undefined, b: number | undefined) => [
+      { at: 10 * DAY, price: 0.6, weight: a },
+      { at: 20 * DAY, price: 0.4, weight: b },
+    ];
+    expect(forecast(dip(undefined, undefined), 0)!.curve.map((p) => p.price)).toEqual([0.5, 0.5]);
+    expect(forecast(dip(144, 144), 0)!.curve.map((p) => p.price)).toEqual([0.5, 0.5]);
+    expect(forecast(dip(432, 144), 0)!.curve[0].price).toBeCloseTo(0.55, 12);
+    expect(forecast(dip(144, 432), 0)!.curve[0].price).toBeCloseTo(0.45, 12);
+    // Only the ratio counts, and a weight that is not a positive number is read as 1.
+    expect(forecast(dip(3, 1), 0)!.curve[0].price).toBeCloseTo(0.55, 12);
+    expect(forecast(dip(0, NaN), 0)!.curve[0].price).toBe(0.5);
+    // A market that already rises with its due date is not pooled, whatever its weight.
+    const rising = forecast(
+      [
+        { at: 10 * DAY, price: 0.2, weight: 1000 },
+        { at: 20 * DAY, price: 0.6, weight: 1 },
+      ],
+      0,
+    )!;
+    expect(rising.curve.map((p) => p.price)).toEqual([0.2, 0.6]);
+    expect(rising.monotone).toBe(true);
   });
 
   it('isotonic regression is the identity on sorted input and preserves the mean', () => {

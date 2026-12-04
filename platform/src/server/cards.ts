@@ -1,5 +1,6 @@
 import { cardVerifier, CHANGE_WINDOW_MS, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
+import { weightOf } from '@/lib/maker-ui';
 import { marketsOfProblems, priceHistories, pricesAt, type MarketView } from './views';
 
 /** Points in a card's price history. */
@@ -32,6 +33,8 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
           status: m.status,
           resolvedOutcome: m.resolvedOutcome,
           yes,
+          maker: m.maker,
+          b: m.b,
           yesDayAgo: m.status === 'resolved' ? null : (dayAgo.get(m.id) ?? null),
           volumeMicro: m.volumeMicro.toString(),
           history: (histories.get(m.id) ?? []).map((p) => ({ at: p.at.toISOString(), yes: p.yes })),
@@ -61,11 +64,11 @@ export async function problemForecast(problemId: string, now = new Date()) {
   const yesOf = (m: MarketView) => m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
   const at = (m: MarketView) => m.dueAt.getTime();
   const f = forecast(
-    open.map((m) => ({ at: at(m), price: yesOf(m) })),
+    open.map((m) => ({ at: at(m), price: yesOf(m), weight: weightOf(m) })),
     now.getTime(),
   );
   const before = forecast(
-    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m) })),
+    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m), weight: weightOf(m) })),
     now.getTime() - CHANGE_WINDOW_MS,
   );
   return {

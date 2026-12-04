@@ -9,6 +9,7 @@
  * fills the box: nothing is placed until the person presses Bet.
  */
 import type { MarketJson, PositionJson } from '@/components/market-types';
+import { curveOf } from './maker-ui';
 import { MARKET_SLUG } from './paths';
 import { parseAmount, stagedShares, type Stage } from './staging';
 
@@ -96,7 +97,7 @@ function holdsFor(
   positions: Pick<PositionJson, 'marketId' | 'outcome' | 'sharesMicro'>[],
 ): boolean {
   const p = m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
-  const shares = stagedShares(p, m.b, { side, amountMicro });
+  const shares = stagedShares(p, curveOf(m), { side, amountMicro });
   if (shares === null) return false;
   const held = BigInt(positions.find((x) => x.marketId === m.id && x.outcome === side)?.sharesMicro ?? '0');
   return BigInt(Math.ceil(-shares)) <= held;

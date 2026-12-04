@@ -25,10 +25,11 @@ import { indexSearchDocuments } from '@/server/search-index';
  */
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
+  comments as commentRows,
   invites,
   marketMails,
   markets,
@@ -51,15 +52,18 @@ import { modulePath } from '@/lib/statement';
 import { TERMS_VERSION } from '@/lib/terms';
 import { acceptTerms, createAccount, setPlatformAccount } from '@/server/accounts';
 import { banAccount } from '@/server/bans';
+import { completeDeletion } from '@/server/deletion';
+import { changeHandle } from '@/server/handles';
 import { recordParticipants } from '@/server/participants';
+import { setProfileLinks } from '@/server/profile-links';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { setDeprecated } from '@/server/verifier-deprecation';
-import { postComment, react, removeComment } from '@/server/comments';
+import { postComment, react, removeComment, vote } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
-import { createMarket, trade } from '@/server/engine';
+import { createMarket, marketCollateralMicro, trade, treasuryAccount } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
@@ -69,6 +73,7 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
+import { updateSettings } from '@/server/settings';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -107,6 +112,17 @@ function shuffle<T>(items: readonly T[]): T[] {
 const sha1 = (s: string) => createHash('sha1').update(s).digest('hex');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
+/**
+ * The repository the made-up challenges say they come from, at a commit of it that exists (#227). It used to be
+ * theproofnetwork/challenges, which is gone: every link of a seeded market's contract to the original gave 404. Now
+ * the repository and commit links open. The seed's Lean modules are made up and exist only in the fake copy, so a
+ * link to one of their files on GitHub still has nothing to show.
+ */
+const CHALLENGE_REPO = {
+  repoUrl: 'https://github.com/theproofnetwork/open-problems',
+  commit: '70106dca090caede45d8753e4d14261b0efa149a',
+};
+
 // -- the data ------------------------------------------------------------------
 
 const PEOPLE = [
@@ -134,12 +150,24 @@ interface ChallengeSeed {
   yesLean: number;
   /**
    * A real repository and commit, so the market page can show the statement's
-   * Lean source. Without it, a placeholder commit that doesn't exist.
+   * Lean source. Without it, the made-up repository (`CHALLENGE_REPO`).
    */
   git?: { repoUrl: string; commit: string };
   /** Without `git`: the module's Lean file, kept by the fake snapshot, so the statement shows and is searchable. */
   lean?: string;
 }
+
+/** A module of the fake repository that no challenge names: the definitions the Collatz statement imports (#227). */
+const COLLATZ_DEFS = {
+  module: 'Challenges.CollatzDefs',
+  lean: `namespace Challenges.CollatzDefs
+
+/-- One step of the Collatz map: halve an even number, send an odd \`n\` to \`3n + 1\`. -/
+def step (n : ℕ) : ℕ := if n % 2 = 0 then n / 2 else 3 * n + 1
+
+end Challenges.CollatzDefs
+`,
+};
 
 const CHALLENGES: ChallengeSeed[] = [
   {
@@ -150,10 +178,14 @@ const CHALLENGES: ChallengeSeed[] = [
     module: 'Challenges.Collatz',
     theorem: 'Challenges.Collatz.collatz',
     yesLean: 0.25,
-    lean: `namespace Challenges.Collatz
+    // Imports its own definitions, as the Prove2Me entries of open-problems do: the statement box links
+    // `Challenges.CollatzDefs`, a file of the copy (`COLLATZ_DEFS`), and leaves `Mathlib.Tactic` plain (#227).
+    lean: `import Mathlib.Tactic
+import Challenges.CollatzDefs
 
-/-- One step of the Collatz map: halve an even number, send an odd \`n\` to \`3n + 1\`. -/
-def step (n : ℕ) : ℕ := if n % 2 = 0 then n / 2 else 3 * n + 1
+namespace Challenges.Collatz
+
+open Challenges.CollatzDefs
 
 /-- Every positive number reaches 1 when the Collatz map is iterated. -/
 theorem collatz (n : ℕ) (hn : 1 ≤ n) : ∃ k, step^[k] n = 1 := sorry
@@ -299,7 +331,7 @@ async function reset() {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
-      events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_votes, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       invites, apikey, session, account, verification, "user"
     restart identity cascade
@@ -342,6 +374,20 @@ async function seedDevAccounts() {
     db,
   );
   await db.update(accounts).set({ proLayout: true }).where(eq(accounts.id, pro.id));
+  // One link of each site on the dev account's profile, shown as not verified (#371).
+  await setProfileLinks(
+    dev.id,
+    {
+      github: 'octocat',
+      orcid: '0000-0002-1825-0097',
+      x: 'dev_example',
+      bluesky: 'dev.bsky.social',
+      mastodon: 'dev@mastodon.social',
+      linkedin: 'dev-example',
+      website: 'https://example.org/dev',
+    },
+    db,
+  );
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };
@@ -368,7 +414,8 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     locator: {
       git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
       folder: 'src',
-      image: `ghcr.io/theproofnetwork/lean-verifier@sha256:${sha256(`image:${commit}`)}`,
+      // The name of the real image (`lean-build`, as PRODUCTION.md registers it), with a made-up digest (#227).
+      image: `ghcr.io/theproofnetwork/lean-build@sha256:${sha256(`image:${commit}`)}`,
     },
     manifest: standIn,
     createdBy: admin.id,
@@ -411,8 +458,8 @@ async function seedChallenges(creators: Account[], verifierId: string) {
         verifierId,
         locator: {
           git: {
-            repoUrl: seed.git?.repoUrl ?? 'https://github.com/theproofnetwork/challenges',
-            commit: seed.git?.commit ?? sha1(`challenge:${seed.slug}`),
+            repoUrl: seed.git?.repoUrl ?? CHALLENGE_REPO.repoUrl,
+            commit: seed.git?.commit ?? CHALLENGE_REPO.commit,
           },
           params: { module: seed.module, theorem: seed.theorem },
         },
@@ -529,6 +576,8 @@ async function seedMarkets(
         creatorId: pick(creators).id,
         dueAt: new Date(now + days * DAY),
         slug: closedSlug,
+        // One deeper market, for the Depth line and the forecast's weights to differ (issue #386).
+        collateralMicro: slug === 'collatz' && days === 3 * 365 ? unitsToMicro(300) : undefined,
         // A market already past its due date was opened before it.
         now: due ? new Date(now + (days - 60) * DAY) : undefined,
       },
@@ -577,6 +626,55 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
         // Out of credits, for instance: skip it, as a real trader would.
       }
     }
+  }
+  return count;
+}
+
+/**
+ * The trade fee and the creator's share of it (issue #408): set as an admin does, so that the change is in the event log,
+ * a market opened under them (it keeps the share), and a few trades in it, so the fee is on its orders and in its pot and
+ * the trade box quotes it. A step of its own, after the others, so every market before it is what it was without fees.
+ * No random draws.
+ */
+async function seedFees(
+  challenges: Awaited<ReturnType<typeof seedChallenges>>,
+  verifier: Verifier,
+  admin: Account,
+  traders: Account[],
+) {
+  await updateSettings({ tradeFeeBps: 100, creatorFeeShareBps: 2500 }, admin, db);
+  const { challenge } = challenges.get('collatz')!;
+  const created = await createMarket(
+    {
+      challengeId: challenge.id,
+      verifierId: verifier.id,
+      creatorId: traders[0].id,
+      dueAt: new Date(Date.now() + 400 * DAY),
+      collateralMicro: unitsToMicro(200),
+    },
+    db,
+  );
+  const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+  const yes = rows.find((o) => o.label === 'yes')!.id;
+  const no = rows.find((o) => o.label === 'no')!.id;
+  const plan: Array<[outcomeId: string, units: number]> = [
+    [yes, 20],
+    [no, 8],
+    [yes, 35],
+    [yes, -10],
+  ];
+  let count = 0;
+  for (const [i, [outcomeId, units]] of plan.entries()) {
+    await trade(
+      traders[1 + (i % 3)].id,
+      created.marketId,
+      outcomeId,
+      unitsToMicro(units),
+      unitsToMicro(1000),
+      null,
+      db,
+    );
+    count++;
   }
   return count;
 }
@@ -643,6 +741,9 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
   for (const market of [...live.slice(0, 2), ...closing.slice(0, 1)]) {
     await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
   }
+  // Four NO against the first market's 10 YES (#218): four pairs are redeemed in the order, at 1 each, so the dev
+  // trader's position is 6 YES and the ledger has a `redeem` pair. No random draws.
+  await trade(dev.id, live[0].id, live[0].noId, unitsToMicro(4), unitsToMicro(1000), null, db, 'web');
   const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
   for (const market of followed) await follow(dev.id, market.problemId, db);
   let count = followed.length;
@@ -815,6 +916,35 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
 }
 
 /**
+ * Votes on comments (#365), through `vote` as the API takes them, without a random draw (so it can come last, after
+ * the random steps): most comments are liked by one to four traders, every fifth is split two against two, and every
+ * thirteenth is voted down by seven, far enough (below -5) to start folded on the problem's page. Never on a
+ * removed comment, or the author's own.
+ */
+async function seedVotes(traders: Account[]) {
+  const rows = await db
+    .select({ id: commentRows.id, accountId: commentRows.accountId })
+    .from(commentRows)
+    .where(isNull(commentRows.removedAt))
+    .orderBy(asc(commentRows.createdAt), asc(commentRows.id));
+  let count = 0;
+  for (const [i, c] of rows.entries()) {
+    const others = traders.filter((t) => t.id !== c.accountId);
+    // Round the table from a different trader each time, so the votes spread.
+    const ring = [...others.slice(i % others.length), ...others.slice(0, i % others.length)];
+    const folded = i % 13 === 5;
+    const split = !folded && i % 5 === 2;
+    const downs = folded ? 7 : split ? 2 : 0;
+    const ups = folded ? 0 : split ? 2 : 1 + (i % 4);
+    for (const [j, voter] of ring.slice(0, ups + downs).entries()) {
+      await vote({ commentId: c.id, accountId: voter.id, value: j < downs ? -1 : 1 }, db);
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
  * Winnings to send (issue #70): only earned money can be sent, and every seeded
  * trader still has most of their money in open positions. So the two test
  * accounts each buy YES in a market that one of `seedSubmissions`' passing
@@ -880,6 +1010,37 @@ async function pastTransfer(from: Account, to: Account, amountMicro: bigint, not
  * marked as from a banned account, and its market shows "creator banned".
  */
 /**
+ * Institutions (#362): the made-up traders and the crowd are from three made-up institutions (about one in six from
+ * none, and one in nine of the rest hides theirs, #370), so `/institutions`, an institution's page and the comparison
+ * have something to show: the hiding ones are counted in the totals and left out of the lists of traders. Done after
+ * the mail the resolutions queued was dropped, and with their mail off: none of them is a person.
+ */
+const SEED_INSTITUTIONS = ['Example University', 'Sample Institute of Technology', 'Demo College'] as const;
+
+async function seedInstitutions() {
+  const rows = await db
+    .select()
+    .from(accounts)
+    .where(sql`not is_bot and not is_house and not is_platform and not is_admin and user_id is null`)
+    .orderBy(accounts.createdAt, accounts.handle);
+  let n = 0;
+  for (const [i, a] of rows.entries()) {
+    if (i % 6 === 5) continue;
+    await db
+      .update(accounts)
+      .set({
+        institution: SEED_INSTITUTIONS[i % SEED_INSTITUTIONS.length],
+        showInstitution: i % 9 !== 4,
+        mentionMailOptIn: false,
+        marketMailOptIn: false,
+      })
+      .where(eq(accounts.id, a.id));
+    n++;
+  }
+  return n;
+}
+
+/**
  * Invites (issue #276): the admin let in one address off the institution list, still open, and revoked another.
  * Inserted as `server/invites.ts` would write them, without mailing anyone.
  */
@@ -902,6 +1063,32 @@ async function seedInvites(admin: Account) {
       revokedBy: admin.id,
     },
   ]);
+}
+
+/**
+ * A seeded person who changed their handle (#360), to see it work: a comment that mentioned the old one is written
+ * first, then `people[1]` takes `<handle>-2`. Their old profile, `/u/<old>`, leads to the new one, the mention still
+ * links to them, and the old handle is kept for them for 90 days. No random draws, so the data before it stays as it was.
+ */
+async function seedRename(open: SeededMarket[], people: Account[]) {
+  const [writer, renamed] = [people[0], people[1]];
+  await postComment(
+    { problemId: open[0].problemId, accountId: writer.id, body: `@${renamed.handle} had the same idea, I think.` },
+    db,
+  );
+  await changeHandle(renamed, `${renamed.handle}-2`.slice(0, 30), db);
+}
+
+/**
+ * A seeded person who deleted their account (#360), to see a tombstone: they wrote a comment, asked to delete, and the
+ * 7 days are over (`force`). Their cash stays on the account, frozen; the comment shows "Deleted user", `/u/<handle>`
+ * says it was deleted, and they are not on the ranking.
+ */
+async function seedDeleted(open: SeededMarket[]) {
+  const leaver = await createAccount({ handle: 'leaving-lee', displayName: 'Leaving Lee' }, db);
+  await postComment({ problemId: open[0].problemId, accountId: leaver.id, body: 'I am going to stop here.' }, db);
+  await db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, leaver.id));
+  await completeDeletion(leaver.id, db, new Date(), { force: true });
 }
 
 async function seedBan(open: SeededMarket[], admin: Account, trader: Account) {
@@ -1106,7 +1293,7 @@ async function seedLinks(all: SeededMarket[], verifier: Verifier, people: Accoun
         slug: seed.slug,
         verifierId: verifier.id,
         locator: {
-          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          git: CHALLENGE_REPO,
           params: { module: seed.module, theorem: seed.theorem },
         },
         createdBy: pick(people).id,
@@ -1226,6 +1413,37 @@ theorem r55 : SimpleGraph.ramseyNumber 5 5 = 43 := sorry
 end Challenges.Ramsey
 `,
   },
+  // Problems with prize money someone else offers (`lib/prizes.ts`): the problem itself, and a variant of one.
+  prize: {
+    slug: 'p-ne-np',
+    title: 'P ≠ NP',
+    description:
+      'There is a language decidable in nondeterministic polynomial time but not in deterministic polynomial time.',
+    module: 'FormalConjectures.Millennium.PvsNP',
+    theorem: 'ComplexityTheory.P_ne_NP',
+    lean: `namespace ComplexityTheory
+
+/-- The classes P and NP differ. -/
+theorem P_ne_NP : P ≠ NP := sorry
+
+end ComplexityTheory
+`,
+  },
+  prizeVariant: {
+    slug: 'erdos-142-lower',
+    title: 'Erdős Problem 142 (variant lower)',
+    description:
+      'A lower bound for $r_k(N)$, the size of the largest subset of $[1, N]$ with no $k$-term arithmetic progression.',
+    module: 'FormalConjectures.ErdosProblems.Erdos142',
+    theorem: 'Erdos142.erdos_142.variants.lower',
+    lean: `namespace Erdos142
+
+/-- A lower bound on sets without long arithmetic progressions. -/
+theorem erdos_142.variants.lower : True := sorry
+
+end Erdos142
+`,
+  },
 };
 
 /** Lots of tags, to overflow the tag row (MAX_TAGS). */
@@ -1279,7 +1497,7 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
         .orderBy(desc(accounts.balanceMicro))
         .limit(1)
     )[0].id;
-  const make = async (seed: (typeof VARIETY)[keyof typeof VARIETY], on: Verifier, dueInDays: number[]) => {
+  const make = async (seed: (typeof VARIETY)[keyof typeof VARIETY], on: Verifier, dueInDays: number[], by?: string) => {
     const { challenge } = await createChallenge(
       {
         title: seed.title,
@@ -1287,10 +1505,10 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
         slug: seed.slug,
         verifierId: on.id,
         locator: {
-          git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
+          git: CHALLENGE_REPO,
           params: { module: seed.module, theorem: seed.theorem },
         },
-        createdBy: pick(people).id,
+        createdBy: by ?? pick(people).id,
       },
       db,
     );
@@ -1366,6 +1584,9 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
     },
     db,
   );
+  // Prize problems, made by the admin with no trades: no random draw, so the steps after see the same numbers.
+  await make(VARIETY.prize, verifier, [10 * 365], admin.id);
+  await make(VARIETY.prizeVariant, verifier, [5 * 365], admin.id);
   return Object.keys(VARIETY).length;
 }
 
@@ -1593,7 +1814,7 @@ async function main() {
 
   // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run). The
   // made-up challenges' Lean files are kept by the snapshot, so their statements are searchable.
-  const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY)].filter(
+  const files = [...CHALLENGES, ...Object.values(LINKED), ...Object.values(VARIETY), COLLATZ_DEFS].filter(
     (c) => c.lean !== undefined,
   );
   // The challenges' repository as a fetch node would count it (#78): "view full source" says its lines, not the
@@ -1603,14 +1824,10 @@ async function main() {
   const spec = process.env.SNAPSHOT_STORE;
   const copies = !!spec && spec !== 'queue';
   const repoFiles = Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]));
-  const readme = copies ? [fakeReadme({ repoUrl: 'https://github.com/theproofnetwork/challenges', commit: '' })] : [];
+  const readme = copies ? [fakeReadme({ ...CHALLENGE_REPO, commit: '' })] : [];
   const repoLines = [...Object.values(repoFiles), ...readme].reduce((n, text) => n + countedLines(text), 0);
   setSnapshotter(
-    fakeSnapshotter(
-      repoFiles,
-      { 'https://github.com/theproofnetwork/challenges': repoLines },
-      copies ? storeFromSpec(spec) : undefined,
-    ),
+    fakeSnapshotter(repoFiles, { [CHALLENGE_REPO.repoUrl]: repoLines }, copies ? storeFromSpec(spec) : undefined),
   );
   const dev = await seedDevAccounts();
   const { people, bots, traders } = await seedAccounts();
@@ -1637,6 +1854,7 @@ async function main() {
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
   await seedBan(open, dev.admin, dev.dev);
+  const votes = await seedVotes(traders);
   await seedInvites(dev.admin);
   await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
@@ -1647,6 +1865,17 @@ async function main() {
   const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
+  const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
+  // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
+  const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
+  const giftCollateral = marketCollateralMicro();
+  if (giftFunder.balanceMicro >= giftCollateral) {
+    await pastTransfer(giftFunder, await treasuryAccount(db), giftCollateral, 'Demo gift market collateral');
+  }
+  await db.update(accounts).set({ freeMarketCreations: 1 }).where(eq(accounts.id, dev.dev.id));
+  // Last, after everything that sends to a handle: one person has changed theirs (#360).
+  await seedRename(open, people);
+  await seedDeleted(open);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
@@ -1656,13 +1885,14 @@ async function main() {
   // The resolutions above queued mail to their holders and followers (issue #94): these are made-up
   // people, so none of it is sent.
   await db.delete(marketMails);
+  const fromInstitutions = await seedInstitutions();
 
   const [resolved] = await db
     .select({ n: sql<number>`count(*)::int`, no: sql<number>`count(*) filter (where ${outcomes.label} = 'no')::int` })
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

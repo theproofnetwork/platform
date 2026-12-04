@@ -29,6 +29,10 @@ export type EventKind =
   | 'account.created'
   | 'account.platform'
   | 'account.platform_handle_freed'
+  | 'account.handle_changed'
+  | 'account.deletion_requested'
+  | 'account.deletion_cancelled'
+  | 'account.deleted'
   | 'account.admin'
   | 'account.admin_revoked'
   | 'account.banned'
@@ -50,7 +54,8 @@ export type EventKind =
   | 'terms.accepted'
   | 'invite.created'
   | 'invite.revoked'
-  | 'invite.used';
+  | 'invite.used'
+  | 'settings.changed';
 
 export function log(kind: EventKind, refs: { accountId?: string | null; marketId?: string | null } = {}): void {
   const pool = getPool();

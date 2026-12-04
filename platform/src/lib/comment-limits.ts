@@ -12,10 +12,13 @@ export const REPLY_PAGE = 20;
 
 /**
  * The orders of a market's discussion (issue #18): its top-level comments
- * newest first (the default), oldest first, or those with the most direct
- * replies first. Replies under a comment are always oldest first.
+ * newest first (the default), oldest first, those with the most direct
+ * replies first, "relevant" (issue #77) or "top": the highest score first
+ * (#365). The replies under a comment follow the same order inside their
+ * parent, at every level (#197, #365); `GET /comments/{id}/replies` without a
+ * `sort` is oldest first, as it always was.
  */
-export const COMMENT_SORTS = ['new', 'old', 'replies', 'relevant'] as const;
+export const COMMENT_SORTS = ['new', 'old', 'replies', 'relevant', 'top'] as const;
 
 /**
  * "Relevant" (issue #77): reactions and replies, decaying with age, as

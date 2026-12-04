@@ -1,0 +1,1 @@
+ALTER TABLE "pending_markets" ADD COLUMN "collateral_micro" bigint;

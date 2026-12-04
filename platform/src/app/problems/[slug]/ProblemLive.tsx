@@ -1,6 +1,5 @@
 'use client';
 
-import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
 import { isPending, MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
@@ -17,6 +16,7 @@ import { VerifierCard } from '@/components/cards/VerifierMark';
 import { Markdown } from '@/components/Markdown';
 import { PositionsTable } from '@/components/PositionsTable';
 import { PriceChart } from '@/components/PriceChart';
+import { axisStart } from '@/lib/chart-measure';
 import { RangeBrush } from '@/components/RangeBrush';
 import { ShareDialog } from '@/components/ShareDialog';
 import { shortId } from '@/lib/problem-numbers';
@@ -48,10 +48,12 @@ import {
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
+import { weightOf } from '@/lib/maker-ui';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
+import { AgentWorkButton } from './AgentWorkButton';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
@@ -59,9 +61,13 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
+import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
+import { Prize } from './Prize';
+import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
@@ -230,6 +236,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   }, [problemId, initial.viewer.signedIn]);
 
   const markets = problem.markets;
+  // Prize money someone else offers for it (lefttosolve.com/prizes), by its challenges' statements.
+  const prize = useMemo(() => problemPrize(markets.map((m) => m.challenge)), [markets]);
   const picked = pickedMarket(markets, selectedId);
   const market = picked ?? leadMarket(markets);
   const live = markets.some((m) => !ended(m));
@@ -340,7 +348,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <TitleText title={problem.title} />
           </h1>
         </div>
-        <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
+        <div className="flex flex-wrap items-center gap-2 pt-6 max-sm:pt-0">
           <ShareDialog
             url={problem.shareUrl}
             text={plainTitle(problem.question)}
@@ -360,6 +368,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             count={problem.followerCount}
           />
+          {/* A prompt for the viewer's AI agent to work on this problem (#367). */}
+          <AgentWorkButton number={problem.number} open={anyOpen} signedIn={viewer.signedIn} />
           {/* Only once more than ten have traded: a small count says little and looks empty. */}
           {problem.traderCount > 10 && (
             <Tip content={`${problem.traderCount} traders have traded on it`}>
@@ -433,6 +443,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <Statement
               statement={statement}
               explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+              fileHref={(path) => challengeExplorerPath(problem, markets, market.challenge.id, path)}
             />
           ) : (
             market.challenge.locator.git && (
@@ -466,6 +477,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         {pro ? (
           // The pro layout's side column: the details only; the charts and the widget span the page below.
           <aside className="flex flex-col gap-4 max-lg:mt-6 max-lg:flex-row max-lg:flex-wrap lg:pt-1">
+            {prize && <Prize prize={prize} className="max-lg:min-w-60 max-lg:flex-1" />}
             <div className="max-lg:min-w-60 max-lg:flex-1">
               <Meta problem={problem} />
             </div>
@@ -477,6 +489,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <aside className="max-lg:mt-8">
             {/* The trade box stays in view beside the description, charts and statement (#171). */}
             <div className="flex flex-col gap-5 lg:sticky lg:top-4">
+              {prize && <Prize prize={prize} />}
               {several && (
                 <SolvedBy
                   markets={markets}
@@ -500,6 +513,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   onTimeline={() => setTimeline(true)}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
+                  shareImage={{
+                    path: `/problems/${problem.number}/image`,
+                    fileName: `qedmarket-${shortId(problem.number)}`,
+                  }}
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
@@ -608,6 +625,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         version={version}
         // In the pro layout the trades are a tab beside the charts instead (#211).
         activity={pro ? undefined : activity}
+        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
+        holders={<Holders market={market} several={several} />}
       />
     </>
   );
@@ -708,7 +727,8 @@ function DataSection({
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
   const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
   const times = points.map((p) => Date.parse(p.at));
-  const start = times[0] ?? now;
+  // The earliest market creation of the problem, for the chart's axis and the slider under it (#387).
+  const start = axisStart(markets, now);
   const end = Math.max(now, times[times.length - 1] ?? now);
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   const range: [number, number] = zoom ?? [start, end];
@@ -727,7 +747,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m) })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m) })),
     now,
   );
 
@@ -789,6 +809,7 @@ function DataSection({
                 strong={several && focusIndex >= 0 ? focusIndex : null}
                 colors={markets.map((m) => colorOf(m.id))}
                 linear={linear}
+                from={range[0]}
                 onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
                 onPickLine={several ? (i) => markets[i] && onPick(markets[i].id) : undefined}
                 legend={false}
@@ -1141,43 +1162,6 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
       )}
     </>
   );
-}
-
-/** The "Solved by" card for a market: its question, dates, liquidity and trading. */
-function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; color: string }) {
-  return (
-    <>
-      <p className="flex items-baseline gap-2 font-serif text-[15px] leading-snug text-ink">
-        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
-        <TitleText title={m.question} />
-      </p>
-      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        <dt className="text-muted">created</dt>
-        <dd className="font-mono">{exactTime(m.createdAt)}</dd>
-        <dt className="text-muted">due</dt>
-        <dd className="font-mono">{exactTime(m.dueAt)}</dd>
-        <dt className="text-muted">liquidity b</dt>
-        <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
-        <dt className="text-muted">collateral</dt>
-        <dd className="font-mono">{money(m.collateralMicro, 0)}</dd>
-        <dt className="text-muted">trades</dt>
-        <dd className="font-mono">{m.orderCount}</dd>
-        <dt className="text-muted">volume</dt>
-        <dd className="font-mono">{money(m.volumeMicro, 0)}</dd>
-      </dl>
-      <p className="mt-2 text-xs text-muted">{picked ? 'Click to unpick it.' : 'Click to trade it in the widget.'}</p>
-    </>
-  );
-}
-
-/** The same, read out to a screen reader. */
-function marketDetails(m: MarketJson, picked: boolean): string {
-  return [
-    m.question,
-    `Created ${exactTime(m.createdAt)}, due ${exactTime(m.dueAt)}.`,
-    `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
-    picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
-  ].join('\n');
 }
 
 /** It trades no more and its tape is final. */

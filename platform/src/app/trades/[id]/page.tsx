@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { yesOf } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Fine, KeyValue, Panel } from '@/components/ui';
 import { clock, day, money, pct, shares } from '@/lib/format';
@@ -52,9 +53,10 @@ export default async function TradePage({ params }: Params) {
           </span>
         </KeyValue>
         <KeyValue label={sell ? 'Paid out' : 'Cost'}>{money(abs(trade.costMicro))}</KeyValue>
-        <KeyValue label={`${trade.outcome.toUpperCase()} price`}>
+        {/* The YES price, as the tape and the chart show it, whichever outcome was traded (#384). */}
+        <KeyValue label="YES price">
           <span>
-            <span className="text-muted">{pct(trade.priceBefore, true)} →</span> {pct(trade.priceAfter, true)}
+            <span className="text-muted">{pct(yesOf(trade, false), true)} →</span> {pct(yesOf(trade, true), true)}
           </span>
         </KeyValue>
         <KeyValue label="Time (UTC)">

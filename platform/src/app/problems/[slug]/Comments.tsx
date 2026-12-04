@@ -44,7 +44,10 @@ import {
   type CommentSort,
 } from '@/lib/comment-limits';
 import { byOrder } from '@/lib/comment-order';
+import { isOpen, withOpen, type Folds } from '@/lib/comment-fold';
+import { scoreText, startsFolded, type CommentVote } from '@/lib/comment-votes';
 import { Reactions, type ReactionsJson } from './Reactions';
+import { Votes } from './Votes';
 import { ago, shares } from '@/lib/format';
 import { commentAnchor, commentPath } from '@/lib/paths';
 import { refetchPages } from '@/lib/refetch-pages';
@@ -62,6 +65,10 @@ export interface CommentJson {
   agent: boolean;
   mentions: string[];
   reactions: ReactionsJson;
+  /** Up votes minus down votes (#365); 0 on a removed comment. */
+  score: number;
+  /** The viewer's own vote: 1, -1, or 0 for none. */
+  myVote: CommentVote;
   /** Removed by an admin (#314): a stub kept for its replies, with an empty body. */
   removed: boolean;
   author: {
@@ -103,13 +110,14 @@ const HUMANS_KEY = 'comments.humans';
 /** The discussion's orders (`COMMENT_SORTS`), as its menu names them. */
 const SORT_LABELS: Record<CommentSort, string> = {
   relevant: 'Relevant',
+  top: 'Top',
   new: 'Newest',
   old: 'Oldest',
   replies: 'Most replies',
 };
 
 /** The menu's order: the default first (issue #77). */
-const SORT_MENU: CommentSort[] = ['relevant', 'new', 'old', 'replies'];
+const SORT_MENU: CommentSort[] = ['relevant', 'top', 'new', 'old', 'replies'];
 
 async function errorText(res: Response, fallback: string): Promise<string> {
   const e = await res.json().catch(() => null);
@@ -142,9 +150,12 @@ export function Comments({
   viewer,
   version,
   activity,
+  holders,
 }: {
   /** Every trade, shown in the Activity tab beside Discussion (#171). */
   activity?: React.ReactNode;
+  /** Who holds the market in focus, in the Holders tab after Activity (#217). */
+  holders?: React.ReactNode;
   problemId: string;
   initial: CommentListJson;
   linked?: CommentThreadJson | null;
@@ -157,7 +168,7 @@ export function Comments({
   const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
-  const [view, setView] = useState<'discussion' | 'activity'>('discussion');
+  const [view, setView] = useState<'discussion' | 'activity' | 'holders'>('discussion');
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
@@ -193,6 +204,9 @@ export function Comments({
   const [posted, setPosted] = useState<Set<string>>(new Set());
   // Comments an admin removed here (#314): shown removed at once, until the next poll leaves them out.
   const [removedHere, setRemovedHere] = useState<Set<string>>(new Set());
+  // The comments a person folded or showed by hand (#365), each with its own flag: kept here, not in the comment,
+  // so a poll, a re-sort or another page of replies never loses it.
+  const [folds, setFolds] = useState<Folds>(() => new Map());
   const [loadingMore, setLoadingMore] = useState(false);
   const listUrl = useCallback(
     (order: CommentSort, people: boolean, cursor?: string) =>
@@ -311,7 +325,7 @@ export function Comments({
   for (const c of known.values()) {
     if (c.parentId) children.set(c.parentId, [...(children.get(c.parentId) ?? []), c]);
   }
-  // Replies in the order the discussion is sorted by, at every level (#78), as the server orders the top level.
+  // Replies in the order the discussion is sorted by, at every level (#78, #197), as the server orders them.
   for (const list of children.values()) list.sort(byOrder(sort));
   const add = (cs: CommentJson[]) =>
     setExtra((m) => {
@@ -333,6 +347,7 @@ export function Comments({
     you,
     handles,
     children: (id) => children.get(id) ?? [],
+    order: () => shown.current,
     loaded: add,
     posted: (c) => {
       setPosted((xs) => new Set(xs).add(c.id));
@@ -341,6 +356,8 @@ export function Comments({
     isPosted: (id) => posted.has(id),
     isAdmin: viewer.isAdmin === true,
     wasRemoved: (id) => removedHere.has(id),
+    folds,
+    fold: (id, open) => setFolds((f) => withOpen(f, id, open)),
     removed: (id) => {
       setRemovedHere((xs) => new Set(xs).add(id));
       void refresh();
@@ -352,8 +369,8 @@ export function Comments({
       id="discussion"
       value={view}
       onValueChange={(v) => {
-        setView(v as 'discussion' | 'activity');
-        track('problem_tab', { tab: v as 'discussion' | 'activity' });
+        setView(v as 'discussion' | 'activity' | 'holders');
+        track('problem_tab', { tab: v as 'discussion' | 'activity' | 'holders' });
       }}
       className="mt-12"
       asChild
@@ -361,13 +378,18 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion or activity" className="gap-5">
+          <TabsList aria-label="Discussion, activity or holders" className="gap-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
             {activity && (
               <TabsTrigger value="activity" className={HEADING_TAB}>
                 Activity
+              </TabsTrigger>
+            )}
+            {holders && (
+              <TabsTrigger value="holders" className={HEADING_TAB}>
+                Holders
               </TabsTrigger>
             )}
           </TabsList>
@@ -480,6 +502,11 @@ export function Comments({
             {activity}
           </TabsContent>
         )}
+        {holders && (
+          <TabsContent value="holders" forceMount className="data-[state=inactive]:hidden">
+            {holders}
+          </TabsContent>
+        )}
       </section>
     </Tabs>
   );
@@ -502,8 +529,10 @@ interface Tree {
   /** The viewer's handle; null when signed out. */
   you: string | null;
   handles: ReadonlySet<string>;
-  /** The loaded direct replies to a comment, oldest first. */
+  /** The loaded direct replies to a comment, in the order the discussion is sorted by. */
   children: (id: string) => CommentJson[];
+  /** The order the pages on screen are in, which "more replies" asks for too (#197). */
+  order: () => CommentSort;
   /** Replies fetched by "more replies". */
   loaded: (cs: CommentJson[]) => void;
   /** A reply posted here. */
@@ -515,22 +544,50 @@ interface Tree {
   wasRemoved: (id: string) => boolean;
   /** A comment the viewer, an admin, just removed. */
   removed: (id: string) => void;
+  /** The comments folded or shown by hand, by id (`comment-fold.ts`). */
+  folds: Folds;
+  /** A person folds (`open` false) or shows one comment. */
+  fold: (id: string, open: boolean) => void;
+}
+
+/** Whether the linked comment is this one or somewhere under it: a link must open on it, never on a fold. */
+function holdsFocus(id: string, tree: Tree, depth = 0): boolean {
+  if (tree.focus === null || depth > 50) return false;
+  return id === tree.focus || tree.children(id).some((r) => holdsFocus(r.id, tree, depth + 1));
 }
 
 /**
  * A comment and, indented under it, its replies — each one a `Thread` of its
  * own, so every level of an answer is indented again.
+ *
+ * Each is a plain `<details>` (#365): "[–]" folds the comment and everything under it into one line, with its
+ * author, score and "N replies" and a "show" to open it again, and works before any script has loaded. The "[–]" sits
+ * at the comment's top left, where the "[+]" of the folded line is, so folding and showing are one place. Each
+ * comment has its own flag (`comment-fold.ts`) and the replies' `<details>` are inside their parent's: folding a
+ * comment hides its whole thread, folding a reply folds only that reply's, and showing the parent again leaves
+ * every reply as it was. The state is the page's own: not saved, and a poll never changes it. Only its start is
+ * decided here: a comment with a very low score (`startsFolded`) starts folded, unless a link opened the page on
+ * it or on a reply to it.
  */
 function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   const [busy, setBusy] = useState(false);
   const [replying, setReplying] = useState(false);
   const [note, setNote] = useState<string | null>(null);
-  // Folded by its thread line, as on Reddit (issue #77): the replies under it hide.
-  const [folded, setFolded] = useState(false);
+  // How it starts is decided once, as it first shows; after that only the person's choice counts.
+  const [startsOpen] = useState(() => !startsFolded(c.score, c.removed) || holdsFocus(c.id, tree));
+  const open = isOpen(tree.folds, c.id, startsOpen);
 
   const replies = tree.children(c.id);
   const remaining = Math.max(0, c.replyCount - replies.length);
   const removed = c.removed || tree.wasRemoved(c.id);
+  // The control's name: what folding it would hide, or, folded, what the one line shows.
+  const withReplies = c.replyCount > 0 ? ' and its replies' : '';
+  const facts = [
+    removed ? null : `${scoreText(c.score)} ${Math.abs(c.score) === 1 ? 'point' : 'points'}`,
+    c.replyCount > 0 ? (c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`) : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   async function more() {
     setBusy(true);
@@ -538,7 +595,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
     // Continue after the last reply that came from the server: one posted here may sit past a gap.
     const after = replies.filter((r) => !tree.isPosted(r.id)).at(-1);
     const res = await fetch(
-      `/api/v1/comments/${c.id}/replies?limit=${REPLY_PAGE}${after ? `&after=${after.id}` : ''}${tree.humans ? '&humans=true' : ''}`,
+      `/api/v1/comments/${c.id}/replies?limit=${REPLY_PAGE}&sort=${tree.order()}${after ? `&after=${after.id}` : ''}${tree.humans ? '&humans=true' : ''}`,
       {
         credentials: 'same-origin',
       },
@@ -550,9 +607,55 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
   }
 
   return (
-    <>
+    <details
+      open={open}
+      // The browser toggles it; the flag follows. Set from here (the thread line), the event finds it already so.
+      onToggle={(e) => {
+        if (e.currentTarget.open !== open) tree.fold(c.id, e.currentTarget.open);
+      }}
+      className="group/fold relative"
+    >
+      {/* First in the thread, so first in the tab order and for a reader. */}
+      <summary
+        aria-label={
+          open
+            ? `Fold the comment by @${c.author.handle}${withReplies}`
+            : `Show the comment by @${c.author.handle}${withReplies}${facts ? ` (${facts})` : ''}`
+        }
+        aria-expanded={open}
+        title={open ? 'Fold this comment and its replies' : 'Show this comment and its replies'}
+        className={cn(
+          'cursor-pointer list-none font-sans text-xs text-muted select-none hover:text-ink [&::-webkit-details-marker]:hidden',
+          // Folded: one line, the [+] first. Open: only the [–], at the same spot on the comment's top left, on
+          // the author's line (`CommentItem` leaves room), a click target of 30 x 32 px, as large as before.
+          'block pt-2.5 pb-1.5 group-open/fold:absolute group-open/fold:top-0 group-open/fold:left-0 group-open/fold:z-10 group-open/fold:pr-2',
+        )}
+      >
+        <span className="hidden group-open/fold:inline">
+          <span aria-hidden="true" className="font-mono">
+            [–]
+          </span>
+        </span>
+        <span className="group-open/fold:hidden">
+          <span aria-hidden="true" className="font-mono">
+            [+]
+          </span>{' '}
+          <bdi className="font-semibold text-ink">{c.author.displayName}</bdi>{' '}
+          <span className="font-mono">@{c.author.handle}</span>
+          {!removed && (
+            <>
+              {' · '}
+              {scoreText(c.score)} {Math.abs(c.score) === 1 ? 'point' : 'points'}
+            </>
+          )}
+          {c.replyCount > 0 && <> · {c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`}</>}
+          {' · '}
+          <span className="underline">show</span>
+        </span>
+      </summary>
       <CommentItem
         c={c}
+        foldable
         highlight={tree.focus === c.id}
         anchor={tree.focus === c.id && tree.anchored}
         you={tree.you}
@@ -568,26 +671,15 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
             : undefined
         }
       />
-      {folded && (
-        <Button
-          variant="quiet"
-          className="mb-2 ml-1.5 py-1 font-sans text-xs"
-          aria-expanded={false}
-          onClick={() => setFolded(false)}
-        >
-          [+] {c.replyCount === 1 ? '1 reply' : `${c.replyCount} replies`} hidden
-        </Button>
-      )}
-      {!folded && (replies.length > 0 || replying || remaining > 0 || note) && (
+      {(replies.length > 0 || replying || remaining > 0 || note) && (
         <div className="relative mb-2 ml-1.5 pl-5 max-sm:pl-3">
-          {/* The thread line: a click folds the replies under this comment. */}
+          {/* The thread line: a click folds this comment and the replies under it, as the [–] does. */}
           <button
             type="button"
-            aria-expanded={true}
-            aria-label={`Hide the replies to @${c.author.handle}`}
-            title="Hide these replies"
+            aria-label={`Fold the comment by @${c.author.handle} and its replies`}
+            title="Fold this thread"
             onClick={() => {
-              setFolded(true);
+              tree.fold(c.id, false);
               track('thread_folded');
             }}
             className="group absolute inset-y-0 -left-1.5 w-3.5 cursor-pointer focus-visible:outline-1 focus-visible:outline-ink"
@@ -622,7 +714,7 @@ function Thread({ c, tree }: { c: CommentJson; tree: Tree }) {
           )}
         </div>
       )}
-    </>
+    </details>
   );
 }
 
@@ -688,6 +780,10 @@ export function CommentForm({
             value={body}
             onChange={setBody}
             preview={preview}
+            onPreviewChange={(on) => {
+              if (on) track('comment_previewed');
+              setPreview(on);
+            }}
             // Says what it takes, in place of the Markdown mark beside it (#158, #171).
             placeholder={`${placeholder} (Markdown supported)`}
             autoFocus={autoFocus}
@@ -702,17 +798,6 @@ export function CommentForm({
                 Cancel
               </Button>
             )}
-            <Button
-              variant="ghost"
-              size="md"
-              disabled={body.trim().length === 0 && !preview}
-              onClick={() => {
-                if (!preview) track('comment_previewed');
-                setPreview((p) => !p);
-              }}
-            >
-              {preview ? 'Edit' : 'Preview'}
-            </Button>
             {signedOut ? (
               <Button asChild size="md" className="px-4">
                 <SignInLink
@@ -774,6 +859,7 @@ function LinkedThread({ linked, tree }: { linked: CommentThreadJson; tree: Tree 
 
 function CommentItem({
   c,
+  foldable = false,
   highlight = false,
   anchor = false,
   you,
@@ -783,6 +869,8 @@ function CommentItem({
   onReply,
 }: {
   c: CommentJson;
+  /** A thread's own comment: the [–] that folds it sits on its author's line, at the left (`Thread`). */
+  foldable?: boolean;
   /** The comment a link opened the page on. */
   highlight?: boolean;
   /** Carries the id the link's `#comment-<id>` scrolls to. */
@@ -803,7 +891,10 @@ function CommentItem({
       className={cn('flex items-end gap-4 py-2.5', highlight && '-mx-2 scroll-mt-16 px-2 ring-2 ring-accent/50')}
     >
       <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted">
+        {/* Left padding: the [–] of a foldable comment sits there, where the folded line has its [+] (`Thread`). */}
+        <div
+          className={cn('flex flex-wrap items-baseline gap-x-2 font-sans text-[13px] text-muted', foldable && 'pl-9')}
+        >
           {c.agent && <Badge>agent</Badge>}
           <Link href={profilePath(c.author.handle)} className="group inline-flex items-baseline gap-x-2">
             <bdi className="font-semibold text-ink group-hover:underline">{c.author.displayName}</bdi>
@@ -825,6 +916,9 @@ function CommentItem({
           </Clamped>
         )}
         <div className="mt-1 mb-0.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 pl-3 font-sans text-xs text-muted">
+          {!removed && (
+            <Votes commentId={c.id} score={c.score} myVote={c.myVote} canVote={canReact} own={c.author.isYou} />
+          )}
           {!removed && <Reactions commentId={c.id} reactions={c.reactions} canReact={canReact} />}
           {onReply && (
             <Button variant="quiet" className="underline" onClick={onReply}>

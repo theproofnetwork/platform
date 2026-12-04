@@ -1006,14 +1006,16 @@ describe('permalinks and profiles', () => {
       'banned',
       'commentCount',
       'createdAt',
+      'deleted',
       'displayName',
       'handle',
       'id',
       'isBot',
+      'links',
       'official',
       'submissionCount',
     ]);
-    expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false });
+    expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false, deleted: false });
     // The day it joined, not the moment.
     expect(profile.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
     const [maker] = await db

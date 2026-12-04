@@ -137,6 +137,16 @@ export function shares(micro: string | bigint, maxDecimals = 6): string {
 }
 
 /**
+ * A number of closed pairs (#218), written next to the money they pay, one micro-unit each: rounded to the nearest
+ * cent like the money, not cut off like a holding, so that "closes 4.19 of your YES and returns 4.19 $𝕚" cannot read
+ * 4.18 and 4.19 for the same 4.1853 pairs.
+ */
+export function pairs(micro: string | bigint, decimals = 2): string {
+  const v = typeof micro === 'bigint' ? micro : BigInt(micro);
+  return shares(toShown(v < 0n ? -v : v, decimals), decimals);
+}
+
+/**
  * A change as a share of its base: "+5.0%", "−5.0%", "+0.0%". A float, for
  * display only; "—" when the base is zero or less, as nothing is at stake.
  */

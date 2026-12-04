@@ -1,10 +1,11 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import {
   accounts,
   commentLinks,
   commentMentions,
   commentReactions,
+  commentVotes,
   comments,
   markets,
   outcomes,
@@ -12,6 +13,7 @@ import {
   problems,
 } from '@/db/schema';
 import { MAX_COMMENT_LENGTH, RELEVANCE_GRAVITY, type CommentSort } from '@/lib/comment-limits';
+import { scoreChange, type CommentVote } from '@/lib/comment-votes';
 import { isCursorTime } from '@/lib/cursor-time';
 import { MAX_MARKDOWN_DEPTH, parseStorable } from '@/lib/markdown-tree';
 import { linkedPages } from '@/lib/market-links';
@@ -26,6 +28,7 @@ import { participate, takenPartAt } from './participants';
 import { pageUrl, siteOrigin } from './site';
 import { officialAccount } from './admins';
 import * as events from './events';
+import { formerHoldersOf } from './handles';
 
 /**
  * A problem's discussion, ported from acceptodds without its pseudonyms or its
@@ -54,6 +57,10 @@ import * as events from './events';
  * down. `listReplies` pages the rest of any comment's replies, oldest first,
  * each with its own preview. Previews are flat lists; `parentId` makes the
  * tree.
+ *
+ * **Votes** (#365, {@link vote}): an up or a down vote per account and comment (`comment_votes`), whose sum is
+ * kept on the comment as its `score`, changed in the vote's own transaction. "Top" sorts by it, and every sort
+ * orders the replies inside their parent too (#197): the previews and `listReplies` take the sort.
  *
  * **Links are kept** (`comment_links`, `server/links.ts`): the markets a
  * comment links to, so a market can show where it is discussed
@@ -94,6 +101,10 @@ export interface CommentView {
   /** Handles `@`-mentioned in the body that belong to an account, in order of first mention. */
   mentions: string[];
   reactions: ReactionView[];
+  /** Up votes minus down votes (#365). 0 on a removed comment, which can't be voted on. */
+  score: number;
+  /** The viewer's own vote on it: 1, -1, or 0 for none (and for someone signed out). */
+  myVote: CommentVote;
   /** Removed by an admin (#314): a stub, kept for its replies. Body, mentions, reactions and stake are empty. */
   removed: boolean;
   author: {
@@ -183,14 +194,27 @@ export async function postComment(
   });
 }
 
-/** Which accounts `names` (from `mentionedNames`) are the handles of. Handle → account id; unknown names are absent. */
+/**
+ * Which accounts `names` (from `mentionedNames`) are the handles of. Handle → account id; unknown names are absent.
+ *
+ * A mention is only text, so a name that is nobody's handle now but was somebody's (#360) still points at them: through
+ * `handle_history`, for as long as no account holds the name. A name somebody holds always means its holder, whatever
+ * it meant when a comment was written: after the 90 days a former handle is reserved for its person, anyone may take
+ * it, and the comments that mention the old person then read as mentions of the new holder. That is as far as text
+ * can be kept apart from the account it named; the inbox (`comment_mentions`) is by account id and does not move.
+ */
 async function resolveMentions(names: string[], database: Database): Promise<Map<string, string>> {
   if (names.length === 0) return new Map();
   const rows = await database
     .select({ handle: accounts.handle, accountId: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.isHouse, false), inArray(accounts.handle, names)));
-  return new Map(rows.map((r) => [r.handle, r.accountId]));
+  const resolved = new Map(rows.map((r) => [r.handle, r.accountId]));
+  const unknown = names.filter((n) => !resolved.has(n));
+  if (unknown.length > 0) {
+    for (const [name, accountId] of await formerHoldersOf(unknown, database)) resolved.set(name, accountId);
+  }
+  return resolved;
 }
 
 // Keyset cursors at the column's full microseconds: a JS Date would round them
@@ -249,13 +273,50 @@ const shownIn = (c: string) =>
 /** {@link shownIn} for the outer `comments` row. */
 const shown = sql`(${comments.removedAt} is null or exists (select 1 from comments x where x.parent_id = ${comments.id}))`;
 
-/** A comment's direct replies that a thread shows, counted under the filter. Uses comments_parent_created_idx. */
-function replyCount(f: CommentFilter) {
+/**
+ * A comment's direct replies that a thread shows, counted under the filter. `c` is the comment's alias in raw SQL
+ * (`comments` for the outer row). Uses comments_parent_created_idx.
+ */
+function replyCountOf(c: string, f: CommentFilter) {
+  const id = sql.raw(`${c}.id`);
   return f.humans
     ? sql<number>`(select count(*)::int from comments r join accounts ra on ra.id = r.account_id
-        where r.parent_id = ${comments.id} and not ra.is_bot and r.via is distinct from 'api' and ${shownIn('r')})`
-    : sql<number>`(select count(*)::int from comments r where r.parent_id = ${comments.id} and ${shownIn('r')})`;
+        where r.parent_id = ${id} and not ra.is_bot and r.via is distinct from 'api' and ${shownIn('r')})`
+    : sql<number>`(select count(*)::int from comments r where r.parent_id = ${id} and ${shownIn('r')})`;
 }
+
+const replyCount = (f: CommentFilter) => replyCountOf('comments', f);
+
+/**
+ * The `order by` of `sort` on the comments `c` (an alias in raw SQL, `comments` for the table itself): the top-level
+ * comments' order and, inside each parent, the replies' (#197, #365). Newest or oldest first, the most direct replies,
+ * "relevant" (reactions and replies, decaying with age, `RELEVANCE_GRAVITY`) or "top": the highest score, which for a
+ * removed comment is 0, as it is shown. The newest first among equals, and the id last, so the order is total.
+ */
+function orderKeys(sort: CommentSort, c: string, f: CommentFilter): SQL {
+  const at = sql.raw(`${c}.created_at`);
+  const id = sql.raw(`${c}.id`);
+  const newest = sql`${at} desc, ${id} desc`;
+  switch (sort) {
+    case 'old':
+      return sql`${at}, ${id}`;
+    case 'replies':
+      return sql`${replyCountOf(c, f)} desc, ${newest}`;
+    case 'relevant':
+      return sql`(1 + (select count(*) from comment_reactions cr where cr.comment_id = ${id}) + 2 * ${replyCountOf(c, f)})
+        / power(extract(epoch from (now() - ${at})) / 3600 + 2, ${RELEVANCE_GRAVITY}) desc, ${newest}`;
+    case 'top':
+      return sql`(case when ${sql.raw(`${c}.removed_at`)} is null then ${sql.raw(`${c}.score`)} else 0 end) desc, ${newest}`;
+    default:
+      return newest;
+  }
+}
+
+/** Under `humans`, the join on the author of the comment `c`, which a bot's comment (and so its thread) fails. */
+const humansJoin = (f: CommentFilter, c = 'c') =>
+  f.humans
+    ? sql.raw(`join accounts ca on ca.id = ${c}.account_id and not ca.is_bot and ${c}.via is distinct from 'api'`)
+    : sql``;
 
 function columns(f: CommentFilter) {
   return { ...commentColumns, replyCount: replyCount(f) };
@@ -278,6 +339,8 @@ const commentColumns = {
   official: officialAccount,
   banned: sql<boolean>`${accounts.bannedAt} is not null`,
   removed: sql<boolean>`${comments.removedAt} is not null`,
+  // A removed comment has no votes to show (#314, #365).
+  score: sql<number>`(case when ${comments.removedAt} is null then ${comments.score} else 0 end)`,
   handle: accounts.handle,
   displayName: accounts.displayName,
   parentId: comments.parentId,
@@ -297,6 +360,7 @@ type CommentRow = {
   official: boolean;
   banned: boolean;
   removed: boolean;
+  score: number;
   handle: string;
   displayName: string;
   parentId: string | null;
@@ -304,9 +368,9 @@ type CommentRow = {
 };
 
 /**
-/**
  * A page of top-level comments, newest first or by `sort` (`COMMENT_SORTS`),
- * and in `replies` a preview of the replies under them ({@link previewTree}).
+ * and in `replies` a preview of the replies under them ({@link previewTree}), in
+ * the same order inside each parent (#197).
  * `total` counts every comment on the problem the filter shows, replies
  * included: under `humans`, every person's comment that is not in a bot's
  * thread.
@@ -324,15 +388,12 @@ export async function listComments(
   database: Database = getDb(),
 ): Promise<{ comments: CommentView[]; replies: CommentView[]; nextCursor: string | null; total: number }> {
   const sort = q.sort ?? 'new';
-  const ranked = sort === 'replies' || sort === 'relevant';
+  const ranked = sort === 'replies' || sort === 'relevant' || sort === 'top';
   const offset = ranked ? decodeOffset(q.cursor) : 0;
   const key = ranked ? null : decodeCursor(q.cursor);
   const search = q.q?.trim() ? `%${q.q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%` : null;
   // Never in a removed comment's body, which is not served (#314).
   const matches = search ? and(sql`${comments.body} ilike ${search}`, isNull(comments.removedAt)) : undefined;
-  // "Relevant": reactions and replies, decaying with age (`RELEVANCE_GRAVITY`).
-  const relevance = sql`(1 + (select count(*) from comment_reactions cr where cr.comment_id = ${comments.id}) + 2 * ${replyCount(q)})
-    / power(extract(epoch from (now() - ${comments.createdAt})) / 3600 + 2, ${RELEVANCE_GRAVITY})`;
   const position = sql`(${comments.createdAt}, ${comments.id})`;
   const after = key ? sql`(${key.t}::timestamptz, ${key.id}::uuid)` : null;
   const [rows, [{ total }]] = await Promise.all([
@@ -348,15 +409,7 @@ export async function listComments(
           after ? (sort === 'old' ? sql`${position} > ${after}` : sql`${position} < ${after}`) : undefined,
         ),
       )
-      .orderBy(
-        ...(sort === 'old'
-          ? [asc(comments.createdAt), asc(comments.id)]
-          : sort === 'replies'
-            ? [desc(replyCount(q)), desc(comments.createdAt), desc(comments.id)]
-            : sort === 'relevant'
-              ? [desc(relevance), desc(comments.createdAt), desc(comments.id)]
-              : [desc(comments.createdAt), desc(comments.id)]),
-      )
+      .orderBy(orderKeys(sort, 'comments', q))
       .limit(q.limit + 1)
       .offset(offset),
     search
@@ -399,6 +452,7 @@ export async function listComments(
         LIST_DEPTH,
         q,
         database,
+        sort,
       );
   const views = await decorate(problemId, [...page, ...replies], q.viewerAccountId ?? null, database);
   return { comments: views.slice(0, page.length), replies: views.slice(page.length), nextCursor, total };
@@ -406,14 +460,17 @@ export async function listComments(
 
 /**
  * The replies under these comments that a preview shows: the first
- * {@link REPLY_PREVIEW} replies to each, oldest first, and so on `depth`
- * levels down. One recursive query; flat, oldest first.
+ * {@link REPLY_PREVIEW} replies to each in the order of `sort` (oldest first
+ * unless asked: the thread of a linked comment), and so on `depth` levels
+ * down. One recursive query; the rows come flat, oldest first, and the client
+ * orders each parent's replies (`lib/comment-order.ts`).
  */
 async function previewTree(
   parentIds: string[],
   depth: number,
   f: CommentFilter,
   database: Database,
+  sort: CommentSort = 'old',
 ): Promise<CommentRow[]> {
   if (parentIds.length === 0 || depth < 1) return [];
   const ids = sql.join(
@@ -421,22 +478,21 @@ async function previewTree(
     sql`, `,
   );
   // Under `humans`, a bot's reply and so everything under it is left out.
-  const humansJoin = f.humans
-    ? sql`join accounts ca on ca.id = c.account_id and not ca.is_bot and c.via is distinct from 'api'`
-    : sql``;
-  // Each step takes the first few replies of every comment found so far, by
-  // comments_parent_created_idx; a removed one only as a stub with replies (#314).
+  const join = humansJoin(f);
+  const keys = orderKeys(sort, 'c', f);
+  // Each step takes the first few replies of every comment found so far (by
+  // comments_parent_created_idx when oldest first); a removed one only as a stub with replies (#314).
   const tree = sql`
     with recursive tree (id, depth) as (
       select id, 1 from (
-        select c.id, row_number() over (partition by c.parent_id order by c.created_at, c.id) as rn
-        from comments c ${humansJoin} where c.parent_id in (${ids}) and ${shownIn('c')}
+        select c.id, row_number() over (partition by c.parent_id order by ${keys}) as rn
+        from comments c ${join} where c.parent_id in (${ids}) and ${shownIn('c')}
       ) first where rn <= ${REPLY_PREVIEW}
       union all
       select next.id, tree.depth + 1 from tree
       cross join lateral (
-        select c.id from comments c ${humansJoin} where c.parent_id = tree.id and ${shownIn('c')}
-        order by c.created_at, c.id limit ${REPLY_PREVIEW}
+        select c.id from comments c ${join} where c.parent_id = tree.id and ${shownIn('c')}
+        order by ${keys} limit ${REPLY_PREVIEW}
       ) next
       where tree.depth < ${depth}
     )
@@ -450,14 +506,14 @@ async function previewTree(
 }
 
 /**
- * A comment's direct replies, oldest first, after the reply `after` (the
- * last one the client has), `limit` of them, and a preview of the replies
- * under each ({@link REPLIES_DEPTH} levels). Flat: `parentId` makes the tree.
- * Whether more remain is the comment's `replyCount` against what is loaded.
+ * A comment's direct replies in the order of `sort` (oldest first unless asked; #197), after the reply `after`
+ * (the last one the client has), `limit` of them, and a preview of the replies under each ({@link REPLIES_DEPTH}
+ * levels, in the same order). Flat: `parentId` makes the tree. Whether more remain is the comment's `replyCount`
+ * against what is loaded.
  */
 export async function listReplies(
   commentId: string,
-  q: { after?: string; limit: number; viewerAccountId?: string | null } & CommentFilter,
+  q: { after?: string; limit: number; sort?: CommentSort; viewerAccountId?: string | null } & CommentFilter,
   database: Database = getDb(),
 ): Promise<{ problemId: string; replies: CommentView[] }> {
   const [parent] = await database
@@ -473,28 +529,43 @@ export async function listReplies(
     if (!after) throw new ApiError(400, 'validation_error', '`after` is not a reply to this comment');
   }
 
-  const page: CommentRow[] = await database
-    .select(columns(q))
-    .from(comments)
-    .innerJoin(accounts, eq(accounts.id, comments.accountId))
-    .where(
-      and(
-        eq(comments.parentId, commentId),
-        shown,
-        authorWhere(q),
-        // Compared in SQL, at the column's microseconds: a JS Date would round them away.
-        q.after
-          ? sql`(${comments.createdAt}, ${comments.id}) > (select c.created_at, c.id from comments c where c.id = ${q.after}::uuid)`
-          : undefined,
-      ),
+  const sort = q.sort ?? 'old';
+  // The siblings numbered in the order of `sort`, every one of them (so `after` is always found, even a reply
+  // that has since left the list); the page is the next `limit` shown ones after `after`. Ranked in SQL, as the
+  // order of a ranking sort can't be compared against one row.
+  const join = humansJoin(q);
+  const { rows: ids } = await database.execute<{ id: string }>(sql`
+    with ranked as (
+      select c.id, row_number() over (order by ${orderKeys(sort, 'c', q)}) as rn
+      from comments c where c.parent_id = ${commentId}::uuid
     )
-    .orderBy(asc(comments.createdAt), asc(comments.id))
-    .limit(q.limit);
+    select c.id from ranked
+    join comments c on c.id = ranked.id ${join}
+    where ${shownIn('c')}
+      and ranked.rn > coalesce((select rn from ranked where id = ${q.after ?? null}::uuid), 0)
+    order by ranked.rn
+    limit ${q.limit}`);
+  const order = new Map(ids.map((r, i) => [r.id, i]));
+  const page: CommentRow[] = (
+    ids.length === 0
+      ? []
+      : await database
+          .select(columns(q))
+          .from(comments)
+          .innerJoin(accounts, eq(accounts.id, comments.accountId))
+          .where(
+            inArray(
+              comments.id,
+              ids.map((r) => r.id),
+            ),
+          )
+  ).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const below = await previewTree(
     page.map((r) => r.id),
     REPLIES_DEPTH,
     q,
     database,
+    sort,
   );
   return {
     problemId: parent.problemId,
@@ -575,7 +646,7 @@ async function decorate(
   const authorIds = [...new Set(rows.map((r) => r.accountId))];
   const named = [...new Set(rows.flatMap((r) => (r.removed ? [] : mentionedNames(r.body))))];
 
-  const [stakes, resolved, reactions] = await Promise.all([
+  const [stakes, resolved, reactions, votes] = await Promise.all([
     database
       .select({
         accountId: positions.accountId,
@@ -596,7 +667,23 @@ async function decorate(
       viewerAccountId,
       database,
     ),
+    // The viewer's own votes: nobody else's are shown, only the score they add up to.
+    viewerAccountId
+      ? database
+          .select({ commentId: commentVotes.commentId, value: commentVotes.value })
+          .from(commentVotes)
+          .where(
+            and(
+              eq(commentVotes.accountId, viewerAccountId),
+              inArray(
+                commentVotes.commentId,
+                rows.map((r) => r.id),
+              ),
+            ),
+          )
+      : Promise.resolve([]),
   ]);
+  const myVotes = new Map(votes.map((v) => [v.commentId, v.value as CommentVote]));
 
   return rows.map((r) => ({
     id: r.id,
@@ -609,6 +696,8 @@ async function decorate(
     agent: r.agent,
     mentions: r.removed ? [] : mentionedNames(r.body).filter((n) => resolved.has(n)),
     reactions: r.removed ? [] : (reactions.get(r.id) ?? []),
+    score: r.score,
+    myVote: r.removed ? 0 : (myVotes.get(r.id) ?? 0),
     removed: r.removed,
     author: {
       handle: r.handle,
@@ -700,6 +789,61 @@ export async function react(
 }
 
 /**
+ * Vote on a comment (#365): up (`1`), down (`-1`), or `0` to take your vote back, replacing the one you had. Idempotent:
+ * the same vote again changes nothing. One account is one vote, whoever it is (an agent's counts like a person's), on
+ * any comment that is not removed, of any problem whatever its markets' states, but never on your own (403).
+ * Returns the comment's score and the viewer's vote as they now are.
+ *
+ * The score is kept on the comment and changed by the difference, in the same transaction as the vote row. The
+ * comment's row is locked first (`no key update`, which a reply posted under it does not wait for), so two votes on
+ * one comment, or two of the same account, never read the same old value. A vote is never recomputed afterwards: an
+ * account banned or deleted later keeps its votes in the score.
+ */
+export async function vote(
+  input: { commentId: string; accountId: string; value: CommentVote },
+  database: Database = getDb(),
+): Promise<{ score: number; myVote: CommentVote }> {
+  return database.transaction(async (tx) => {
+    const [comment] = await tx
+      .select({ authorId: comments.accountId, removedAt: comments.removedAt, score: comments.score })
+      .from(comments)
+      .where(eq(comments.id, input.commentId))
+      .for('no key update');
+    // A removed comment is gone for votes, as it is for replies and reactions (#314).
+    if (!comment || comment.removedAt) throw new ApiError(404, 'not_found', `no comment ${input.commentId}`);
+    if (comment.authorId === input.accountId) {
+      throw new ApiError(403, 'forbidden', 'you can’t vote on your own comment');
+    }
+    const [had] = await tx
+      .select({ value: commentVotes.value })
+      .from(commentVotes)
+      .where(and(eq(commentVotes.commentId, input.commentId), eq(commentVotes.accountId, input.accountId)));
+    const before = (had?.value ?? 0) as CommentVote;
+    const change = scoreChange(before, input.value);
+    if (change === 0) return { score: comment.score, myVote: before };
+    if (input.value === 0) {
+      await tx
+        .delete(commentVotes)
+        .where(and(eq(commentVotes.commentId, input.commentId), eq(commentVotes.accountId, input.accountId)));
+    } else {
+      await tx
+        .insert(commentVotes)
+        .values({ commentId: input.commentId, accountId: input.accountId, value: input.value })
+        .onConflictDoUpdate({
+          target: [commentVotes.commentId, commentVotes.accountId],
+          set: { value: input.value, createdAt: sql`now()` },
+        });
+    }
+    const [row] = await tx
+      .update(comments)
+      .set({ score: sql`${comments.score} + ${change}` })
+      .where(eq(comments.id, input.commentId))
+      .returning({ score: comments.score });
+    return { score: row.score, myVote: input.value };
+  });
+}
+
+/**
  * A comment with the problem it is on, for lists across problems: the feed
  * (`GET /comments`), one comment (`GET /comments/{id}`) and, as
  * {@link MentionView}, the mentions inbox. Without stakes or reactions.
@@ -716,6 +860,8 @@ export interface CommentEntry {
   agent: boolean;
   /** Removed by an admin (#314): `body` is empty. Only one comment asked for by id can be; lists leave them out. */
   removed: boolean;
+  /** Up votes minus down votes (#365); 0 when removed. */
+  score: number;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; banned: boolean; url: string };
 }
 
@@ -740,6 +886,7 @@ function toEntry(r: EntryRow): CommentEntry {
     createdAt: r.createdAt,
     agent: r.agent,
     removed: r.removed,
+    score: r.score,
     problem: {
       id: r.problemId,
       number: r.problemNumber,

@@ -179,6 +179,7 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
         <Statement
           statement={statement}
           explorer={challengeExplorerPath(problem, problem.markets, contracted.challenge.id, statement.filePath)}
+          fileHref={(path) => challengeExplorerPath(problem, problem.markets, contracted.challenge.id, path)}
         />
       ) : (
         contracted.challenge.locator.git && (

@@ -55,8 +55,13 @@ export interface MarketJson {
     versions: Record<string, string>;
   };
   dueAt: string;
+  /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
+  maker: string;
   b: number;
   collateralMicro: string;
+  gifted: boolean;
+  /** The share of the fees left after the creator's loss is repaid that the creator gets, in basis points (#408). */
+  creatorFeeShareBps: number;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
   volumeMicro: string;
   orderCount: number;
@@ -92,6 +97,8 @@ export interface CommentEntryJson {
   problem: { id: string; number: number; slug: string; title: string; url: string };
   /** Written by an AI agent: an agent's account, or sent with an API key (#262). */
   agent: boolean;
+  /** Up votes minus down votes (#365). */
+  score: number;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 
@@ -123,9 +130,15 @@ export interface QuoteJson {
   marketId: string;
   outcome: OutcomeLabel;
   sharesMicro: string;
+  /** The trade alone, without its fee. */
   costMicro: string;
+  /** The fee on top of a buy and out of a sell's proceeds (#408); `"0"` while there is none. */
+  feeMicro?: string;
   priceBefore: number;
   priceAfter: number;
+  /** The YES and NO pairs the order closes, and what they pay (#218); `"0"` for a quote asked without credentials. */
+  redeemedPairsMicro?: string;
+  redeemPayoutMicro?: string;
 }
 
 export interface FillJson {
@@ -163,8 +176,12 @@ export function positionChange(p: PositionJson): bigint | null {
   return p.saleValueMicro === null ? null : BigInt(p.saleValueMicro) - BigInt(p.costBasisMicro);
 }
 
-/** The YES price a fill left behind, or found. */
-function yesOf(f: FillJson, after: boolean): number {
+/**
+ * The YES price a fill left behind (`after`), or found. A fill's `priceBefore` and `priceAfter` are the price of
+ * the outcome traded, so a NO fill's are turned over: a NO buy that takes NO from 50% to 63.5% took YES from 50%
+ * to 36.5%. Everything that shows a market's price shows YES (issue #384).
+ */
+export function yesOf(f: Pick<FillJson, 'outcome' | 'priceBefore' | 'priceAfter'>, after: boolean): number {
   const p = after ? f.priceAfter : f.priceBefore;
   return f.outcome === 'yes' ? p : 1 - p;
 }
