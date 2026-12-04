@@ -14,6 +14,7 @@ npm run db:seed -- --reset                               # fake data and the dev
 npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test, or pro@example.com
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
+npm run test:quick                                       # unit tests, and the integration files this branch can have changed (a first signal; CI runs all)
 npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
 npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
