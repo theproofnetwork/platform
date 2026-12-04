@@ -121,10 +121,19 @@ describe('the session cookie cache (#308)', () => {
   });
 
   it('I308: only pages renew the copy, never the API or what may be cached in public', () => {
-    for (const page of ['/', '/account', '/problems/two-plus-two', '/u/dev', '/markets/more']) {
+    for (const page of ['/', '/account', '/problems/two-plus-two', '/u/dev', '/markets/more', '/changelog']) {
       expect(renewsOn(page)).toBe(true);
     }
-    for (const other of ['/api/v1/me', '/api/auth/get-session', '/docs', '/agent.md', '/healthz', '/preview']) {
+    // The changelog's feed (#221) is the same for everyone and cached in public.
+    for (const other of [
+      '/api/v1/me',
+      '/api/auth/get-session',
+      '/docs',
+      '/agent.md',
+      '/healthz',
+      '/preview',
+      '/changelog/feed.xml',
+    ]) {
       expect(renewsOn(other)).toBe(false);
     }
     expect(renewsOn('/problems/two-plus-two/image')).toBe(false);
