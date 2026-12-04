@@ -21,22 +21,26 @@ Tests check it (`tests/integration/money-*.test.ts`) and so does `npm run money:
 - The starting grant, one `grant` row for each new account (`STARTING_BALANCE_MICRO`, 1,000 credits by default).
 
 **Sinks**: none. No ledger row takes money out. Shares that end worthless are not a sink: what was paid for them
-stays in the market's pool and pays the winners, and the rest goes to the creator.
+stays in the market's pool and pays the winners, and the rest goes to the market's funder (below).
 
 **Stores**, all of them `accounts.balance_micro`:
 
-| Store                     | What it holds                                                                                                                                       |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Account cash              | A trader's or an agent's balance.                                                                                                                   |
-| Market pool (the maker)   | One house account for each market. The creator's collateral `K` plus the cost of every trade. `C(q)` plus rounding while open, 0 once it has ended. |
-| Collateral                | Inside the pool. The `collateral` rows mark the deposit; the creator gets the pool's remainder back at the end.                                     |
-| Treasury `house:treasury` | Made empty the first time a void needs it. Nothing credits it. It pays what a void cannot take back, so it is 0 or below.                           |
-| Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                              |
-| Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                         |
-| Escrow                    | None today.                                                                                                                                         |
+| Store                     | What it holds                                                                                                                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account cash              | A trader's or an agent's balance.                                                                                                                                                   |
+| Market pool (the maker)   | One house account for each market. The funder's collateral `K` plus the cost of every trade. `C(q)` plus rounding while open, 0 once it has ended.                                  |
+| Collateral                | Inside the pool. The `collateral` rows mark the deposit; the funder gets the pool's remainder back at the end.                                                                      |
+| Treasury `house:treasury` | Made empty the first time a void needs it. It pays what a void cannot take back and the collateral of a gift market; the only credit is that market's remainder. It may be below 0. |
+| Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                                                              |
+| Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                                                         |
+| Escrow                    | None today.                                                                                                                                                                         |
+
+The funder of a market is its creator, except for a gift market (#411): an account with a free creation gets the
+standard collateral from the treasury, the market records it (`markets.collateral_sponsor_id`), and the treasury, not the
+creator, gets the remainder back.
 
 Dust goes where the pool's remainder goes. A resolution pays the winners, then sends everything left in the pool,
-dust included, to the market's creator. A void gives each account back exactly what its orders cost, so nothing is
+dust included, to the market's funder. A void gives each account back exactly what its orders cost, so nothing is
 left over.
 
 ## The rule
@@ -53,9 +57,9 @@ are locked before account rows, accounts in id order (`engine.ts`, `ledger.ts`).
 | Operation         | Ledger reason | What moves                                                                                                                        |
 | ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | New account       | `grant`       | The grant is made (a source).                                                                                                     |
-| Open a market     | `collateral`  | The creator pays the collateral `K` (stored on the market) into the new pool.                                                     |
+| Open a market     | `collateral`  | The funder pays the collateral `K` (stored on the market) into the new pool.                                                      |
 | Buy or sell       | `trade`       | The cost moves between trader and pool; a sell is a negative cost. No position goes below 0.                                      |
-| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the creator.                              |
+| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                               |
 | Void (admin)      | `refund`      | Each account gets back what its orders cost net; one that gained pays back as far as it holds; the treasury pays what is missing. |
 | Send money        | `transfer`    | Sender to recipient. Paused today (#285).                                                                                         |
 | Ban, pause, block | none          | Nothing moves. A ban leaves balance and positions as they are, and the account still receives payouts, refunds and transfers.     |
@@ -89,7 +93,7 @@ Named here so that the rule has a place for them (#363):
 ## Where the code differs from other documents
 
 - `AGENTS.md` invariant 11 says grants come from the treasury and fees return to it. Today every grant is minted
-  (a `grant` row with no other half), no fee is charged, and the treasury never receives anything.
-- Invariant 3 names crowdfunders. Only the creator pays collateral today.
+  (a `grant` row with no other half), no fee is charged, and the treasury receives only what a gift market has left.
+- Invariant 3 names crowdfunders. Only the creator pays collateral today (the treasury, for a gift market).
 - `engine.ts` says the maker's balance is always `C(q)`. It is `C(q)` plus dust.
 - `ARCHITECTURE.md` says the ledger equals the chain's holdings. There is no chain yet.
