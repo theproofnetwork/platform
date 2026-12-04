@@ -9,14 +9,14 @@
  *   have rested for a while give the depth there. Levels it has traded and the ends of the book stay.
  * - `returning`: that depth dropped and the maker is offering its levels again.
  *
- * `mode` is the admin's switch, `off` or `auto`: with `off` the maker never steps back.
+ * `mode`, the admin's switch (`off` or `auto`), is not public: when it is known the reason says so.
  */
 
 export type FadeMode = 'off' | 'auto';
 export type MakerPhase = 'quoting' | 'stepped_back' | 'returning';
 
 export interface MakerStateInfo {
-  mode: FadeMode;
+  mode?: FadeMode;
   phase: MakerPhase;
   /** How many levels the maker has taken back now. */
   withdrawn: number;

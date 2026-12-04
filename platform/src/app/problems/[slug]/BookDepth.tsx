@@ -13,7 +13,8 @@ import {
   type DepthRow,
   type DepthRows,
 } from '@/lib/book-depth';
-import { fetchBook, type BookView } from '@/lib/book-view';
+import { fetchBook, makerInfo, type BookView, type MakerStateJson } from '@/lib/book-view';
+import type { MakerStateInfo } from '@/lib/maker-state';
 import { pct, shares } from '@/lib/format';
 import { MakerState } from './MakerState';
 
@@ -31,7 +32,7 @@ export function BookDepth({
   market,
   tick,
 }: {
-  market: { id: string; outcomes: { label: string; price: number }[] };
+  market: { id: string; outcomes: { label: string; price: number }[]; makerState?: MakerStateJson };
   tick: unknown;
 }) {
   const [view, setView] = useState<BookView | null>(null);
@@ -52,7 +53,14 @@ export function BookDepth({
   }, [market.id, tick]);
 
   if (view && !view.hasBook) return null;
-  return <BookDepthView view={view} failed={failed} price={market.outcomes.find((o) => o.label === 'yes')?.price} />;
+  return (
+    <BookDepthView
+      view={view}
+      failed={failed}
+      maker={makerInfo(market.makerState)}
+      price={market.outcomes.find((o) => o.label === 'yes')?.price}
+    />
+  );
 }
 
 /**
@@ -61,7 +69,17 @@ export function BookDepth({
  * the nearest levels first and the whole book in bands of ten points on request. Read only and anonymous (only sums by
  * level, and "yours" for the viewer's own orders). Apart from the fetch so that every state can be drawn from data.
  */
-export function BookDepthView({ view, failed, price }: { view: BookView | null; failed: boolean; price?: number }) {
+export function BookDepthView({
+  view,
+  failed,
+  maker,
+  price,
+}: {
+  view: BookView | null;
+  failed: boolean;
+  maker: MakerStateInfo;
+  price?: number;
+}) {
   const [whole, setWhole] = useState(false);
   const rows = useMemo(() => (view ? depthRows(view.depth) : null), [view]);
   const shown: DepthRows | null = rows && (whole ? groupRows(rows, BAND) : nearest(rows, NEAR));
@@ -70,7 +88,7 @@ export function BookDepthView({ view, failed, price }: { view: BookView | null; 
 
   return (
     <Panel title="Book" aria-label="The book" className="mt-8">
-      {view && <MakerState state={view.maker} />}
+      {view && <MakerState state={maker} />}
       {failed && !view && <p className="text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="text-muted">Reading the book…</p>}
       {shown && (

@@ -10,11 +10,10 @@ import type { FadeMode, MakerPhase, MakerStateInfo } from '@/lib/maker-state';
  * - the depth and `hasBook`: `GET /markets/{id}/book` and `Market.hasBook`, the limit orders branch
  *   (`claude/219-limit-orders`, 032530b9): `BookLevel { level, makerMicro, othersMicro, ownMicro }`, asks cheapest
  *   first, bids dearest first, a sum of other accounts' orders and never who, `ownMicro` `"0"` signed out.
- * - the fade: `claude/219-book-fade` (8c107d3d). The admin side is its `GET`/`PATCH /admin/book-fade` and
- *   `/admin/book-fade/{id}` (state `whole`, `faded` or `layered`; the money numbers of one market). The PUBLIC state is
- *   not in its contract yet (it has `GET /markets/{id}/maker-book` with levels; one small field on the depth is
- *   asked for instead): {@link BookJson.fade} is what this file expects, and while it is absent the maker is shown as
- *   quoting the whole book.
+ * - the fade: `claude/219-book-fade` (68bd4c7e). The admin side is its `GET`/`PATCH /admin/book-fade` and
+ *   `/admin/book-fade/{id}` (state `whole`, `faded` or `layered`; the money numbers of one market). The public state
+ *   is `Market.makerState` ({@link MakerStateJson}); a taken-back level shows on the depth as a level with nothing from
+ *   the maker. While the field is absent the maker is shown as quoting the whole book.
  * - `default_market_maker`: `GET`/`PATCH /admin/settings`.
  */
 
@@ -31,8 +30,6 @@ export interface BookJson {
   hasBook: boolean;
   asks: BookLevelJson[];
   bids: BookLevelJson[];
-  /** Not in the contract yet: what the fade engine reports about the maker (the names are its own). */
-  fade?: { mode: FadeMode; state: FadeState; fadedLevels?: number };
 }
 
 /** The fade engine's word for the maker's book: `whole`, some levels out (`faded`), or re-anchored (`layered`). */
@@ -46,11 +43,22 @@ export interface BookView {
   marketId: string;
   hasBook: boolean;
   depth: DepthInput;
-  maker: MakerStateInfo;
 }
 
-/** The maker's state while no fade engine reports one: it quotes every level it has, and fading is off. */
-export const QUOTING: MakerStateInfo = { mode: 'off', phase: 'quoting', withdrawn: 0 };
+/** `Market.makerState`: only on a market with a book. */
+export interface MakerStateJson {
+  state: FadeState;
+  since: string | null;
+  reason: 'real_depth' | 'reanchored' | null;
+}
+
+/** The maker's state while nothing reports one: it quotes every level it has. */
+export const QUOTING: MakerStateInfo = { phase: 'quoting', withdrawn: 0 };
+
+/** What the page says about the maker, from `Market.makerState`. */
+export function makerInfo(state: MakerStateJson | undefined | null): MakerStateInfo {
+  return state ? { phase: PHASE[state.state] ?? 'quoting', withdrawn: 0 } : QUOTING;
+}
 
 const levelOf = (row: BookLevelJson): DepthLevel => ({
   level: row.level,
@@ -64,9 +72,6 @@ export function toBookView(json: BookJson): BookView {
     marketId: json.marketId,
     hasBook: json.hasBook,
     depth: { asks: json.asks.map(levelOf), bids: json.bids.map(levelOf) },
-    maker: json.fade
-      ? { mode: json.fade.mode, phase: PHASE[json.fade.state] ?? 'quoting', withdrawn: json.fade.fadedLevels ?? 0 }
-      : QUOTING,
   };
 }
 
