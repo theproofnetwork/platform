@@ -105,7 +105,7 @@ async function RankingSettings() {
         field="showInstitution"
         initial={account.showInstitution}
         label={`Show ${account.institution} on the ranking`}
-        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden."
+        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden; your numbers still count in your institution's totals."
       />
     </section>
   );
