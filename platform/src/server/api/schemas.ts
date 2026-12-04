@@ -306,7 +306,12 @@ export const VerifierList = z
   .object({
     items: z.array(VerifierDetail),
     marketCollateralMicro: Micro.meta({
-      description: 'The collateral required to open a market (`POST /markets`). A market gift covers this amount.',
+      description:
+        'What opening a market costs its creator by default, and the least it may cost: the collateral (`POST /markets`). It fixes `b`; a creator may put in more, up to `maxMarketCollateralMicro`. A market gift covers this amount, not more.',
+    }),
+    maxMarketCollateralMicro: Micro.meta({
+      description:
+        'The most a creator may put into one market as its collateral (`collateralMicro` of `POST /markets`).',
     }),
   })
   .meta({ id: 'VerifierList' });
@@ -888,6 +893,10 @@ export const CreateMarketRequest = z
     }),
     dueAt: Timestamp.meta({ description: 'In the future.' }),
     slug: Slug.optional(),
+    collateralMicro: MicroInput.optional().meta({
+      description:
+        'What you put in as the market maker’s collateral, in micro-units: its most possible loss, `b · ln 2`, so `b = collateral / ln 2` and a larger one is a deeper market (one share or one unit moves the odds less). By default and at least `marketCollateralMicro` (`GET /verifiers`); at most `maxMarketCollateralMicro`; never more than your balance. You put all of it at risk and get back what the maker did not lose when the market resolves. Otherwise `invalid_collateral` or `insufficient_balance`.',
+    }),
     requireGift: z.boolean().optional().meta({
       description:
         'Set to true to open the market only if a free creation is available. If unavailable, the request fails with market_gift_unavailable and the creator pays nothing.',
@@ -915,7 +924,8 @@ export const PendingMarket = z
     dueAt: Timestamp,
     slug: z.string().nullable(),
     collateralMicro: Micro.meta({
-      description: 'The creator’s maximum charge while checking, or what they actually paid once opened.',
+      description:
+        'The creator’s maximum charge while checking (the `collateralMicro` they asked for, else the usual collateral), or what they actually paid once opened: nothing for a market gift.',
     }),
     market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
     createdAt: Timestamp,

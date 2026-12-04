@@ -330,6 +330,20 @@
       "when": 1796402275726,
       "tag": "0046_gift_markets",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796403104773,
+      "tag": "0047_pending_market_collateral",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796403770910,
+      "tag": "0048_redeem_pairs",
+      "breakpoints": true
     }
   ]
 }

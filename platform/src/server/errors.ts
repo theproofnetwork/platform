@@ -18,6 +18,7 @@ export type EngineErrorCode =
   | 'market_gift_unavailable'
   | 'idempotency_conflict'
   | 'invalid_due_date'
+  | 'invalid_collateral'
   | 'slug_taken'
   | 'invalid_size'
   | 'insufficient_balance'
