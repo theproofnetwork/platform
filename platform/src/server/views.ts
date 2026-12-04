@@ -2285,7 +2285,7 @@ export async function ranking(
  * `saleValueMicro`, summed, for many accounts at once. Positions in markets awaiting a verdict count nothing, as in
  * `accountNetWorth`.
  */
-async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
+export async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
   const out = new Map<string, bigint>();
   if (accountIds.length === 0) return out;
   const held = await database
