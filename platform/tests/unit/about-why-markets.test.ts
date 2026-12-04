@@ -51,9 +51,10 @@ describe('About: why prediction markets, and how rewards work (#235)', () => {
     expect(why).toContain('This is also how you are paid for a proof');
     expect(why).toContain('buy YES at the current price and then submit the proof');
     expect(why).toContain('One can think of it as benign insider trading');
-    // The creator's collateral, and what comes back; the LMSR for now, cited.
-    expect(why).toContain('Whoever opens a market pays its collateral');
-    expect(why).toContain('get back whatever the market maker has left');
+    // Both ways to post collateral and who receives what remains.
+    expect(why).toContain('one free market creation, funded by the platform');
+    expect(why).toContain('For paid markets, the creator posts the collateral');
+    expect(why).toContain('Whoever funded the market gets back whatever the market maker has left');
     expect(why).toContain('logarithmic market scoring rule (LMSR)');
     expect(why).toContain('we may replace the LMSR system with an order book system');
     expect(section('Why markets')).toContain('href="#ref-2"');

@@ -305,8 +305,7 @@ export const VerifierList = z
   .object({
     items: z.array(VerifierDetail),
     marketCollateralMicro: Micro.meta({
-      description:
-        'What opening a market costs its creator: the collateral, the same for every market (`POST /markets`).',
+      description: 'The collateral required to open a market (`POST /markets`). A market gift covers this amount.',
     }),
   })
   .meta({ id: 'VerifierList' });
@@ -424,13 +423,13 @@ export const VoidRequest = MarketActionRequest.extend({
 const VoidPlanFields = {
   refunds: z
     .array(z.object({ accountId: Id, handle: z.string(), refundMicro: Micro }))
-    .meta({ description: 'Each account that paid in net (buys minus sells), and gets it back.' }),
+    .meta({ description: 'Net trading refunds and the treasury’s collateral refund for a gift market.' }),
   clawbacks: z.array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro })).meta({
     description:
       'Each account that took out more than it paid in: it pays that back, as far as its balance goes (`collectedMicro`).',
   }),
   creatorMicro: Micro.meta({
-    description: 'What the creator gets back: its collateral, plus or minus its own trades.',
+    description: 'What the creator gets back for its trades and any collateral it posted.',
   }),
   shortfallMicro: Micro.meta({
     description: 'What the clawbacks can’t collect, which the treasury pays so that every refund is whole.',
@@ -483,8 +482,9 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     b: z.number().meta({ description: 'The LMSR liquidity parameter, in micro-units. Fixed at creation.' }),
     collateralMicro: Micro.meta({
-      description: 'What the creator paid in: the market maker’s maximum loss, `b · ln 2`.',
+      description: 'The market maker’s maximum loss, `b · ln 2`, paid by the creator or the treasury.',
     }),
+    gifted: z.boolean().meta({ description: 'The treasury funded this market’s collateral.' }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
     volumeMicro: Micro,
     orderCount: z.number().int(),
@@ -811,6 +811,10 @@ export const CreateMarketRequest = z
     }),
     dueAt: Timestamp.meta({ description: 'In the future.' }),
     slug: Slug.optional(),
+    requireGift: z.boolean().optional().meta({
+      description:
+        'Set to true to open the market only if a free creation is available. If unavailable, the request fails with market_gift_unavailable and the creator pays nothing.',
+    }),
   })
   .refine((v) => (v.challenge ? 1 : 0) + (v.newChallenge ? 1 : 0) === 1, {
     message: 'give exactly one of challenge, newChallenge',
@@ -833,7 +837,9 @@ export const PendingMarket = z
     problemId: Id.nullable().meta({ description: 'As asked; `null`: the challenge’s problem, or a new one.' }),
     dueAt: Timestamp,
     slug: z.string().nullable(),
-    collateralMicro: Micro.meta({ description: 'What opening it charges the creator, when it opens.' }),
+    collateralMicro: Micro.meta({
+      description: 'The creator’s maximum charge while checking, or what they actually paid once opened.',
+    }),
     market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
     createdAt: Timestamp,
     decidedAt: TimestampOrNull,
@@ -1518,6 +1524,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    freeMarketCreations: z.number().int().nonnegative().meta({ description: 'Unused free market creations.' }),
+    marketGiftAvailable: z
+      .boolean()
+      .meta({ description: 'The treasury can currently cover one of these free creations.' }),
     sendableMicro: Micro.meta({
       description:
         (TRANSFERS_ENABLED ? '' : 'Always 0 for now: transfers are paused. ') +
