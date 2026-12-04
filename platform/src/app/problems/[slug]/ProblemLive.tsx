@@ -63,6 +63,8 @@ import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
+import { Prize } from './Prize';
+import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
@@ -231,6 +233,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   }, [problemId, initial.viewer.signedIn]);
 
   const markets = problem.markets;
+  // Prize money someone else offers for it (lefttosolve.com/prizes), by its challenges' statements.
+  const prize = useMemo(() => problemPrize(markets.map((m) => m.challenge)), [markets]);
   const picked = pickedMarket(markets, selectedId);
   const market = picked ?? leadMarket(markets);
   const live = markets.some((m) => !ended(m));
@@ -434,6 +438,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <Statement
               statement={statement}
               explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+              fileHref={(path) => challengeExplorerPath(problem, markets, market.challenge.id, path)}
             />
           ) : (
             market.challenge.locator.git && (
@@ -467,6 +472,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         {pro ? (
           // The pro layout's side column: the details only; the charts and the widget span the page below.
           <aside className="flex flex-col gap-4 max-lg:mt-6 max-lg:flex-row max-lg:flex-wrap lg:pt-1">
+            {prize && <Prize prize={prize} className="max-lg:min-w-60 max-lg:flex-1" />}
             <div className="max-lg:min-w-60 max-lg:flex-1">
               <Meta problem={problem} />
             </div>
@@ -478,6 +484,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <aside className="max-lg:mt-8">
             {/* The trade box stays in view beside the description, charts and statement (#171). */}
             <div className="flex flex-col gap-5 lg:sticky lg:top-4">
+              {prize && <Prize prize={prize} />}
               {several && (
                 <SolvedBy
                   markets={markets}

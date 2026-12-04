@@ -76,6 +76,7 @@ import { pageUrl } from './site';
 import { marketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
+import { presentDeprecation } from './verifier-deprecation';
 import { progressOf } from './progress';
 import type { RunProgress } from '@/lib/run-progress';
 
@@ -216,6 +217,7 @@ export function presentVerifier(v: Verifier) {
     },
     official: v.official,
     versions: cleanVersions(v.versions),
+    deprecated: presentDeprecation(v),
     reusesArchivesOf: v.reusesArchivesOf,
     createdAt: v.createdAt,
   };

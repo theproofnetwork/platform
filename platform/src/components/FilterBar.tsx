@@ -113,6 +113,7 @@ export function FilterBar({
   fields,
   order,
   keep = {},
+  suggested,
   label,
   className,
 }: {
@@ -122,6 +123,11 @@ export function FilterBar({
   order: OrderBy;
   /** Other parameters of the address that a choice keeps (a search). */
   keep?: Record<string, string>;
+  /**
+   * A few values of a choice filter, one click each, beside "Filter by": the most used tags. A click ticks the value or,
+   * when it is already ticked, unticks it, as in the filter's own list.
+   */
+  suggested?: { key: string; values: string[] };
   /** What the bar is called, for a screen reader: "Filter and order the markets". */
   label?: string;
   className?: string;
@@ -193,6 +199,7 @@ export function FilterBar({
   const listId = useId();
 
   const field = fields.find((f) => f.key === picking) ?? null;
+  const suggestedField = fields.find((f): f is ChoiceField => f.kind === 'choice' && f.key === suggested?.key);
   const set = fields.filter(isSet);
 
   function open(next: boolean, key: string | null = null) {
@@ -410,6 +417,38 @@ export function FilterBar({
           )}
         </PopoverContent>
       </Popover>
+
+      {suggestedField && suggested && suggested.values.length > 0 && (
+        <span
+          className="inline-flex flex-wrap items-center gap-1.5 text-xs"
+          aria-label="Suggested filters"
+          role="group"
+        >
+          {suggested.values.map((v) => {
+            const on = shownOf(suggestedField).includes(v);
+            const next = on ? shownOf(suggestedField).filter((x) => x !== v) : [...shownOf(suggestedField), v];
+            return (
+              // A link, so it works without JavaScript; with it, the bar shows the click at once.
+              <Link
+                key={v}
+                href={to({ [suggestedField.key]: next, ...matchParam(suggestedField, next, wayOf(suggestedField)) })}
+                aria-pressed={on}
+                title={`${on ? 'Remove' : 'Filter by'} the ${suggestedField.label.toLowerCase()} “${labelOf(suggestedField, v)}”`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  toggle(suggestedField, v);
+                }}
+                className={cn(
+                  'border px-1.5 py-px leading-snug whitespace-nowrap',
+                  on ? 'border-ink text-ink' : 'border-rule text-muted hover:border-ink hover:text-ink',
+                )}
+              >
+                {labelOf(suggestedField, v)}
+              </Link>
+            );
+          })}
+        </span>
+      )}
 
       {set.map((f) => (
         <span key={f.key} className={chip}>

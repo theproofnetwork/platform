@@ -55,6 +55,8 @@ export interface AnotherTarget {
   verifier: string;
   /** Whether its verifier takes new markets. */
   ready: boolean;
+  /** Its verifier is deprecated (issue #154): no new markets on it, ever. */
+  deprecated: boolean;
   checks: boolean;
   /** Its markets' due dates. */
   dues: string[];
@@ -541,7 +543,13 @@ export function AnotherForm({
       {target && (
         <Fine>Its markets are due {target.dues.map((d) => day(d)).join(', ')}. A new one needs another due date.</Fine>
       )}
-      {target && !target.ready && <Note ok={false}>Its verifier takes no new markets right now.</Note>}
+      {target && !target.ready && (
+        <Note ok={false}>
+          {target.deprecated
+            ? 'Its verifier is deprecated: it takes no new markets. A newer version of it does, on a new statement.'
+            : 'Its verifier takes no new markets right now.'}
+        </Note>
+      )}
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
