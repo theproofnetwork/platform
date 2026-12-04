@@ -48,8 +48,12 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **Every institution is shown, and each person can hide theirs** (#370, replacing #343's "only once more than 5 are
   from it", at the users' request): `showInstitution`, on by default (the migration turned it on for every account,
   as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
-  with the institution redacted ("Hidden by its owner"), and the account isn't on its institution's board. With one
-  person from an institution, showing it says who that is: the switch is the protection.
+  with the institution redacted (the hover says "This person hides their institution"), and the account isn't on its
+  institution's board. A person who hides **still counts** in every institution total (the `traders` of the institutions
+  list): hiding is theirs, it must not shrink an institution's numbers. An institution only hidden
+  accounts are from has no board and isn't listed, as its name would give away what they hid. There is no minimum
+  number of accounts (considered in #370, and dropped): with one person from an institution, showing it says who that
+  is, and the switch is the protection.
 - **An institution has a page, a comparison and a rank** (#362: `/institutions`, `/institutions/<name>`,
   `/institutions/compare?a=&b=`, and `GET /institutions`, `GET /institutions/{name}`). Which institutions exist is
   `rankedInstitutions()`, the ranking's rule (#370), and every page and API call asks it. One it leaves out is a 404, the
