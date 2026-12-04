@@ -79,7 +79,7 @@ export default function AboutPage() {
           . It always quotes a price, so you can buy or sell YES and NO shares at any time, even in a market that no one
           else has traded yet. Trading uses play money ({CURRENCY}). Every trader gets one free market creation, funded
           by the platform. For paid markets, the creator posts the collateral, which is the most the market maker can
-          lose; a larger collateral makes a deeper market, where the odds move less per trade. Whoever funded the market
+          lose. A larger collateral makes a deeper market, where the odds move less per trade. Whoever funded the market
           gets back whatever the market maker has left once the winning shares are paid. Once there are enough traders,
           we may replace the LMSR system with an order book system.
         </p>
