@@ -59,7 +59,7 @@ async function Comparison({ names }: { names: string[] }) {
   const listed = new Set(totals.map((t) => t.name));
   const chosen = names.filter((n) => listed.has(n));
   const missing = names.filter((n) => !listed.has(n));
-  const rows = institutionRows(totals, 'average');
+  const rows = institutionRows(totals);
   const columns = await Promise.all(
     chosen.map(async (name) => ({
       row: rows.find((r) => r.name === name)!,
@@ -96,18 +96,18 @@ async function Comparison({ names }: { names: string[] }) {
             </thead>
             <TableBody>
               <Line label="Traders">{columns.map((c) => c.row.traders)}</Line>
-              <Line label="Average gain per trader">
-                {columns.map((c) => (
-                  <Gain key={c.row.name} micro={c.row.averageGainMicro} />
-                ))}
-              </Line>
-              <Line label="Place by average gain">{columns.map((c) => `${c.ranks.average} of ${c.ranks.of}`)}</Line>
               <Line label="Total gain">
                 {columns.map((c) => (
                   <Gain key={c.row.name} micro={c.row.gainMicro} />
                 ))}
               </Line>
               <Line label="Place by total gain">{columns.map((c) => `${c.ranks.total} of ${c.ranks.of}`)}</Line>
+              <Line label="Average gain per trader">
+                {columns.map((c) => (
+                  <Gain key={c.row.name} micro={c.row.averageGainMicro} />
+                ))}
+              </Line>
+              <Line label="Place by average gain">{columns.map((c) => `${c.ranks.average} of ${c.ranks.of}`)}</Line>
               <Line label="Accepted proofs">{columns.map((c) => c.row.proofs)}</Line>
               <Line label="Traded">{columns.map((c) => compactMoney(c.row.volumeMicro))}</Line>
               <Line label="Best trader">

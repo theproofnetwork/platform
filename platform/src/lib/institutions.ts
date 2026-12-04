@@ -28,16 +28,19 @@ export function comparePath(names: readonly string[]): string {
 }
 
 /**
- * What the institutions can be ranked by, in the table's column order: the average gain per trader (the default: a
- * total only favours the big ones), the total gain, the accepted proofs.
+ * What the institutions can be ranked by, in the table's column order: the total gain (the default), the average gain
+ * per trader (which a big institution does not win by size alone), the accepted proofs.
  */
-export const INSTITUTION_SORTS = ['average', 'total', 'proofs'] as const;
+export const INSTITUTION_SORTS = ['total', 'average', 'proofs'] as const;
 export type InstitutionSort = (typeof INSTITUTION_SORTS)[number];
 
-/** What each order is called in a sentence: "by average gain per trader". */
+/** The order the ranking starts with, and the one a place without a stated order is under: the total gain. */
+export const DEFAULT_INSTITUTION_SORT: InstitutionSort = 'total';
+
+/** What each order is called in a sentence: "by total gain". */
 export const INSTITUTION_SORT_PHRASES: Record<InstitutionSort, string> = {
-  average: 'average gain per trader',
   total: 'total gain',
+  average: 'average gain per trader',
   proofs: 'accepted proofs',
 };
 
@@ -126,7 +129,7 @@ export interface InstitutionRow {
  */
 export function institutionRows(
   totals: readonly InstitutionTotals[],
-  sort: InstitutionSort = 'average',
+  sort: InstitutionSort = DEFAULT_INSTITUTION_SORT,
   order: 'asc' | 'desc' = 'desc',
 ): InstitutionRow[] {
   const sorted = [...totals].sort((a, b) => moreFirst(a, b, sort) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -151,10 +154,10 @@ export function institutionRows(
 export function ranksOf(
   totals: readonly InstitutionTotals[],
   name: string,
-): { average: number; total: number; proofs: number; of: number } | null {
+): { total: number; average: number; proofs: number; of: number } | null {
   if (!totals.some((t) => t.name === name)) return null;
   const rankUnder = (sort: InstitutionSort) => institutionRows(totals, sort).find((r) => r.name === name)!.rank;
-  return { average: rankUnder('average'), total: rankUnder('total'), proofs: rankUnder('proofs'), of: totals.length };
+  return { total: rankUnder('total'), average: rankUnder('average'), proofs: rankUnder('proofs'), of: totals.length };
 }
 
 /** The names asked for in the comparison's parameters: trimmed, without blanks and repeats, in order, at most four. */

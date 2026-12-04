@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   averageGainMicro,
   comparePath,
+  DEFAULT_INSTITUTION_SORT,
   institutionOfSegment,
   institutionPath,
   institutionRows,
@@ -74,12 +75,18 @@ describe('sorting and ranking institutions (#362)', () => {
   ];
   const names = (rows: { name: string }[]) => rows.map((r) => r.name);
 
-  it('F-362-AC3: the average gain per trader is the default order, not the total', () => {
+  it('F-362-AC3: the total gain is the default order; the average gain per trader is another', () => {
+    expect(DEFAULT_INSTITUTION_SORT).toBe('total');
     const rows = institutionRows(field);
-    expect(names(rows)).toEqual(['Small College', 'Mid Institute', 'Big University']);
+    expect(names(rows)).toEqual(['Big University', 'Mid Institute', 'Small College']);
     expect(rows.map((r) => r.rank)).toEqual([1, 2, 3]);
-    expect(rows[0].averageGainMicro).toBe(300n * U);
-    expect(rows[2].averageGainMicro).toBe(100n * U);
+    expect(rows[0].gainMicro).toBe(1000n * U);
+    expect(rows).toEqual(institutionRows(field, 'total'));
+    // By the average per trader, the small one is first.
+    const byAverage = institutionRows(field, 'average');
+    expect(names(byAverage)).toEqual(['Small College', 'Mid Institute', 'Big University']);
+    expect(byAverage[0].averageGainMicro).toBe(300n * U);
+    expect(byAverage[2].averageGainMicro).toBe(100n * U);
   });
 
   it('F-362-AC3: sorts by total gain and by accepted proofs, each the most first', () => {
@@ -96,13 +103,13 @@ describe('sorting and ranking institutions (#362)', () => {
   it('F-362-AC3: the order is decided on exact figures, not on rounded averages', () => {
     // 1000/3 = 333.33.. and 667/2 = 333.5: equal once rounded to the unit, but the second is more.
     const close = [total('Three', 3, 1000n), total('Two', 2, 667n)];
-    expect(institutionRows(close).map((r) => r.name)).toEqual(['Two', 'Three']);
+    expect(institutionRows(close, 'average').map((r) => r.name)).toEqual(['Two', 'Three']);
     // The exact fractions, in micro-units: 1/3 against 1/3 is a tie.
     const tie = [
       { name: 'B', traders: 3, gainMicro: 1n, proofs: 0, volumeMicro: 0n },
       { name: 'A', traders: 6, gainMicro: 2n, proofs: 0, volumeMicro: 0n },
     ];
-    expect(institutionRows(tie).map((r) => [r.name, r.rank])).toEqual([
+    expect(institutionRows(tie, 'average').map((r) => [r.name, r.rank])).toEqual([
       ['A', 1],
       ['B', 1],
     ]);

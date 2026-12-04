@@ -10,7 +10,7 @@ import { Ref } from './schemas';
 
 /** `GET /institutions` and `GET /institutions/{name}` (#362): the institutions the ranking shows, against each other. */
 
-/** The ranking of institutions, by average gain per trader unless asked otherwise. */
+/** The ranking of institutions, by total gain unless asked otherwise. */
 export const getInstitutions = route(async (req) => {
   const principal = await authenticate(req);
   const q = parseQuery(req, S.InstitutionsQuery);

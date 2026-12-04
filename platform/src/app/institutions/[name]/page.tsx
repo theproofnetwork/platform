@@ -131,7 +131,7 @@ async function Share({ name }: { name: string }) {
       url={pageUrl(institutionPath(name))}
       text={institutionShareText({
         name,
-        rank: institution.ranks.average,
+        rank: institution.ranks.total,
         traders: institution.traders,
         gainMicro: institution.gainMicro,
       })}
@@ -159,21 +159,21 @@ async function Numbers({ name }: { name: string }) {
       </thead>
       <TableBody>
         <tr>
-          <Td className="font-serif text-[15px]">Average gain per trader</Td>
-          <Td numeric>
-            <Gain micro={institution.averageGainMicro} />
-          </Td>
-          <Td numeric className="pl-5">
-            {place(ranks.average)}
-          </Td>
-        </tr>
-        <tr>
           <Td className="font-serif text-[15px]">Total gain</Td>
           <Td numeric>
             <Gain micro={institution.gainMicro} />
           </Td>
           <Td numeric className="pl-5">
             {place(ranks.total)}
+          </Td>
+        </tr>
+        <tr>
+          <Td className="font-serif text-[15px]">Average gain per trader</Td>
+          <Td numeric>
+            <Gain micro={institution.averageGainMicro} />
+          </Td>
+          <Td numeric className="pl-5">
+            {place(ranks.average)}
           </Td>
         </tr>
         <tr>

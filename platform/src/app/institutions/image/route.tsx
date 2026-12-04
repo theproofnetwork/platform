@@ -1,4 +1,4 @@
-import { isInstitutionSort } from '@/lib/institutions';
+import { DEFAULT_INSTITUTION_SORT, isInstitutionSort } from '@/lib/institutions';
 import { institutionsImagePath } from '@/lib/ranking-share';
 import { cachedPreview, trackUnfurl } from '@/server/og';
 import { drawInstitutionsImage } from '@/server/ranking-images';
@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const sortParam = params.get('sort');
-  const sort = isInstitutionSort(sortParam) ? sortParam : 'average';
+  const sort = isInstitutionSort(sortParam) ? sortParam : DEFAULT_INSTITUTION_SORT;
   const order = params.get('order') === 'asc' ? 'asc' : 'desc';
   const path = institutionsImagePath({ sort, order });
   const res = await cachedPreview(req, path, () => drawInstitutionsImage(sort, order));

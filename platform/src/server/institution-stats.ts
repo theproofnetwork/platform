@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { accounts, ledgerEntries, orders, submissions } from '@/db/schema';
 import {
+  DEFAULT_INSTITUTION_SORT,
   institutionRows,
   ranksOf,
   totalsOf,
@@ -84,7 +85,7 @@ export async function institutionTotals(database: Db = getDb()): Promise<Institu
 
 /** The ranking of institutions (#362), as `institutionRows` lists it. */
 export async function institutionRanking(
-  sort: InstitutionSort = 'average',
+  sort: InstitutionSort = DEFAULT_INSTITUTION_SORT,
   order: 'asc' | 'desc' = 'desc',
   database: Db = getDb(),
 ): Promise<InstitutionRow[]> {
@@ -102,7 +103,7 @@ export interface BestTrader {
 /** One institution as its page and `GET /institutions/{name}` show it. */
 export interface InstitutionView extends InstitutionRow {
   /** Its place under each sort, out of `of` institutions. `rank` is the one under the sort asked for. */
-  ranks: { average: number; total: number; proofs: number; of: number };
+  ranks: { total: number; average: number; proofs: number; of: number };
   /** `null` when no one from it is listed (everyone hides, #370). */
   best: BestTrader | null;
 }
@@ -123,7 +124,7 @@ export async function bestTrader(name: string, database: Db = getDb()): Promise<
 export async function findInstitution(name: string, database: Db = getDb()): Promise<InstitutionView | null> {
   const totals = await institutionTotals(database);
   const ranks = ranksOf(totals, name);
-  const row = institutionRows(totals, 'average').find((r) => r.name === name);
+  const row = institutionRows(totals).find((r) => r.name === name);
   if (!ranks || !row) return null;
   return { ...row, ranks, best: await bestTrader(name, database) };
 }

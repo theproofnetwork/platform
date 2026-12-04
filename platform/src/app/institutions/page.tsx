@@ -9,6 +9,7 @@ import { EmptyState, ScrollArea, Table, TableBody, Td, Th } from '@/components/u
 import { hrefWith, nameMatches } from '@/lib/filters';
 import {
   compareInstitutionsPath,
+  DEFAULT_INSTITUTION_SORT,
   institutionPath,
   institutionsPath,
   INSTITUTION_SORT_PHRASES,
@@ -30,7 +31,7 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata({ searchParams }: { searchParams: Promise<Search> }): Promise<Metadata> {
   const sp = await searchParams;
   const sortParam = one(sp.sort);
-  const sort: InstitutionSort = isInstitutionSort(sortParam) ? sortParam : 'average';
+  const sort: InstitutionSort = isInstitutionSort(sortParam) ? sortParam : DEFAULT_INSTITUTION_SORT;
   const order = one(sp.order) === 'asc' ? 'asc' : 'desc';
   const find = one(sp.institution)?.trim().slice(0, 100) || null;
   const share = institutionsShare({ sort, order, find }, INSTITUTION_SORT_PHRASES[sort]);
@@ -46,22 +47,22 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 /** The columns that rank, in order, with what each heading says and means. */
 const COLUMNS: { sort: InstitutionSort; phrase: string; label: string; title: string }[] = [
   {
-    sort: 'average',
-    phrase: 'average gain per trader',
-    label: 'Average gain',
-    title: 'What a trader from it gained on average (net worth minus what was given), rounded',
-  },
-  {
     sort: 'total',
     phrase: 'total gain',
     label: 'Total gain',
     title: 'What all its traders gained, added up, rounded',
   },
+  {
+    sort: 'average',
+    phrase: 'average gain per trader',
+    label: 'Average gain',
+    title: 'What a trader from it gained on average (net worth minus what was given), rounded',
+  },
   { sort: 'proofs', phrase: 'accepted proofs', label: 'Proofs', title: 'Proofs of its traders that passed' },
 ];
 
 /** The order the page starts with; an address names an order only when it is another. */
-const DEFAULTS = { sort: 'average', order: 'desc' };
+const DEFAULTS = { sort: DEFAULT_INSTITUTION_SORT, order: 'desc' };
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -70,9 +71,8 @@ function one(v: string | string[] | undefined): string | undefined {
 }
 
 /**
- * The ranking of institutions (#362): each institution the traders' ranking shows, against the others, by the average
- * gain per trader (the default: a total only favours the big ones), the total gain or the accepted proofs, with how
- * many traders each has. Each name links to its page. A heading links to that order, the most first; on the column
+ * The ranking of institutions (#362): each institution the traders' ranking shows, against the others, by the total
+ * gain (the default), the average gain per trader or the accepted proofs, with how many traders each has. Each name links to its page. A heading links to that order, the most first; on the column
  * already sorted, to the other direction: plain links, so it works without JavaScript.
  *
  * The rank is a place under the sorted column and stays when the other direction is shown, or when `?institution=`
@@ -85,7 +85,7 @@ export default async function InstitutionsPage({ searchParams }: { searchParams:
   const sp = await searchParams;
   const sortParam = one(sp.sort);
   const find = one(sp.institution)?.trim().slice(0, 100) || null;
-  const sort: InstitutionSort = isInstitutionSort(sortParam) ? sortParam : 'average';
+  const sort: InstitutionSort = isInstitutionSort(sortParam) ? sortParam : DEFAULT_INSTITUTION_SORT;
   const orderParam = one(sp.order);
   const order = orderParam === 'asc' ? 'asc' : 'desc';
 
@@ -136,7 +136,7 @@ export default async function InstitutionsPage({ searchParams }: { searchParams:
         <Board sort={sort} order={order} find={find} href={href} />
       </Suspense>
       <p className="mt-4 text-center font-sans text-xs text-faint">
-        A total favours big institutions, so the average per trader comes first.{' '}
+        A total favours big institutions: order by the average gain to compare them by their traders.{' '}
         <Link href={compareInstitutionsPath} className="underline">
           Compare institutions
         </Link>
@@ -220,10 +220,10 @@ async function Board({
                   {r.traders}
                 </Td>
                 <Td numeric className="pl-5">
-                  <Gain micro={r.averageGainMicro} />
+                  <Gain micro={r.gainMicro} />
                 </Td>
                 <Td numeric className="pl-5">
-                  <Gain micro={r.gainMicro} />
+                  <Gain micro={r.averageGainMicro} />
                 </Td>
                 <Td numeric className="pl-5">
                   {r.proofs}

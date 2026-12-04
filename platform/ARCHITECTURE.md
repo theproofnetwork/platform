@@ -57,7 +57,7 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   the ranking counts, those who hide their institution too: they are left out of the list of traders, not of the
   totals. The gain of an account is its net worth minus what it was given (`profitMicro`), an institution's total is their
   sum, and its average is the total over its traders; orders compare the exact fractions, so rounding never decides one.
-  The default order is the average, since a total favours the big institutions. Amounts are published to two
+  The default order is the total gain; the average per trader is the order that a big institution does not win by size alone. Amounts are published to two
   significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
   has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
   queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.

@@ -204,9 +204,11 @@ describe('the numbers of institutions (#362)', () => {
     expect([view!.ranks.average, view!.ranks.total].sort()).not.toEqual([]);
   });
 
-  it('F-362-AC3: ranks the institutions by average gain per trader by default, the total or the proofs on request', async () => {
+  it('F-362-AC3: ranks the institutions by total gain by default, the average per trader or the proofs on request', async () => {
     await field();
     const totals = Object.fromEntries((await institutionTotals(db)).map((t) => [t.name, t]));
+    // No order named: the total.
+    expect(await institutionRanking(undefined, 'desc', db)).toEqual(await institutionRanking('total', 'desc', db));
     const byAverage = await institutionRanking('average', 'desc', db);
     const better =
       totals['ETH Zurich'].gainMicro >= totals['Example University'].gainMicro ? 'ETH Zurich' : 'Example University';
@@ -284,7 +286,7 @@ describe('the API of institutions (#362)', () => {
     const { eth } = await field();
     const res = await api('GET', '/institutions');
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ sort: 'average', order: 'desc' });
+    expect(res.body).toMatchObject({ sort: 'total', order: 'desc' });
     expect(res.body.items).toHaveLength(2);
     expect(res.body.items[0]).toMatchObject({ rank: 1, traders: 6 });
     expect(res.body.items[0].url).toMatch(/\/institutions\/(ETH%20Zurich|Example%20University)$/);

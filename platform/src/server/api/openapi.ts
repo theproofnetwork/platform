@@ -861,7 +861,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'The institutions, ranked against each other',
       description:
-        'Each institution the ranking shows (#362), with how many traders are from it, their total gain, the average gain per trader and their accepted proofs. By default the average gain per trader, the most first: a total favours big institutions. People who hide their institution are counted in these figures; they are not listed on its board. Amounts are to two significant figures, and no count of trades or markets is given.',
+        'Each institution the ranking shows (#362), with how many traders are from it, their total gain, the average gain per trader and their accepted proofs. By default the total gain, the most first; `sort=average` ranks by the gain per trader, which a big institution does not win by size alone. People who hide their institution are counted in these figures; they are not listed on its board. Amounts are to two significant figures, and no count of trades or markets is given.',
       request: { query: IS.InstitutionsQuery },
       ok: { status: 200, schema: IS.InstitutionRanking, description: 'The institutions.' },
     }),

@@ -191,15 +191,15 @@ export async function drawInstitutionImage(name: string): Promise<Response> {
         <div style={{ display: 'flex', flexDirection: 'column', width: 380 }}>
           <span
             style={{ display: 'flex', fontFamily: SERIF, fontSize: 150, lineHeight: 1 }}
-          >{`#${found.ranks.average}`}</span>
+          >{`#${found.ranks.total}`}</span>
           <span style={{ display: 'flex', marginTop: 6, fontSize: 26, color: C.muted }}>
             {`of ${found.ranks.of} institutions`}
           </span>
         </div>
         <div style={{ display: 'flex', marginLeft: 'auto', paddingBottom: 8 }}>
           {stat('traders', String(found.traders))}
-          {stat('gain per trader', signedFigure(found.averageGainMicro))}
           {stat('total gain', signedFigure(found.gainMicro))}
+          {stat('gain per trader', signedFigure(found.averageGainMicro))}
         </div>
       </div>
     </div>,

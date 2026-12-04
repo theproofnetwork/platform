@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { INSTITUTION_SORTS } from '@/lib/institutions';
+import { DEFAULT_INSTITUTION_SORT, INSTITUTION_SORTS } from '@/lib/institutions';
 import { Micro, PageUrl } from './schemas';
 
 /** The schemas of `GET /institutions` and `GET /institutions/{name}` (#362), apart from `schemas.ts` as `source-handlers.ts` is. */
 
 export const InstitutionsQuery = z.object({
-  sort: z.enum(INSTITUTION_SORTS).default('average').meta({
+  sort: z.enum(INSTITUTION_SORTS).default(DEFAULT_INSTITUTION_SORT).meta({
     description:
-      'What to rank by: `average` (the gain per trader, the default: a total favours the big institutions), `total` (the gain of all its traders added up), `proofs` (submissions that passed).',
+      'What to rank by: `total` (the gain of all its traders added up, the default), `average` (the gain per trader: a total favours the big institutions), `proofs` (submissions that passed).',
   }),
   order: z.enum(['desc', 'asc']).default('desc').meta({ description: '`desc`: the most first.' }),
 });
@@ -68,6 +68,5 @@ export const Institution = InstitutionNumbers.extend({
     }),
 }).meta({
   id: 'Institution',
-  description:
-    'One institution: its numbers and where it stands under each way of ranking. `rank` is by average gain per trader.',
+  description: 'One institution: its numbers and where it stands under each way of ranking. `rank` is by total gain.',
 });

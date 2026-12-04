@@ -130,14 +130,15 @@ describe('what sharing the institutions sends (#361)', () => {
   });
 
   it('F-361-AC2: the ranking of institutions is shared as its address says, with its image', () => {
-    expect(institutionsShare({ sort: 'average', order: 'desc', find: null }, 'average gain per trader')).toEqual({
+    // The default is the total gain: its address and its image have no query.
+    expect(institutionsShare({ sort: 'total', order: 'desc', find: null }, 'total gain')).toEqual({
       path: '/institutions',
-      text: 'Institutions on qedmarket, by average gain per trader',
+      text: 'Institutions on qedmarket, by total gain',
       imagePath: '/institutions/image',
     });
-    const total = institutionsShare({ sort: 'total', order: 'asc', find: 'eth' }, 'total gain');
-    expect(total.path).toBe('/institutions?sort=total&order=asc&institution=eth');
-    expect(total.imagePath).toBe('/institutions/image?sort=total&order=asc');
+    const average = institutionsShare({ sort: 'average', order: 'asc', find: 'eth' }, 'average gain per trader');
+    expect(average.path).toBe('/institutions?sort=average&order=asc&institution=eth');
+    expect(average.imagePath).toBe('/institutions/image?sort=average&order=asc');
     expect(institutionsImagePath({ sort: 'proofs', order: 'desc' })).toBe('/institutions/image?sort=proofs');
   });
 
@@ -163,11 +164,15 @@ describe('the share button of each page (#361)', () => {
   });
 
   it('F-361-AC2: the ranking of institutions’ button gets its order', async () => {
-    const page = await InstitutionsPage({ searchParams: Promise.resolve({ sort: 'total' }) });
+    const page = await InstitutionsPage({ searchParams: Promise.resolve({ sort: 'average' }) });
     const [share] = elementsOf(page, ShareDialog);
-    expect(share.props.url).toBe('http://test.local/institutions?sort=total');
-    expect(share.props.text).toBe('Institutions on qedmarket, by total gain');
+    expect(share.props.url).toBe('http://test.local/institutions?sort=average');
+    expect(share.props.text).toBe('Institutions on qedmarket, by average gain per trader');
     expect(share.props.extras).toBeUndefined();
+    // Without an order: the total gain, at the plain address.
+    const plain = elementsOf(await InstitutionsPage({ searchParams: Promise.resolve({}) }), ShareDialog)[0];
+    expect(plain.props.url).toBe('http://test.local/institutions');
+    expect(plain.props.text).toBe('Institutions on qedmarket, by total gain');
   });
 
   it('F-361-AC1: a pasted link unfurls with the page’s image: og:image and the large card point at it', async () => {

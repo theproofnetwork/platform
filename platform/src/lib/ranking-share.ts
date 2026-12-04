@@ -1,6 +1,6 @@
 import { hrefWith, joinWords } from './filters';
 import { compactQed, showsAsZero, signedCompactMoney } from './format';
-import { institutionPath, institutionsPath, type InstitutionSort } from './institutions';
+import { DEFAULT_INSTITUTION_SORT, institutionPath, institutionsPath, type InstitutionSort } from './institutions';
 import { rankingPath } from './nav';
 import { isRankingSort, type RankingSort } from './ranking';
 
@@ -54,7 +54,7 @@ export function institutionsImagePath(q: { sort: InstitutionSort; order: 'asc' |
     `${institutionsPath}/image`,
     { sort: q.sort, order: q.order },
     {},
-    { sort: 'average', order: 'desc' },
+    { sort: DEFAULT_INSTITUTION_SORT, order: 'desc' },
   );
 }
 
@@ -78,7 +78,7 @@ export function institutionsShareText(phrase: string): string {
 }
 
 /**
- * The text with a link to an institution's page: its place by average gain per trader, how many traders and what they
+ * The text with a link to an institution's page: its place by total gain, how many traders and what they
  * gained together ("ETH Zurich is number 3 on qedmarket, 12 traders, +1.2k $𝕚 total profit"). Totals only.
  */
 export function institutionShareText(i: { name: string; rank: number; traders: number; gainMicro: bigint }): string {
@@ -165,7 +165,7 @@ export function institutionsShare(
       institutionsPath,
       { sort: state.sort, order: state.order, institution: state.find },
       {},
-      { sort: 'average', order: 'desc' },
+      { sort: DEFAULT_INSTITUTION_SORT, order: 'desc' },
     ),
     text: institutionsShareText(phrase),
     imagePath: institutionsImagePath(state),
