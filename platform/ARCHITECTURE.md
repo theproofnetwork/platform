@@ -288,8 +288,10 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - a house account
   - the conservation invariant from acceptodds
   - one transaction per trade
-  - **Market gifts (#381).** Each trader without a prior market starts with one free creation. Operators can add
-    more by increasing `accounts.free_market_creations`. When funded, `house:treasury` posts the standard collateral
+  - **Market gifts (#381).** Every trader gets one free creation, including traders who already opened a paid market.
+    New accounts start with one credit. The backfill gives a credit to existing traders who have no unused credits and
+    have never redeemed a gift. Operators can add more by increasing `accounts.free_market_creations`.
+    When funded, `house:treasury` posts the standard collateral
     and gets the unused balance back at resolution or its collateral back on a void. Opening a gift market decrements
     the account's credits in the same transaction as the ledger transfer. Pending checks spend a credit only when they
     open. The browser requests gift-only opening when it shows the discount, so a credit used elsewhere during a check
