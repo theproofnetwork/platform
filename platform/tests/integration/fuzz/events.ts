@@ -38,7 +38,7 @@ export abstract class Ev {
   }
 }
 
-type Outcome<T> = { ok: true; value: T } | { ok: false; code: string; error: Error };
+export type Outcome<T> = { ok: true; value: T } | { ok: false; code: string; error: Error };
 
 /** Runs `action`; a platform refusal (an error with a code) is a result, anything else (a deadlock, a bug) is thrown. */
 export async function attempt<T>(action: () => Promise<T>): Promise<Outcome<T>> {
@@ -96,11 +96,42 @@ export class TradeEv extends Ev {
     return this.result?.ok === true && !this.result.value.replayed;
   }
 
+  /**
+   * An order on a market with resting orders crosses a book the model does not keep: what is known (the market's state,
+   * a ban, which refusals are possible) is held, the rest is read back from the database after it (`stale`).
+   */
+  private applyOpaque(model: Model, m: MMarket): string[] {
+    const r = this.result!;
+    const p = this.plan;
+    const refusal =
+      m.status !== 'open'
+        ? 'market_not_open'
+        : m.paused
+          ? 'market_paused'
+          : model.banned.has(p.trader)
+            ? 'account_banned'
+            : null;
+    if (refusal) return !r.ok && r.code === refusal ? [] : [`expected ${refusal}, got ${show(r, () => 'a fill')}`];
+    if (!r.ok) return BOOK_REFUSALS.has(r.code) ? [] : [`refused with ${r.code}, which a book market does not give`];
+    model.stale = true;
+    if (p.key)
+      model.keys.set(`${p.trader}|${p.key}`, {
+        market: p.market,
+        side: p.side,
+        shares: p.shares,
+        orderId: r.value.orderId,
+      });
+    return [];
+  }
+
   override tags(): string[] {
     const r = this.result;
     if (!r) return [];
     if (!r.ok) return [`trade refused: ${r.code}`];
-    return [r.value.replayed ? 'trade replayed' : 'trade filled', ...(r.value.redeemedPairsMicro > 0n ? ['trade redeemed a pair'] : [])];
+    return [
+      r.value.replayed ? 'trade replayed' : 'trade filled',
+      ...(r.value.redeemedPairsMicro > 0n ? ['trade redeemed a pair'] : []),
+    ];
   }
 
   apply(model: Model): string[] {
@@ -117,7 +148,9 @@ export class TradeEv extends Ev {
       const same = known.market === p.market && known.side === p.side && known.shares === p.shares;
       if (!same) {
         if (r.ok || r.code !== 'idempotency_conflict') {
-          out.push(`a key used for another order must be refused with idempotency_conflict, got ${show(r, () => 'a fill')}`);
+          out.push(
+            `a key used for another order must be refused with idempotency_conflict, got ${show(r, () => 'a fill')}`,
+          );
         }
       } else if (!r.ok) out.push(`a retry must return the first fill, got a refusal ${r.code}`);
       else {
@@ -127,6 +160,7 @@ export class TradeEv extends Ev {
       return out;
     }
 
+    if (m.opaque) return this.applyOpaque(model, m);
     const verdict = decideTrade(model, p);
     if (!r.ok) {
       if (!('refused' in verdict)) {
@@ -142,13 +176,19 @@ export class TradeEv extends Ev {
       return out;
     }
     if (fill.replayed) out.push('a fresh order came back as a replay');
-    if (fill.costMicro !== verdict.cost) out.push(`cost ${fill.costMicro}, the maker prices ${verdict.cost} for the state the model has`);
-    if (fill.feeMicro !== verdict.fee) out.push(`fee ${fill.feeMicro}, MONEY.md's rule gives ${verdict.fee} at ${model.feeBps} bps`);
-    if (fill.redeemedPairsMicro !== verdict.pairs) out.push(`redeemed ${fill.redeemedPairsMicro} pairs, the model expects ${verdict.pairs} (MONEY rule 8)`);
-    if (fill.redeemPayoutMicro !== verdict.pairs) out.push(`the redeem paid ${fill.redeemPayoutMicro}, 1 for each of ${verdict.pairs} pairs (MONEY rule 8)`);
+    if (fill.costMicro !== verdict.cost)
+      out.push(`cost ${fill.costMicro}, the maker prices ${verdict.cost} for the state the model has`);
+    if (fill.feeMicro !== verdict.fee)
+      out.push(`fee ${fill.feeMicro}, MONEY.md's rule gives ${verdict.fee} at ${model.feeBps} bps`);
+    if (fill.redeemedPairsMicro !== verdict.pairs)
+      out.push(`redeemed ${fill.redeemedPairsMicro} pairs, the model expects ${verdict.pairs} (MONEY rule 8)`);
+    if (fill.redeemPayoutMicro !== verdict.pairs)
+      out.push(`the redeem paid ${fill.redeemPayoutMicro}, 1 for each of ${verdict.pairs} pairs (MONEY rule 8)`);
     if (fill.sharesMicro !== p.shares) out.push(`the fill is for ${fill.sharesMicro} shares, not ${p.shares}`);
     if (Math.abs(fill.priceBefore - verdict.before) > 1e-12 || Math.abs(fill.priceAfter - verdict.after) > 1e-12) {
-      out.push(`prices ${fill.priceBefore} to ${fill.priceAfter}, the maker says ${verdict.before} to ${verdict.after}`);
+      out.push(
+        `prices ${fill.priceBefore} to ${fill.priceAfter}, the maker says ${verdict.before} to ${verdict.after}`,
+      );
     }
     // MONEY rule 6, with no help from the maker: the LMSR's cost, computed another way, is what the trader pays rounded
     // up. (The book's cost depends on the path through a level, `specs/market-maker.md` 3.3: it is held to the pool's
@@ -158,7 +198,8 @@ export class TradeEv extends Ev {
       const p0 = lmsrPrices([yes, no], m.b)[indexOf(p.side)];
       const exact = m.b * Math.log(1 - p0 + p0 * Math.exp(Number(p.shares) / m.b));
       const over = Number(fill.costMicro) - exact;
-      if (over < -0.01 || over > 1.01) out.push(`MONEY rule 6: the LMSR trade is worth ${exact} and was charged ${fill.costMicro}`);
+      if (over < -0.01 || over > 1.01)
+        out.push(`MONEY rule 6: the LMSR trade is worth ${exact} and was charged ${fill.costMicro}`);
     }
 
     // The model moves: the trader pays the cost and the fee and is paid the pairs, the maker holds them, the fee is in the pot.
@@ -172,16 +213,26 @@ export class TradeEv extends Ev {
     m.held.set(p.trader, held);
     m[p.side] += p.shares - pairs;
     m[otherSide(p.side)] -= pairs;
-    m.orders.push({ id: fill.orderId, trader: p.trader, side: p.side, shares: p.shares, cost: fill.costMicro, fee: fill.feeMicro, redeemed: pairs });
+    m.orders.push({
+      id: fill.orderId,
+      trader: p.trader,
+      side: p.side,
+      shares: p.shares,
+      cost: fill.costMicro,
+      fee: fill.feeMicro,
+      redeemed: pairs,
+    });
     if (keyId) model.keys.set(keyId, { market: p.market, side: p.side, shares: p.shares, orderId: fill.orderId });
     if (fill.balanceAfterMicro !== model.bal(p.trader)) {
       out.push(`the fill says the balance after is ${fill.balanceAfterMicro}, the model has ${model.bal(p.trader)}`);
     }
-    if (fill.positionAfterMicro !== held[p.side]) out.push(`the fill says the position after is ${fill.positionAfterMicro}, the model has ${held[p.side]}`);
+    if (fill.positionAfterMicro !== held[p.side])
+      out.push(`the fill says the position after is ${fill.positionAfterMicro}, the model has ${held[p.side]}`);
     if (m.maker === 'book') {
       // The book is cut at 99% and 1% (`specs/market-maker.md` 3): a market never leaves it, whatever an order asks for.
       const yes = lmsrPrices([Number(m.yes), Number(m.no)], m.b)[0];
-      if (yes > 0.99 + 1e-6 || yes < 0.01 - 1e-6) out.push(`the book is at ${yes} after the order, past its last level (99% and 1%)`);
+      if (yes > 0.99 + 1e-6 || yes < 0.01 - 1e-6)
+        out.push(`the book is at ${yes} after the order, past its last level (99% and 1%)`);
     }
     return out;
   }
@@ -190,6 +241,18 @@ export class TradeEv extends Ev {
 // ---------------------------------------------------------------------------
 // the end of a market
 // ---------------------------------------------------------------------------
+
+/** What an order may be refused for on a market with resting orders: the book decides which, the model does not. */
+export const BOOK_REFUSALS = new Set([
+  'invalid_size',
+  'slippage_exceeded',
+  'insufficient_shares',
+  'insufficient_balance',
+  'self_cross',
+  'too_many_fills',
+  'too_many_orders',
+  'limit_orders_unsupported',
+]);
 
 export class ResolveEv extends Ev {
   result?: Outcome<boolean>;
@@ -224,8 +287,15 @@ export class ResolveEv extends Ev {
     // A resolution is idempotent: on a market that has ended, or one that is paused, it changes nothing and says false.
     const expected = m.status === 'open' && !m.paused;
     if (!r.ok) return [`resolve was refused with ${r.code}`];
-    if (r.value !== expected) out.push(`resolve answered ${r.value}, the market is ${m.status}${m.paused ? ' and paused' : ''}`);
+    if (r.value !== expected)
+      out.push(`resolve answered ${r.value}, the market is ${m.status}${m.paused ? ' and paused' : ''}`);
     if (!expected) return out;
+    if (m.opaque) {
+      // Resting orders are cancelled and their escrow given back as it ends: the database says who got what.
+      m.status = 'resolved';
+      model.stale = true;
+      return out;
+    }
 
     // Each winning share pays 1 from the maker; the rest goes back to the funder, and out of the pot what repays its loss
     // and its share (MONEY.md, "The fee"), the treasury the rest.
@@ -238,7 +308,10 @@ export class ResolveEv extends Ev {
     }
     const makerName = `maker:${m.name}`;
     const remainder = model.bal(makerName) - m.pot - paid;
-    if (remainder < 0n) out.push(`invariant 11: ${m.name}'s maker holds ${model.bal(makerName)}, less than the pot ${m.pot} and the payout ${paid}`);
+    if (remainder < 0n)
+      out.push(
+        `invariant 11: ${m.name}'s maker holds ${model.bal(makerName)}, less than the pot ${m.pot} and the payout ${paid}`,
+      );
     const split = potSplit(m.collateral, remainder, m.pot, m.shareBps);
     model.add(m.creator, split.creator);
     model.add('treasury', split.treasury);
@@ -285,7 +358,16 @@ export class VoidEv extends Ev {
     const r = this.result!;
     if (m.status !== 'open') {
       const code = m.status === 'resolved' ? 'market_already_resolved' : 'market_not_open';
-      return r.ok || r.code !== code ? [`void of a ${m.status} market must be refused with ${code}, got ${show(r, () => 'ok')}`] : [];
+      return r.ok || r.code !== code
+        ? [`void of a ${m.status} market must be refused with ${code}, got ${show(r, () => 'ok')}`]
+        : [];
+    }
+    if (m.opaque) {
+      if (r.ok) {
+        m.status = 'voided';
+        model.stale = true;
+      } else if (r.code !== 'void_shortfall') return [`void was refused with ${r.code}`];
+      return [];
     }
     // What a void gives back (MONEY.md, "How each operation moves money"): each account its cost and fees less its
     // redeems, the funder also its collateral; an account that gained pays back as far as it holds, the treasury the rest.
@@ -310,11 +392,16 @@ export class VoidEv extends Ev {
     const shortfall = max0(paidOut - model.bal(makerName) - collected);
     const accepted = this.accept ? NO_LIMIT : 0n;
     if (shortfall > accepted) {
-      return !r.ok && r.code === 'void_shortfall' ? [] : [`a void that needs ${shortfall} from the treasury must be refused with void_shortfall, got ${show(r, () => 'ok')}`];
+      return !r.ok && r.code === 'void_shortfall'
+        ? []
+        : [
+            `a void that needs ${shortfall} from the treasury must be refused with void_shortfall, got ${show(r, () => 'ok')}`,
+          ];
     }
     if (!r.ok) return [`void was refused with ${r.code}, the model says it goes through`];
     const out: string[] = [];
-    if (r.value.shortfall !== shortfall) out.push(`the void needed ${r.value.shortfall} from the treasury, the model says ${shortfall}`);
+    if (r.value.shortfall !== shortfall)
+      out.push(`the void needed ${r.value.shortfall} from the treasury, the model says ${shortfall}`);
     for (const [name, delta] of moves) model.add(name, delta);
     model.add(makerName, collected + shortfall - paidOut);
     model.add('treasury', -shortfall);
@@ -322,7 +409,8 @@ export class VoidEv extends Ev {
     m.held = new Map();
     m.paused = false;
     m.status = 'voided';
-    if (model.bal(makerName) !== 0n) out.push(`MONEY rule 5: a void must empty the maker of ${m.name}, ${model.bal(makerName)} is left`);
+    if (model.bal(makerName) !== 0n)
+      out.push(`MONEY rule 5: a void must empty the maker of ${m.name}, ${model.bal(makerName)} is left`);
     return out;
   }
 }
@@ -488,15 +576,23 @@ export class OpenEv extends Ev {
     const r = this.result!;
     const who = `t${this.creator}`;
     const collateral = BigInt(this.collateralUnits) * MICRO;
-    const refusal = model.banned.has(who) ? 'account_banned' : model.bal(who) < collateral ? 'insufficient_balance' : null;
-    if (refusal) return r.ok || r.code !== refusal ? [`opening a market must be refused with ${refusal}, got ${show(r, (m) => m.name)}`] : [];
+    const refusal = model.banned.has(who)
+      ? 'account_banned'
+      : model.bal(who) < collateral
+        ? 'insufficient_balance'
+        : null;
+    if (refusal)
+      return r.ok || r.code !== refusal
+        ? [`opening a market must be refused with ${refusal}, got ${show(r, (m) => m.name)}`]
+        : [];
     if (!r.ok) return [`opening a market was refused with ${r.code}`];
     const m = r.value;
     model.markets.push({ ...m, held: new Map(), orders: [] });
     model.balance.set(`maker:${m.name}`, collateral);
     model.add(who, -collateral);
     // A market keeps the share the setting gave when it opened (MONEY.md, "The fee").
-    return m.shareBps === model.nextShareBps ? [] : [`the market opened with a creator's share of ${m.shareBps} bps, the setting was ${model.nextShareBps}`];
+    return m.shareBps === model.nextShareBps
+      ? []
+      : [`the market opened with a creator's share of ${m.shareBps} bps, the setting was ${model.nextShareBps}`];
   }
 }
-

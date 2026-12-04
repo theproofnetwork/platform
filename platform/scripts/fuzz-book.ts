@@ -26,7 +26,9 @@ for (const arg of process.argv.slice(2)) {
   const match = /^--([a-z]+)=(.+)$/.exec(arg);
   const name = match && wanted.get(match[1]);
   if (!match || !name) {
-    console.error(`fuzz:book: unknown argument ${arg}. Known: ${[...wanted.keys()].map((k) => `--${k}=<value>`).join(' ')}`);
+    console.error(
+      `fuzz:book: unknown argument ${arg}. Known: ${[...wanted.keys()].map((k) => `--${k}=<value>`).join(' ')}`,
+    );
     process.exit(2);
   }
   env[name] = match[2];
@@ -37,8 +39,12 @@ if (!(env.TEST_DATABASE_URL || env.DATABASE_URL)) {
 }
 
 const bin = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
-const run = spawnSync(process.execPath, [bin, 'run', 'tests/integration/fuzz/book-fuzz.test.ts', '--project', 'integration', '-t', 'F-219-fuzz-runs'], {
-  stdio: 'inherit',
-  env,
-});
+const run = spawnSync(
+  process.execPath,
+  [bin, 'run', 'tests/integration/book-fuzz.test.ts', '--project', 'integration', '-t', 'F-219-fuzz-runs'],
+  {
+    stdio: 'inherit',
+    env,
+  },
+);
 process.exit(run.status ?? 1);

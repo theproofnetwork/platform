@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
-import { accounts, ledgerEntries, markets, outcomes, positions, settings, type Account } from '@/db/schema';
+import { accounts, ledgerEntries, markets, orders, outcomes, positions, settings, type Account } from '@/db/schema';
 import { unitsToMicro } from '@/lib/money';
 import { createMarket, treasuryAccount } from '@/server/engine';
 import { reconcileBalances } from '@/server/ledger';
@@ -9,7 +9,7 @@ import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings'
 import { cost as lmsrCost, prices as lmsrPrices } from '@/lib/lmsr';
 import { db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from '../helpers';
 import { COLLATERAL_UNITS, GRANT_UNITS, makerOf, Model, stateOf, type MMarket } from './model';
-import { featureHoldsInMaker, featureTables } from './features';
+import { featureHoldsInMaker, featureInvariants, featureMarketsWithOrders, featureTables } from './features';
 
 /**
  * The world the fuzz runs in: a real database with a few traders, two admins, the treasury and some markets, and the
@@ -51,12 +51,10 @@ export class World {
     const started = performance.now();
     await resetDatabase();
     const w = new World(config);
-    await db
-      .insert(settings)
-      .values([
-        { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
-        { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
-      ]);
+    await db.insert(settings).values([
+      { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
+      { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
+    ]);
     w.model.feeBps = config.feeBps;
     w.model.nextShareBps = config.shareBps;
     for (const [i, units] of GRANT_UNITS.entries()) {
@@ -149,6 +147,7 @@ export class World {
       pot: 0n,
       held: new Map(),
       orders: [],
+      opaque: false,
     };
     this.register(`maker:${name}`, m.makerAccountId);
     this.outcomeNames.set(m.yesId, `${name}.yes`);
@@ -202,11 +201,56 @@ export class World {
     return snap;
   }
 
+  /**
+   * Reads the model back from the database: for what the model cannot predict (a market with resting orders). The rules
+   * and the invariants still hold the result; only the expectation of who got what is taken from the database.
+   */
+  async resync(model: Model): Promise<void> {
+    const snap = await this.snapshot();
+    for (const [key, value] of snap.values) {
+      if (key.startsWith('bal:')) model.balance.set(key.slice(4), value);
+    }
+    const rows = await db.select().from(orders);
+    const withOrders = await featureMarketsWithOrders();
+    for (const m of model.markets) {
+      const row = snap.markets.get(m.name);
+      m.yes = snap.values.get(`sh:${m.name}.yes`) ?? 0n;
+      m.no = snap.values.get(`sh:${m.name}.no`) ?? 0n;
+      m.pot = snap.values.get(`pot:${m.name}`) ?? 0n;
+      if (row) {
+        m.status = row.status as MMarket['status'];
+        m.paused = row.paused;
+      }
+      m.held = new Map();
+      for (const [key, value] of snap.values) {
+        const [kind, holder, outcome] = key.split(':');
+        if (kind !== 'pos' || !outcome.startsWith(`${m.name}.`)) continue;
+        const held = m.held.get(holder) ?? { yes: 0n, no: 0n };
+        held[outcome.endsWith('.yes') ? 'yes' : 'no'] = value;
+        m.held.set(holder, held);
+      }
+      m.orders = rows
+        .filter((o) => o.marketId === m.id)
+        .map((o) => ({
+          id: o.id,
+          trader: this.names.get(o.accountId) ?? o.accountId,
+          side: o.outcomeId === m.yesId ? 'yes' : 'no',
+          shares: o.sharesMicro,
+          cost: o.costMicro,
+          fee: o.feeMicro,
+          redeemed: o.redeemedMicro,
+        }));
+      if (withOrders.has(m.id)) m.opaque = true;
+    }
+    model.stale = false;
+  }
+
   /** A fingerprint of every table an operation of the engine writes: a refused operation must not change it. */
   async fingerprint(): Promise<string> {
     const tables = ['accounts', 'ledger_entries', 'orders', 'positions', 'outcomes', 'markets', ...featureTables()];
     const parts = tables.map(
-      (t) => sql`select ${t} as t, md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as h from ${sql.raw(`"${t}"`)} x`,
+      (t) =>
+        sql`select ${t} as t, md5(coalesce(string_agg(x::text, '|' order by x::text), '')) as h from ${sql.raw(`"${t}"`)} x`,
     );
     const rows = await db.execute<{ t: string; h: string }>(sql.join(parts, sql` union all `));
     return rows.rows.map((r) => `${r.t}=${r.h}`).join(' ');
@@ -310,12 +354,15 @@ export class World {
       out.push(`MONEY rule 1: the ledger adds up to ${ledger[0].total}, the platform was granted ${initial}`);
     }
     for (const d of drift) {
-      out.push(`MONEY rule 1: ${this.names.get(d.accountId)} holds ${d.cached} but its ledger rows add up to ${d.ledger}`);
+      out.push(
+        `MONEY rule 1: ${this.names.get(d.accountId)} holds ${d.cached} but its ledger rows add up to ${d.ledger}`,
+      );
     }
     for (const r of perMarket.rows) {
       out.push(`MONEY rule 2: the ledger rows of ${this.marketName(r.market_id)} add up to ${r.sum}, not 0`);
     }
-    for (const r of fees.rows) out.push(`MONEY rule 4: order ${r.id} says its fee is ${r.fee}, its fee rows took ${-BigInt(r.ledger)}`);
+    for (const r of fees.rows)
+      out.push(`MONEY rule 4: order ${r.id} says its fee is ${r.fee}, its fee rows took ${-BigInt(r.ledger)}`);
     for (const r of redeems.rows) {
       out.push(`MONEY rule 8: order ${r.id} says it redeemed ${r.redeemed}, its redeem rows paid ${r.ledger}`);
     }
@@ -329,13 +376,17 @@ export class World {
         out.push(`MONEY rule 4: the positions in ${name} add up to ${r.positions}, but it has ${r.shares} shares`);
       }
     }
-    for (const r of ended.rows) out.push(`MONEY rule 5: a position is left in an ended market (${this.outcomeNames.get(r.outcome_id)})`);
+    for (const r of ended.rows)
+      out.push(`MONEY rule 5: a position is left in an ended market (${this.outcomeNames.get(r.outcome_id)})`);
     for (const r of pairs.rows) {
-      out.push(`MONEY rule 8: ${this.names.get(r.account_id)} holds a YES and a NO of ${this.marketName(r.market_id)} together`);
+      out.push(
+        `MONEY rule 8: ${this.names.get(r.account_id)} holds a YES and a NO of ${this.marketName(r.market_id)} together`,
+      );
     }
     for (const problem of money.problems) out.push(`money:check: ${problem}`);
 
     for (const m of this.model.markets) out.push(...(await this.marketInvariants(m, snap)));
+    out.push(...(await featureInvariants(this, snap)));
     return out;
   }
 
@@ -358,20 +409,25 @@ export class World {
     const held = await featureHoldsInMaker(m.id);
     // Rule 4: the maker holds its pool, the fee pot and what a feature holds for open orders, and nothing else.
     const pool = makerBalance - pot - held;
-    if (pot > makerBalance) out.push(`MONEY rule 4: the fee pot of ${m.name} (${pot}) is more than its maker holds (${makerBalance})`);
+    if (pot > makerBalance)
+      out.push(`MONEY rule 4: the fee pot of ${m.name} (${pot}) is more than its maker holds (${makerBalance})`);
     const orders = BigInt(row?.orderCount ?? 0);
     const yes = snap.values.get(`sh:${m.name}.yes`) ?? 0n;
     const no = snap.values.get(`sh:${m.name}.no`) ?? 0n;
     // Rule 4: the pool covers the larger outcome (invariant 11: every payout is covered by what is locked in its market).
     if (pool < (yes > no ? yes : no)) {
-      out.push(`invariant 11 / MONEY rule 4: the pool of ${m.name} is ${pool}, less than its larger outcome's ${yes > no ? yes : no} shares`);
+      out.push(
+        `invariant 11 / MONEY rule 4: the pool of ${m.name} is ${pool}, less than its larger outcome's ${yes > no ? yes : no} shares`,
+      );
     }
     const maker = getMaker(m.maker);
     const value = maker.valueMicro(stateOf(m));
     const slack = Number(pool) - value;
     // Rule 4: the pool is the maker's value plus dust, from 0 to one micro-unit for each order and one more.
     if (slack < -0.001 || slack > Number(orders) + 1 + 0.001) {
-      out.push(`MONEY rule 4: the pool of ${m.name} is ${pool}, its ${m.maker} maker values the state at ${value} (${orders} orders)`);
+      out.push(
+        `MONEY rule 4: the pool of ${m.name} is ${pool}, its ${m.maker} maker values the state at ${value} (${orders} orders)`,
+      );
     }
     const index = [Number(yes), Number(no)];
     if (m.maker === 'lmsr' || m.maker === 'book') {
@@ -380,7 +436,9 @@ export class World {
       // (`specs/market-maker.md` 3.2: the chord of a convex function lies on or above it).
       const reference = lmsrCost(index, m.b);
       if (Number(pool) < reference - 0.001) {
-        out.push(`MONEY rule 4 (bridge): the pool of ${m.name} is ${pool}, below the LMSR's cost ${reference} for its state`);
+        out.push(
+          `MONEY rule 4 (bridge): the pool of ${m.name} is ${pool}, below the LMSR's cost ${reference} for its state`,
+        );
       }
       const curve = lmsrPrices(index, m.b)[0];
       if (row?.headline != null && Math.abs(row.headline - curve) > 1e-9) {
@@ -388,12 +446,13 @@ export class World {
       }
     }
     if (row?.headline != null && Math.abs(row.headline - makerOf(m).yesPrice(stateOf(m))) > 1e-9) {
-      out.push(`the displayed price of ${m.name} is ${row.headline}, its maker says ${makerOf(m).yesPrice(stateOf(m))}`);
+      out.push(
+        `the displayed price of ${m.name} is ${row.headline}, its maker says ${makerOf(m).yesPrice(stateOf(m))}`,
+      );
     }
     return out;
   }
 }
-
 
 export interface MarketRow {
   status: string;

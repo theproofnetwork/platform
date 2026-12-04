@@ -45,6 +45,7 @@ export function adopt(into: Model, from: Model): void {
   into.nextShareBps = from.nextShareBps;
   into.markets = from.markets;
   into.keys = from.keys;
+  into.stale = from.stale;
 }
 
 /** Runs `work` and adds its time to the run's account of where the seconds went (printed with what the run covered). */
@@ -66,7 +67,11 @@ export async function step(w: World, events: Ev[]): Promise<void> {
   if (rejected) {
     // Not a refusal of the platform: a deadlock, a constraint, a crash. It is a finding as it is.
     const reason = rejected.reason as Error;
-    throw new Violation([`an operation failed with an error that is not a refusal: ${reason?.message ?? reason}`], 'an unexpected error', w.log);
+    throw new Violation(
+      [`an operation failed with an error that is not a refusal: ${reason?.message ?? reason}`],
+      'an unexpected error',
+      w.log,
+    );
   }
   for (const e of events) for (const tag of e.tags()) w.count(tag);
   if (events.length > 1) w.count('concurrent pair');
@@ -82,10 +87,19 @@ export async function step(w: World, events: Ev[]): Promise<void> {
       adopted = copy;
       break;
     }
-    failures.push(`${events.length > 1 ? `in the order ${order.map((e) => e.describe()).join(' then ')}: ` : ''}${problems.join('; ')}`);
+    failures.push(
+      `${events.length > 1 ? `in the order ${order.map((e) => e.describe()).join(' then ')}: ` : ''}${problems.join('; ')}`,
+    );
   }
-  if (!adopted) throw new Violation(failures, events.length > 1 ? 'no serial order explains the pair' : 'the result is not what the model says', w.log);
+  if (!adopted)
+    throw new Violation(
+      failures,
+      events.length > 1 ? 'no serial order explains the pair' : 'the result is not what the model says',
+      w.log,
+    );
   adopt(w.model, adopted);
+  // An operation whose result the model cannot predict (a market with resting orders): the rules still hold it.
+  if (w.model.stale) await timed(w, 'snapshot', () => w.resync(w.model));
 
   const snapshot = await timed(w, 'snapshot', () => w.snapshot());
   const problems = [...w.differences(snapshot), ...(await timed(w, 'invariants', () => w.invariants(snapshot)))];
@@ -94,5 +108,6 @@ export async function step(w: World, events: Ev[]): Promise<void> {
     const after = await timed(w, 'fingerprint', () => w.fingerprint());
     if (after !== before) problems.push(`a refused operation changed the database: ${before} became ${after}`);
   }
-  if (problems.length > 0) throw new Violation(problems, 'the database differs from the model, or breaks a rule', w.log);
+  if (problems.length > 0)
+    throw new Violation(problems, 'the database differs from the model, or breaks a rule', w.log);
 }

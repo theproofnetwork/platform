@@ -65,6 +65,12 @@ export interface MMarket {
   pot: bigint;
   held: Map<string, Held>;
   orders: ModelOrder[];
+  /**
+   * A market with resting orders (limit orders, #219): what an order or an end does there depends on a book the model
+   * does not keep. Its operations are held to the rules and to the refusals that are known, and the model is read back
+   * from the database after them (`stale`) instead of predicting them.
+   */
+  opaque: boolean;
 }
 
 /** What a key of an idempotent order stands for, by `<trader>|<key>`. */
@@ -84,6 +90,8 @@ export class Model {
   nextShareBps = 0;
   markets: MMarket[] = [];
   keys = new Map<string, KeyedOrder>();
+  /** Set by an operation whose result the model cannot predict: the model is read back from the database (`World.resync`). */
+  stale = false;
   /** What entered the platform: the grants. The balances always add up to it (invariant 11, `MONEY.md` rule). */
   initialTotal = 0n;
 
@@ -94,6 +102,7 @@ export class Model {
     copy.feeBps = this.feeBps;
     copy.nextShareBps = this.nextShareBps;
     copy.keys = new Map(this.keys);
+    copy.stale = this.stale;
     copy.initialTotal = this.initialTotal;
     copy.markets = this.markets.map((m) => ({
       ...m,
@@ -198,9 +207,7 @@ export function pairsAfter(held: Held, side: Side, shares: bigint): bigint {
 }
 
 /** The model's expectation of an order, in the order the engine checks (`runTrade`), or why it is refused. */
-export type Verdict =
-  | { refused: string }
-  | { cost: bigint; fee: bigint; pairs: bigint; before: number; after: number };
+export type Verdict = { refused: string } | { cost: bigint; fee: bigint; pairs: bigint; before: number; after: number };
 
 export function decideTrade(
   model: Model,

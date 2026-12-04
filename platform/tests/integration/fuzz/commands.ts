@@ -1,28 +1,8 @@
 import fc from 'fast-check';
 import { makerTypes } from '@/server/makers';
-import {
-  BanEv,
-  FeeEv,
-  OpenEv,
-  PauseEv,
-  ResolveEv,
-  ShareEv,
-  TradeEv,
-  VoidEv,
-  type Ev,
-  type TradePlan,
-} from './events';
+import { BanEv, FeeEv, OpenEv, PauseEv, ResolveEv, ShareEv, TradeEv, VoidEv, type Ev, type TradePlan } from './events';
 import { featureCommands } from './features';
-import {
-  NO_LIMIT,
-  otherSide,
-  priceOf,
-  sharesFor,
-  sizeText,
-  type Model,
-  type Side,
-  type Size,
-} from './model';
+import { NO_LIMIT, otherSide, priceOf, sharesFor, sizeText, type Model, type Side, type Size } from './model';
 import { step } from './run';
 import type { World } from './world';
 
@@ -64,7 +44,9 @@ const buySize: fc.Arbitrary<Size> = fc.oneof(
 const sellSize: fc.Arbitrary<Size> = fc.oneof(
   {
     weight: 6,
-    arbitrary: fc.tuple(fc.integer({ min: 1, max: 100 }), delta).map(([pct, d]): Size => ({ k: 'held', pct, delta: d })),
+    arbitrary: fc
+      .tuple(fc.integer({ min: 1, max: 100 }), delta)
+      .map(([pct, d]): Size => ({ k: 'held', pct, delta: d })),
   },
   { weight: 3, arbitrary: delta.map((d): Size => ({ k: 'held', pct: 100, delta: d })) },
   { weight: 1, arbitrary: fc.integer({ min: 1, max: 5_000_000 }).map((n): Size => ({ k: 'units', n })) },
@@ -131,7 +113,8 @@ const specText = (s: TradeSpec) =>
   s.kind === 'buy'
     ? `buy t${s.who} m${s.market} ${s.side} ${sizeText(s.size)}`
     : `${s.kind} #${s.pick} ${sizeText(s.size)}`;
-const withText = (s: TradeSpec) => `${specText(s)}${s.keyed ? ' keyed' : ''}${s.limit === 'none' ? '' : ` limit ${s.limit}`}`;
+const withText = (s: TradeSpec) =>
+  `${specText(s)}${s.keyed ? ' keyed' : ''}${s.limit === 'none' ? '' : ` limit ${s.limit}`}`;
 
 /** The positions an account holds, in a stable order, for a sell or a close to pick one of. */
 function positionsHeld(model: Model): { trader: string; market: number; side: Side }[] {
@@ -173,7 +156,12 @@ export function planOf(w: World, spec: TradeSpec): TradePlan {
     shares = -sharesFor(model, m, trader, heldSide, size);
   } else if (spec.kind === 'sell') {
     const size = spec.size;
-    shares = size.k === 'held' ? sharesFor(model, m, trader, side, size) : size.k === 'units' || size.k === 'micro' ? -BigInt(size.n) : -1n;
+    shares =
+      size.k === 'held'
+        ? sharesFor(model, m, trader, side, size)
+        : size.k === 'units' || size.k === 'micro'
+          ? -BigInt(size.n)
+          : -1n;
   } else {
     shares = sharesFor(model, m, trader, side, spec.size);
   }
@@ -360,7 +348,12 @@ class RetryCmd extends StepCommand {
     const [id, known] = keys[this.pick % keys.length];
     const [trader, key] = id.split('|');
     const shares = this.conflict ? known.shares + (known.shares > 0n ? 1n : -1n) : known.shares;
-    return [new TradeEv({ trader, market: known.market, side: known.side, shares, maxCost: NO_LIMIT, key }, this.conflict ? 'conflict' : 'retry')];
+    return [
+      new TradeEv(
+        { trader, market: known.market, side: known.side, shares, maxCost: NO_LIMIT, key },
+        this.conflict ? 'conflict' : 'retry',
+      ),
+    ];
   }
   override async run(_model: Model, w: World): Promise<void> {
     const events = this.events(w);
@@ -393,27 +386,35 @@ export function commandArbitraries(): fc.Arbitrary<Cmd>[] {
       },
       {
         weight: 2,
-        arbitrary: fc
-          .tuple(nat, side)
-          .map(([market, verdict]): Cmd => new EndCmd({ t: 'resolve', market, verdict })),
+        arbitrary: fc.tuple(nat, side).map(([market, verdict]): Cmd => new EndCmd({ t: 'resolve', market, verdict })),
       },
       {
         weight: 1,
-        arbitrary: fc.tuple(nat, fc.boolean()).map(([market, accept]): Cmd => new EndCmd({ t: 'void', market, accept })),
+        arbitrary: fc
+          .tuple(nat, fc.boolean())
+          .map(([market, accept]): Cmd => new EndCmd({ t: 'void', market, accept })),
       },
       { weight: 1, arbitrary: fc.tuple(nat, fc.boolean()).map(([market, pause]): Cmd => new PauseCmd(market, pause)) },
       {
         weight: 1,
-        arbitrary: fc.tuple(fc.constantFrom<'fee' | 'share'>('fee', 'fee', 'share'), fc.constantFrom(0, 1, 37, 100, 500, 2500, 5000)).map(
-          ([what, bps]): Cmd => new SettingCmd(what, what === 'fee' ? Math.min(bps, 500) : Math.min(bps, 5000)),
-        ),
+        arbitrary: fc
+          .tuple(
+            fc.constantFrom<'fee' | 'share'>('fee', 'fee', 'share'),
+            fc.constantFrom(0, 1, 37, 100, 500, 2500, 5000),
+          )
+          .map(([what, bps]): Cmd => new SettingCmd(what, what === 'fee' ? Math.min(bps, 500) : Math.min(bps, 5000))),
       },
       { weight: 1, arbitrary: nat.map((who): Cmd => new BanCmd(who)) },
       {
         weight: 1,
-        arbitrary: fc.tuple(nat, nat, fc.constantFrom(100, 150, 300)).map(([who, maker, units]): Cmd => new OpenCmd(who, maker, units)),
+        arbitrary: fc
+          .tuple(nat, nat, fc.constantFrom(100, 150, 300))
+          .map(([who, maker, units]): Cmd => new OpenCmd(who, maker, units)),
       },
-      { weight: 3, arbitrary: fc.tuple(nat, fc.boolean()).map(([pick, conflict]): Cmd => new RetryCmd(pick, conflict)) },
+      {
+        weight: 3,
+        arbitrary: fc.tuple(nat, fc.boolean()).map(([pick, conflict]): Cmd => new RetryCmd(pick, conflict)),
+      },
     ),
     ...featureCommands(),
   ];

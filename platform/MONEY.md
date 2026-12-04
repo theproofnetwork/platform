@@ -138,7 +138,8 @@ every order, and the pot is paid out with it.
 ## The money fuzz (#219)
 
 The pieces of the book market (the maker, limit orders, the fee, the redeem, a reversible fade) are tested one by one.
-`tests/integration/fuzz/` tests them together, because money is what must never break. It is a model-based property
+`tests/integration/book-fuzz.test.ts` (its parts in `tests/integration/fuzz/`) tests them together, because money is what
+must never break. It is a model-based property
 test (fast-check, `fc.commands`) on a real database: a few traders and markets (every registered maker, so the book as
 soon as it is registered; the test-only hyperbolic maker; fees from 0 to 5%; a creator's share) and random sequences of
 what people and admins do, at the edges: one micro-share, a cost that rounds to nothing, the price a book ends at (99%

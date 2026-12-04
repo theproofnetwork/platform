@@ -3,14 +3,14 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { accounts, markets } from '@/db/schema';
 import { makerTypes } from '@/server/makers';
-import { registerHyperbolicMaker } from '../../helpers/hyperbolic-maker';
-import { closePool, db } from '../helpers';
-import { commandArbitraries } from './commands';
-import { PauseEv, ResolveEv, TradeEv, VoidEv } from './events';
-import { loadFeatures, type Loaded } from './features';
-import { NO_LIMIT } from './model';
-import { step, Violation } from './run';
-import { World, type RunConfig } from './world';
+import { registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
+import { closePool, db } from './helpers';
+import { commandArbitraries } from './fuzz/commands';
+import { PauseEv, ResolveEv, TradeEv, VoidEv } from './fuzz/events';
+import { loadFeatures, type Loaded } from './fuzz/features';
+import { NO_LIMIT } from './fuzz/model';
+import { step, Violation } from './fuzz/run';
+import { World, type RunConfig } from './fuzz/world';
 
 // Transfers are paused (#285) and not part of a book market: the fuzz does not send money between traders.
 vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
@@ -52,6 +52,8 @@ const RUNS_PER_FIXED_SEED = env('FUZZ_FIXED_RUNS') ?? 5;
 /** The runs on a seed drawn now. */
 const RANDOM_RUNS = env('FUZZ_RANDOM_RUNS') ?? 15;
 const MAX_COMMANDS = env('FUZZ_COMMANDS') ?? 24;
+/** Without a length asked for, the sequences are short (the CI run); with one, up to that long. */
+const SIZE = env('FUZZ_COMMANDS') === undefined ? 'small' : 'max';
 
 let features: Loaded;
 beforeAll(async () => {
@@ -85,7 +87,7 @@ async function finish(w: World): Promise<void> {
 function property(types: string[]) {
   return fc.asyncProperty(
     configs(types),
-    fc.commands(commandArbitraries(), { maxCommands: MAX_COMMANDS }),
+    fc.commands(commandArbitraries(), { maxCommands: MAX_COMMANDS, size: SIZE }),
     async (config, commands) => {
       const world = await World.create(config);
       try {
@@ -100,7 +102,10 @@ function property(types: string[]) {
 }
 
 function report(): string {
-  return [...totals].sort(([a], [b]) => (a < b ? -1 : 1)).map(([tag, n]) => `${tag}: ${n}`).join(', ');
+  return [...totals]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([tag, n]) => `${tag}: ${n}`)
+    .join(', ');
 }
 
 describe('F-219-fuzz: the money of the whole book market', () => {
@@ -108,12 +113,13 @@ describe('F-219-fuzz: the money of the whole book market', () => {
     const types = makerTypes();
     const seed = env('FUZZ_SEED');
     const path = process.env.FUZZ_PATH?.trim() || undefined;
-    const plan = seed !== undefined
-      ? [{ seed, numRuns: env('FUZZ_RUNS') ?? 100 }]
-      : [
-          ...FIXED_SEEDS.map((s) => ({ seed: s, numRuns: RUNS_PER_FIXED_SEED })),
-          { seed: Math.floor(Math.random() * 2 ** 31), numRuns: RANDOM_RUNS },
-        ];
+    const plan =
+      seed !== undefined
+        ? [{ seed, numRuns: env('FUZZ_RUNS') ?? 100 }]
+        : [
+            ...FIXED_SEEDS.map((s) => ({ seed: s, numRuns: RUNS_PER_FIXED_SEED })),
+            { seed: Math.floor(Math.random() * 2 ** 31), numRuns: RANDOM_RUNS },
+          ];
     const started = Date.now();
     console.log(
       [
@@ -136,14 +142,26 @@ describe('F-219-fuzz: the money of the whole book market', () => {
           reporter: undefined,
         });
       } catch (error) {
-        console.log(`fuzz: FAILED on seed ${s} (${numRuns} runs). Run it again: npm run fuzz:book -- --seed=${s} --runs=${numRuns}${path ? ` (path ${path})` : ''}`);
+        console.log(
+          `fuzz: FAILED on seed ${s} (${numRuns} runs). Run it again: npm run fuzz:book -- --seed=${s} --runs=${numRuns}${path ? ` (path ${path})` : ''}`,
+        );
         throw error;
       }
     }
-    console.log(`fuzz: ${((Date.now() - started) / 1000).toFixed(1)} s (${[...times].map(([phase, ms]) => `${phase} ${(ms / 1000).toFixed(1)}`).join(', ')}). Covered: ${report()}`);
+    console.log(
+      `fuzz: ${((Date.now() - started) / 1000).toFixed(1)} s (${[...times].map(([phase, ms]) => `${phase} ${(ms / 1000).toFixed(1)}`).join(', ')}). Covered: ${report()}`,
+    );
     if (seed === undefined) {
       // The run is quiet if it covers nothing: a floor of what the sequences must reach.
-      for (const tag of ['trade filled', 'trade redeemed a pair', 'trade replayed', 'concurrent pair', 'resolve yes', 'resolve no', 'void done']) {
+      for (const tag of [
+        'trade filled',
+        'trade redeemed a pair',
+        'trade replayed',
+        'concurrent pair',
+        'resolve yes',
+        'resolve no',
+        'void done',
+      ]) {
         expect(totals.get(tag) ?? 0, `the fuzz never reached "${tag}"`).toBeGreaterThan(0);
       }
     }
@@ -178,7 +196,10 @@ describe('F-219-fuzz: the money of the whole book market', () => {
     it('F-219-fuzz-teeth-pot: a fee pot that does not match its orders is found (MONEY rule 4)', async () => {
       const w = await boughtWorld();
       const [row] = await db.select().from(markets).where(eq(markets.id, w.model.markets[0].id));
-      await db.update(markets).set({ feePotMicro: row.feePotMicro + 1n }).where(eq(markets.id, row.id));
+      await db
+        .update(markets)
+        .set({ feePotMicro: row.feePotMicro + 1n })
+        .where(eq(markets.id, row.id));
       await expect(step(w, [new ResolveEv(2, 'no')])).rejects.toThrow(/pot/);
     });
 
@@ -193,7 +214,10 @@ describe('F-219-fuzz: the money of the whole book market', () => {
       // A refused order (more than the account holds) whose database call is made to leave a trace: the fingerprint of the
       // tables must differ. Done by writing to the account in the same breath as the refusal.
       const poor = w.traders[4];
-      const ev = new TradeEv({ trader: 't4', market: 0, side: 'yes', shares: 900_000_000n, maxCost: NO_LIMIT, key: null }, 'buy');
+      const ev = new TradeEv(
+        { trader: 't4', market: 0, side: 'yes', shares: 900_000_000n, maxCost: NO_LIMIT, key: null },
+        'buy',
+      );
       const run = ev.run.bind(ev);
       ev.run = async (world) => {
         await run(world);
