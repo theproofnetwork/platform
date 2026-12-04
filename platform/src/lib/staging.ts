@@ -1,10 +1,12 @@
 /**
  * The trading widget's staged trades (issue #77): bets on several of a
- * problem's markets, sized in money, placed together. Pure; the maths is in
- * `lib/forecast.ts`. Amounts and `b` in micro-units, as numbers (display and
- * sizing only: the engine prices every order itself).
+ * problem's markets, sized in money, placed together. Pure; where a trade takes
+ * a price is the market maker's, as a `PriceCurve` (`lib/price-curve.ts`, from
+ * the market's descriptor, `curveOf` in `lib/maker-ui.ts`): nothing here knows
+ * which maker it is. Amounts in micro-units, as numbers (display and sizing
+ * only: the engine prices every order itself).
  */
-import { betToPrice, logit, priceAfterSpend, PRICE_EPS, sharesBetween, sigmoid } from './forecast';
+import { clampPrice, type PriceCurve } from './price-curve';
 
 /**
  * One order of a stage: spend `amountMicro` on `side` (> 0), or sell `side` shares for that much (< 0). A sale
@@ -25,10 +27,10 @@ function legOf(l: Leg): Leg {
 }
 
 /** The YES price after one leg from `q`: by its fixed shares, or by its amount. */
-function priceAfterLeg(q: number, leg: Leg, b: number): number | null {
-  if (leg.sharesMicro === undefined) return priceAfterSpend(q, leg.side, leg.amountMicro, b);
+function priceAfterLeg(q: number, leg: Leg, curve: PriceCurve): number | null {
+  if (leg.sharesMicro === undefined) return curve.priceAfterSpend(q, leg.side, leg.amountMicro);
   // Selling YES lowers the YES price as buying NO does; selling NO raises it.
-  return sigmoid(logit(q) + (leg.side === 'yes' ? leg.sharesMicro : -leg.sharesMicro) / b);
+  return curve.priceAfterShares(q, leg.side === 'yes' ? leg.sharesMicro : -leg.sharesMicro);
 }
 
 /**
@@ -58,27 +60,27 @@ type Staged = Leg & { before?: Leg };
  * The YES price a stage leaves behind, from YES price `p`, its legs in order; `null` for a sale larger than
  * the market can pay.
  */
-export function stagedPrice(p: number, b: number, s: Staged): number | null {
+export function stagedPrice(p: number, curve: PriceCurve, s: Staged): number | null {
   let q: number | null = p;
-  for (const leg of legsOf(s)) q = q === null ? null : priceAfterLeg(q, leg, b);
+  for (const leg of legsOf(s)) q = q === null ? null : priceAfterLeg(q, leg, curve);
   return q;
 }
 
 /** The YES price a stage's own leg starts from: after the sale `before` it, if any. */
-export function legStart(p: number, b: number, s: Staged): number | null {
-  return s.before ? stagedPrice(p, b, s.before) : p;
+export function legStart(p: number, curve: PriceCurve, s: Staged): number | null {
+  return s.before ? stagedPrice(p, curve, s.before) : p;
 }
 
 /**
  * The shares of the stage's own leg (not of the sale `before` it), signed: bought (> 0) or sold (< 0);
  * `null` when a sale is impossible.
  */
-export function stagedShares(p: number, b: number, s: Staged): number | null {
+export function stagedShares(p: number, curve: PriceCurve, s: Staged): number | null {
   // A sale's shares are fixed when it is staged.
   if (s.sharesMicro !== undefined) return s.sharesMicro;
-  const from = legStart(p, b, s);
-  const q = from === null ? null : priceAfterSpend(from, s.side, s.amountMicro, b);
-  return from === null || q === null ? null : sharesBetween(from, q, s.side, b);
+  const from = legStart(p, curve, s);
+  const q = from === null ? null : curve.priceAfterSpend(from, s.side, s.amountMicro);
+  return from === null || q === null ? null : curve.sharesBetween(from, q, s.side);
 }
 
 /**
@@ -86,8 +88,8 @@ export function stagedShares(p: number, b: number, s: Staged): number | null {
  * market price. It starts at the market whatever is held: the best trade for a belief doesn't depend on the shares
  * already paid for, so the position isn't drawn as a belief.
  */
-export function beliefOf(p: number, b: number, s: Staged | null): number {
-  return (s && stagedPrice(p, b, s)) ?? p;
+export function beliefOf(p: number, curve: PriceCurve, s: Staged | null): number {
+  return (s && stagedPrice(p, curve, s)) ?? p;
 }
 
 /** Rounds toward zero to whole cents: a sale never sells more than the shares it was sized from. */
@@ -103,15 +105,16 @@ function centsTowardZero(micro: number): number {
  */
 export function stageForTarget(
   p: number,
-  b: number,
+  curve: PriceCurve,
   heldYesMicro: number,
   heldNoMicro: number,
   q: number,
 ): Omit<Stage, 'marketId'> | null {
-  if (heldYesMicro === 0 && heldNoMicro === 0) return stageForBelief(p, q, b);
+  if (heldYesMicro === 0 && heldNoMicro === 0) return stageForBelief(p, q, curve);
   if (Math.abs(q - p) < MIN_MOVE) return null;
-  const target = Math.min(1 - PRICE_EPS, Math.max(PRICE_EPS, q));
-  const delta = b * (logit(target) - logit(p));
+  const target = clampPrice(q);
+  const delta = curve.sharesBetween(p, target, 'yes');
+  if (delta === null) return null;
   const up = delta > 0;
   const other: Leg['side'] = up ? 'no' : 'yes';
   const held = up ? heldNoMicro : heldYesMicro;
@@ -121,19 +124,20 @@ export function stageForTarget(
   let from = p;
   if (toSell > 0) {
     // Selling NO raises YES as buying YES does, and selling YES lowers it.
-    const after = sigmoid(logit(p) + (up ? toSell : -toSell) / b);
-    const proceeds = betToPrice(after, p, b)?.cost ?? 0;
+    const after = curve.priceAfterShares(p, up ? toSell : -toSell);
+    const proceeds = (after === null ? null : curve.betToPrice(after, p))?.cost ?? 0;
     const amountMicro = -centsTowardZero(proceeds);
     if (amountMicro !== 0) {
       // The shares sold are fixed: all held means exactly what is held, whatever the price does by Bet.
       const sale = { side: other, amountMicro, sharesMicro: -toSell };
       legs.push(sale);
-      from = priceAfterLeg(p, sale, b) ?? p;
+      from = priceAfterLeg(p, sale, curve) ?? p;
     }
   }
   const rest = Math.abs(delta) - toSell;
   if (rest > 0) {
-    const bet = betToPrice(from, sigmoid(logit(from) + (up ? rest : -rest) / b), b);
+    const reached = curve.priceAfterShares(from, up ? rest : -rest);
+    const bet = reached === null ? null : curve.betToPrice(from, reached);
     const amountMicro = bet ? Math.round(bet.cost / CENT_MICRO) * CENT_MICRO : 0;
     if (bet && amountMicro > 0) legs.push({ side: bet.side, amountMicro });
   }
@@ -179,9 +183,9 @@ export function afterPlacing(stages: Stage[], filled: Pick<PlacedLeg, 'marketId'
  * buying the side the belief favours, rounded to whole cents. `null` when the
  * belief is within `MIN_MOVE` of the price.
  */
-export function stageForBelief(p: number, q: number, b: number): Pick<Stage, 'side' | 'amountMicro'> | null {
+export function stageForBelief(p: number, q: number, curve: PriceCurve): Pick<Stage, 'side' | 'amountMicro'> | null {
   if (Math.abs(q - p) < MIN_MOVE) return null;
-  const bet = betToPrice(p, q, b);
+  const bet = curve.betToPrice(p, q);
   if (!bet) return null;
   const amountMicro = Math.round(bet.cost / CENT_MICRO) * CENT_MICRO;
   return amountMicro > 0 ? { side: bet.side, amountMicro } : null;
@@ -199,8 +203,8 @@ export function parseAmount(text: string): number | null {
  * The order the engine takes for a stage's own leg (from the price after its sale `before`, if any): shares as
  * integer micro-shares, buys rounded down, sales up to fewer. For the sale, pass `before` as the stage.
  */
-export function orderShares(p: number, b: number, s: Staged): bigint | null {
-  const d = stagedShares(p, b, s);
+export function orderShares(p: number, curve: PriceCurve, s: Staged): bigint | null {
+  const d = stagedShares(p, curve, s);
   if (d === null) return null;
   const n = d >= 0 ? Math.floor(d) : -Math.floor(-d);
   return n === 0 ? null : BigInt(n);
@@ -221,15 +225,15 @@ export function orderBound(s: Pick<Stage, 'amountMicro'>): bigint {
 }
 
 /** Why a stage can't become an order, in words; null when it can. */
-export function stageProblem(p: number, b: number, s: Staged): string | null {
+export function stageProblem(p: number, curve: PriceCurve, s: Staged): string | null {
   let from: number | null = p;
   for (const leg of legsOf(s)) {
-    if (from === null || stagedPrice(from, b, leg) === null)
+    if (from === null || stagedPrice(from, curve, leg) === null)
       return leg.amountMicro > 0
         ? 'too large for this market: no price is that far.'
         : 'more than the market can pay back for these shares.';
-    if (orderShares(from, b, leg) === null) return 'too small to trade.';
-    from = stagedPrice(from, b, leg);
+    if (orderShares(from, curve, leg) === null) return 'too small to trade.';
+    from = stagedPrice(from, curve, leg);
   }
   return null;
 }

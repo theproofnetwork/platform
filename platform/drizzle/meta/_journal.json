@@ -358,6 +358,13 @@
       "when": 1796406593384,
       "tag": "0050_redeem_pairs",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796407117289,
+      "tag": "0051_market_makers_and_fees",
+      "breakpoints": true
     }
   ]
 }

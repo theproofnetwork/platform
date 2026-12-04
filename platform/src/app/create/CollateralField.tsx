@@ -2,7 +2,8 @@
 
 import { Fine, Slider } from '@/components/ui';
 import { money } from '@/lib/format';
-import { COLLATERAL_STEP_UNITS, depthSummary, lossShare, SAMPLE_BUY_UNITS } from '@/lib/market-depth';
+import { makerUi } from '@/lib/maker-ui';
+import { COLLATERAL_STEP_UNITS, depthSummary, SAMPLE_BUY_UNITS } from '@/lib/market-depth';
 import { MICRO_PER_UNIT_NUMBER } from '@/lib/money';
 
 /**
@@ -16,6 +17,8 @@ export interface DepthChoice {
   maxMicro: bigint;
   /** What is chosen now, between the two. */
   valueMicro: bigint;
+  /** The market maker a market opened now gets (the default setting, #408): what the form says about depth is its. */
+  maker: string;
   onChange: (micro: bigint) => void;
 }
 
@@ -42,8 +45,11 @@ export function collateralToAsk(depth: DepthChoice | undefined): bigint | undefi
  */
 export function CollateralField({ depth, disabled }: { depth: DepthChoice; disabled: boolean }) {
   const { minMicro, maxMicro, valueMicro } = depth;
+  // What it says about the odds is the maker's (issue #408): a type with no depth to describe says only what it costs.
+  const ui = makerUi(depth.maker);
+  const showDepth = ui.collateralDepth;
   const choosable = maxMicro > minMicro;
-  const { share, buy } = depthSummary(valueMicro);
+  const { share, buy } = depthSummary(ui.depthModel, valueMicro);
   return (
     <div className="mt-4">
       <div className="flex items-baseline justify-between gap-3">
@@ -68,14 +74,18 @@ export function CollateralField({ depth, disabled }: { depth: DepthChoice; disab
           </div>
         </>
       )}
-      <p className="mt-2 text-[13px] text-subtle">
-        One share moves the odds {share} at 50%. A buy of {money(BigInt(SAMPLE_BUY_UNITS) * 1_000_000n, 0)} takes them
-        from 50% to {buy}.
-      </p>
-      <Fine>
-        You put all of it at risk and get back what the market maker did not lose. If the winning side was at 90% when
-        the market resolved, you lose {Math.round(lossShare(0.9) * 100)}% of it.
-      </Fine>
+      {showDepth && (
+        <>
+          <p className="mt-2 text-[13px] text-subtle">
+            One share moves the odds {share} at 50%. A buy of {money(BigInt(SAMPLE_BUY_UNITS) * 1_000_000n, 0)} takes
+            them from 50% to {buy}.
+          </p>
+          <Fine>
+            You put all of it at risk and get back what the market maker did not lose. If the winning side was at 90%
+            when the market resolved, you lose {Math.round(ui.depthModel.lossShare(0.9) * 100)}% of it.
+          </Fine>
+        </>
+      )}
       {!choosable && <Fine>Your balance covers only the usual collateral.</Fine>}
     </div>
   );

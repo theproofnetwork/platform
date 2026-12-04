@@ -1,0 +1,116 @@
+import { LMSR_UI } from '@/lib/lmsr-ui';
+import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
+
+/**
+ * What a page shows for a market, by the type of its market maker (issue #408). Pure and client-safe: the market page,
+ * the trade box and the create page read a market's `maker` and ask `makerUi(type)` which blocks to show, so a new
+ * type changes what they show by adding a descriptor here, not by an `if` in each page.
+ *
+ * The same goes for what a page computes: where a trade takes the price (the trading widget's staged trades), how much
+ * a price counts in a problem's forecast, and what the collateral means for trading. Each is a field of the descriptor,
+ * so no page imports a maker's maths. A test lists the files that may import the LMSR's.
+ *
+ * The server's maker (`server/makers/`) carries the same descriptor, and a test checks that each registered type has
+ * one here, because a page that doesn't know a type shows no block of its own.
+ */
+
+/** One extra line of the trade box (see `MakerUi.tradeLines`): a label, an amount, and what hovering the label says. */
+export interface TradeLine {
+  label: string;
+  /** The amount shown on the line, in micro-units. */
+  valueMicro: string;
+  tip: string;
+}
+
+export interface MakerUi {
+  /** The type's name, for a person. */
+  label: string;
+  /** One line on how this maker prices, for the market's details. */
+  how: string;
+  /** What its size parameter `markets.b` is called in the market's details; `null` when it has none to show. */
+  sizeLabel: string | null;
+  /**
+   * The lines the trade box shows besides the fee and the price, for a market of this type: for a maker with a
+   * collateral, the market's, with what it is on hover. A maker without one (a book has no market-maker collateral)
+   * returns none, and the box shows none.
+   */
+  tradeLines(market: { collateralMicro: string; b: number }): TradeLine[];
+  /**
+   * What the "?" next to the trade box's "Fee" says, in one line. Only true while the fee goes into a pot that refunds a
+   * collateral: a maker for which it does not holds `null`, and the box shows the fee without a "?".
+   */
+  feeTip: string | null;
+  /** The line of the trade box that says where the trade takes the price. */
+  priceImpact: boolean;
+  /** What the create page says about the collateral, under what opening costs. */
+  collateralNote: string;
+  /** What the create page says under the slider: how far one share moves the odds; `false`: nothing of the kind. */
+  collateralDepth: boolean;
+  /**
+   * The shares a stake buys of outcome `index` on this board, rounded down, for the trade box, which asks for an amount
+   * and sends a share count (the order is bounded by the quote the server gives for exactly that count). `0` when this
+   * page cannot estimate it: the box then offers no trade.
+   */
+  sharesForStake(board: readonly { sharesMicro: string }[], index: number, stakeMicro: bigint, b: number): bigint;
+  /**
+   * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
+   * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
+   */
+  curve(b: number): PriceCurve;
+  /**
+   * How much a price in a market of size `b` counts when a problem's markets are fitted together (`lib/forecast.ts`):
+   * deeper, heavier. Only the ratios between one problem's markets count, so any unit will do; `1` for all is "equal".
+   */
+  weight(b: number): number;
+  /** What the collateral means for trading: the create page's slider (see `collateralDepth`) and the hover on the trade box's collateral line. */
+  depthModel: DepthModel;
+}
+
+/** What a page shows for a type it does not know (a newer server than the page): nothing of its own, and no trade. */
+const UNKNOWN_UI: MakerUi = {
+  label: 'Market maker',
+  how: '',
+  sizeLabel: null,
+  tradeLines: () => [],
+  feeTip: null,
+  priceImpact: false,
+  collateralNote:
+    'The collateral is the market maker’s most it can lose. What it has left when the market resolves comes back to you.',
+  collateralDepth: false,
+  sharesForStake: () => 0n,
+  curve: () => UNPRICED,
+  weight: () => 1,
+  depthModel: NO_DEPTH,
+};
+
+const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
+
+/** The descriptor of a maker type. A type nobody described shows no block of its own. */
+export function makerUi(type: string): MakerUi {
+  return TYPES.get(type) ?? { ...UNKNOWN_UI, label: type };
+}
+
+/** The price curve of a market, by its maker type and size: what its trades are staged with. */
+export function curveOf(market: { maker: string; b: number }): PriceCurve {
+  return makerUi(market.maker).curve(market.b);
+}
+
+/** What a market's price counts for in its problem's forecast, by its maker type and size. */
+export function weightOf(market: { maker: string; b: number }): number {
+  return makerUi(market.maker).weight(market.b);
+}
+
+/** Adds a type: where a new maker's descriptor is registered (and, in a test, a fake one). */
+export function registerMakerUi(type: string, ui: MakerUi): void {
+  TYPES.set(type, ui);
+}
+
+/** Removes a type again (a test's fake one). */
+export function unregisterMakerUi(type: string): void {
+  TYPES.delete(type);
+}
+
+/** The types with a descriptor. */
+export function makerUiTypes(): string[] {
+  return [...TYPES.keys()];
+}

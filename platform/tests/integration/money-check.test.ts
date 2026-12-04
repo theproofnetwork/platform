@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { and, eq, gt, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { accounts, markets, outcomes, positions } from '@/db/schema';
+import { accounts, markets, orders, outcomes, positions } from '@/db/schema';
 import { credit } from '@/server/ledger';
 import { checkMoney, formatMoneyReport } from '@/server/money-check';
 import { closePool, db } from './helpers';
-import { Sim, VOID_SHORTFALL } from './money-sim';
+import { Sim, VOID_SHORTFALL, type Op } from './money-sim';
 
 // Transfers are paused (issue #285); the seeded database holds some, as they work when on.
 vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
@@ -133,6 +133,70 @@ describe('money:check (issue #363)', () => {
       .where(and(eq(positions.accountId, held.accountId), eq(positions.outcomeId, held.outcomeId)));
     const report = await checkMoney(db);
     expect(report.problems.join('\n')).toContain('positions on outcome');
+  });
+
+  describe('the fee pot (issue #408)', () => {
+    /** Fees paid in two open markets, one of them resolved, one voided, one open with a pot: the books are whole. */
+    const FEES: Op[] = [
+      { kind: 'buy', who: 0, market: 1, side: 'yes', shares: 30_000_000 },
+      { kind: 'buy', who: 2, market: 1, side: 'no', shares: 20_000_000 },
+      { kind: 'resolve', market: 1, verdict: 'no' },
+      { kind: 'buy', who: 0, market: 2, side: 'yes', shares: 12_000_000 },
+      { kind: 'buy', who: 1, market: 2, side: 'no', shares: 7_000_000 },
+      { kind: 'sell', pick: 0, percent: 50 },
+    ];
+    let fees: Sim;
+    beforeEach(async () => {
+      fees = await Sim.create({ feeBps: 200, shareBps: 5000 });
+      await fees.run(FEES, false);
+    }, 60_000);
+    const openPot = async () => (await db.select().from(markets).where(eq(markets.id, fees.markets[2].id)))[0];
+
+    it('F-408-check-fees-ok: pots in the maker, paid out at the end, add up', async () => {
+      const report = await checkMoney(db);
+      expect(report.problems).toEqual([]);
+      expect(report.differenceMicro).toBe(0n);
+      expect((await openPot()).feePotMicro).toBeGreaterThan(0n);
+      expect(report.storesMicro).toBe(fees.granted);
+    });
+
+    it('F-408-check-fees-pot: a pot that is not the fees its orders paid shows', async () => {
+      await db
+        .update(markets)
+        .set({ feePotMicro: sql`${markets.feePotMicro} + 1` })
+        .where(eq(markets.id, fees.markets[2].id));
+      const report = await checkMoney(db);
+      expect(report.problems.join('\n')).toContain('its fee pot is');
+    });
+
+    it('F-408-check-fees-order: an order whose fee its ledger rows did not take shows', async () => {
+      await db
+        .update(orders)
+        .set({ feeMicro: sql`${orders.feeMicro} + 1` })
+        .where(eq(orders.id, (await db.select().from(orders).where(eq(orders.marketId, fees.markets[2].id)))[0].id));
+      const report = await checkMoney(db);
+      expect(report.problems.join('\n')).toContain('with a fee that is not what their fee ledger rows took');
+    });
+
+    it('F-408-check-fees-held: the pot is in the maker and apart from its pool: money taken out of it leaves the pool short', async () => {
+      const open = await openPot();
+      await adjust(open.makerAccountId, fees.traders[3].id, open.feePotMicro);
+      const report = await checkMoney(db);
+      expect(report.differenceMicro).toBe(0n);
+      expect(report.problems.join('\n')).toContain(`market ${open.slug}: its maker holds`);
+    });
+
+    it('F-408-check-fees-closed: a pot left in a market that ended shows', async () => {
+      await db.update(markets).set({ feePotMicro: 3n }).where(eq(markets.id, fees.markets[1].id));
+      const report = await checkMoney(db);
+      expect(report.problems.join('\n')).toContain('is resolved but its fee pot still holds 3');
+    });
+
+    it('F-408-check-fees-maker: a market whose maker type this server does not have shows, and is not priced', async () => {
+      await db.update(markets).set({ maker: 'ghost' }).where(eq(markets.id, fees.markets[2].id));
+      const report = await checkMoney(db);
+      expect(report.problems.join('\n')).toContain('"ghost" is not one this server has');
+    });
   });
 
   describe('the script', () => {

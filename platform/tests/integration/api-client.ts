@@ -99,6 +99,7 @@ const ROUTES = [
   'admin/invites',
   'admin/invites/[id]/revoke',
   'admin/comments/[id]',
+  'admin/settings',
 ];
 
 export const ROUTE_FILES = ROUTES;
