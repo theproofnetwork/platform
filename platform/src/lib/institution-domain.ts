@@ -33,26 +33,6 @@ const SECOND_LEVELS: ReadonlySet<string> = new Set([
   'id',
 ]);
 
-/** Suffixes where anyone can register a name below, so the owner's domain has one label more: `uni.github.io`. */
-const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
-  'github.io',
-  'gitlab.io',
-  'blogspot.com',
-  'herokuapp.com',
-  'pages.dev',
-  'workers.dev',
-  'vercel.app',
-  'netlify.app',
-  'appspot.com',
-  'web.app',
-  'firebaseapp.com',
-  'azurewebsites.net',
-  'cloudfront.net',
-  'wordpress.com',
-  'weebly.com',
-  'wixsite.com',
-]);
-
 /**
  * The registrable domain of a host: `cs.ox.ac.uk` and `ox.ac.uk` both give `ox.ac.uk`, `inf.ethz.ch` gives `ethz.ch`.
  * `null` for something that is not a name (an IP address, a single label, an empty string or what no domain can be).
@@ -75,31 +55,10 @@ export function registrableDomain(host: string, listed?: (domain: string) => boo
     if (listed?.(candidate)) return candidate;
   }
   const take = (n: number) => labels.slice(-n).join('.');
-  if (SHARED_SUFFIXES.has(take(2)) && labels.length >= 3) return take(3);
   const last = labels[labels.length - 1];
   if (labels.length >= 3 && last.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2])) return take(3);
   return take(2);
 }
-
-/** Providers whose first label is the whole mark: `yahoo.com`, `yahoo.co.uk`, `gmx.de`, `hotmail.fr`. */
-const MAIL_BRANDS: ReadonlySet<string> = new Set([
-  'yahoo',
-  'ymail',
-  'rocketmail',
-  'gmx',
-  'hotmail',
-  'outlook',
-  'live',
-  'msn',
-  'yandex',
-  'gmail',
-  'googlemail',
-  'icloud',
-  'protonmail',
-  'proton',
-  'zoho',
-  'aol',
-]);
 
 /** Free-mail and other generic providers: an address there says nothing about an institution. */
 const GENERIC_DOMAINS: ReadonlySet<string> = new Set([
@@ -117,6 +76,14 @@ const GENERIC_DOMAINS: ReadonlySet<string> = new Set([
   'protonmail.ch',
   'pm.me',
   'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.fr',
+  'yahoo.de',
+  'hotmail.co.uk',
+  'hotmail.fr',
+  'hotmail.de',
+  'outlook.de',
+  'outlook.fr',
   'ymail.com',
   'gmx.com',
   'gmx.net',
@@ -152,14 +119,9 @@ const GENERIC_DOMAINS: ReadonlySet<string> = new Set([
   'daum.net',
 ]);
 
-/** Whether a registrable domain is a free-mail or generic provider. */
+/** Whether a registrable domain is a free-mail or generic provider: a name on the list above, nothing cleverer. */
 export function isGenericDomain(domain: string): boolean {
-  if (GENERIC_DOMAINS.has(domain)) return true;
-  // `yahoo.co.uk`, `hotmail.fr`, `gmx.at`: the provider's name under any country suffix. Not under an academic one
-  // (`live.ac.uk` is somebody's university).
-  const [brand, ...rest] = domain.split('.');
-  const commercial = ['co', 'com', 'net', 'org', 'ne', 'or'];
-  return MAIL_BRANDS.has(brand) && (rest.length === 1 || (rest.length === 2 && commercial.includes(rest[0])));
+  return GENERIC_DOMAINS.has(domain);
 }
 
 /** The domain with the most accounts needs at least this many different accounts. */

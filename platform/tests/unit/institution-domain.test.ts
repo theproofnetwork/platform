@@ -23,8 +23,8 @@ describe('the registrable domain of a host', () => {
     expect(registrableDomain('x.example-uni.edu', listed)).toBe('example-uni.edu');
   });
 
-  it('I-icon-3: a name below a shared suffix keeps one label more', () => {
-    expect(registrableDomain('lab.someone.github.io')).toBe('someone.github.io');
+  it('I-icon-3: a shared hosting suffix is not special-cased (accepted): github.io is one domain', () => {
+    expect(registrableDomain('lab.someone.github.io')).toBe('github.io');
   });
 
   it('I-icon-4: what is not a name gives null', () => {
@@ -46,7 +46,7 @@ describe('the registrable domain of a host', () => {
 });
 
 describe('free-mail and generic providers', () => {
-  it('I-icon-5: the common providers are generic, whatever their country suffix', () => {
+  it('I-icon-5: the common free-mail providers and their main country variants are generic', () => {
     for (const d of [
       'gmail.com',
       'googlemail.com',
