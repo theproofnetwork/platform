@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   DEFAULT_EMBED,
   embedQuery,
-  embedSize,
   embedSnippet,
   EMBED_VIEWS,
   EMBED_VIEW_LABELS,
@@ -39,7 +38,11 @@ function canCopyImage(): boolean {
  * It is the same picture as the link preview, with the question, the price and the chart, so what is pasted is what
  * a pasted link would have shown. Counted as `share_copied` with `target: 'image'`, never the problem.
  */
-export function ImageActions({ imagePath, fileName }: Pick<ShareExtrasProps, 'imagePath' | 'fileName'>) {
+export function ImageActions({
+  imagePath,
+  fileName,
+  variant,
+}: Pick<ShareExtrasProps, 'imagePath' | 'fileName'> & { variant?: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   // Known only in the browser: the server draws the dialog without the button, and the browser adds it.
   const supported = useSyncExternalStore(
@@ -62,7 +65,7 @@ export function ImageActions({ imagePath, fileName }: Pick<ShareExtrasProps, 'im
     } catch {
       ok = false;
     }
-    if (ok) track('share_copied', { target: 'image' });
+    if (ok) track('share_copied', { target: 'image', ...(variant ? { variant } : {}) });
     clearTimeout(timer.current);
     setState(ok ? 'copied' : 'failed');
     timer.current = setTimeout(() => setState('idle'), ok ? 1500 : 4000);
@@ -80,7 +83,7 @@ export function ImageActions({ imagePath, fileName }: Pick<ShareExtrasProps, 'im
         <a
           href={imagePath}
           download={`${fileName}.png`}
-          onClick={() => track('share_copied', { target: 'image_file' })}
+          onClick={() => track('share_copied', { target: 'image_file', ...(variant ? { variant } : {}) })}
         >
           <Download aria-hidden="true" className="mr-1.5 inline-block size-3.5 -translate-y-px" />
           Download PNG
@@ -94,8 +97,9 @@ export function ImageActions({ imagePath, fileName }: Pick<ShareExtrasProps, 'im
 }
 
 /**
- * The embed: what to show, a live preview of it, and the `<iframe>` to copy. The view, the market and the axes change
- * the preview as they are chosen. The page it frames is read-only and takes no sign-in (`/embed`).
+ * The embed: what to show, and the `<iframe>` to copy. The view, the market and the axes change the code as they are
+ * chosen. There is no live preview of it (#383): the dialog has one picture, the image's. The page it frames is
+ * read-only and takes no sign-in (`/embed`).
  */
 export function EmbedBuilder({
   origin,
@@ -106,7 +110,6 @@ export function EmbedBuilder({
   const [options, setOptions] = useState<EmbedOptions>(DEFAULT_EMBED);
   const set = (patch: Partial<EmbedOptions>) => setOptions((o) => ({ ...o, ...patch }));
   const query = embedQuery(options);
-  const { height } = embedSize(options);
   const src = `${origin}${embedPath}${query}`;
   return (
     <div className="flex flex-col gap-3">
@@ -140,16 +143,6 @@ export function EmbedBuilder({
           </Checkbox>
         )}
       </div>
-      {/* The page's own policy lets it be framed; sandboxed here all the same: it only has to show itself. */}
-      <iframe
-        key={query}
-        src={`${embedPath}${query}`}
-        title={`Preview of the embed: ${title}`}
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
-        loading="lazy"
-        className="w-full border border-rule"
-        style={{ height }}
-      />
       <CopyField
         value={embedSnippet(options, src, title)}
         wrap

@@ -506,6 +506,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   onTimeline={() => setTimeline(true)}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
+                  shareImage={{
+                    path: `/problems/${problem.number}/image`,
+                    fileName: `qedmarket-${shortId(problem.number)}`,
+                  }}
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}

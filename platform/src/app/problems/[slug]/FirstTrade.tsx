@@ -1,7 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import { CopyField, Dialog, DialogContent, DialogTitle } from '@/components/ui';
 import { ShareButtons } from '@/components/ShareDialog';
+import { IncludeImage, SystemShareButton, useSharePlan } from '@/components/ShareParts';
+import { postText } from '@/lib/share';
 import { track } from '@/lib/track';
 import { plainTitle } from '@/lib/title-math';
 
@@ -59,16 +62,27 @@ function Confetti() {
 
 /**
  * After a person's first trade (#171): congratulations, with confetti, and what they bet as a sentence to
- * copy, or post on X or LinkedIn, linking the problem. The text shows once: in the field it is copied from. Shown once per browser (`FIRST_TRADE_KEY`).
+ * copy, or post on X or LinkedIn (on a phone WhatsApp and its share sheet too), linking the problem. The text shows once:
+ * in the field it is copied from. "Include image" is the share dialog's (#383). Shown once per browser (`FIRST_TRADE_KEY`).
  */
 export function FirstTradeDialog({
   trade,
   onClose,
 }: {
-  trade: { side: 'yes' | 'no'; title: string; due: string; url: string } | null;
+  trade: {
+    side: 'yes' | 'no';
+    title: string;
+    due: string;
+    url: string;
+    /** The problem's picture (a path on this site) and its file's name without `.png`: without it, no "Include image". */
+    image?: { path: string; fileName: string };
+  } | null;
   onClose: () => void;
 }) {
   const statement = trade ? firstTradeStatement(trade) : '';
+  // Off at first: the screen is about the bet, and the picture is one tap more.
+  const [withImage, setWithImage] = useState(false);
+  const plan = useSharePlan();
   return (
     <Dialog open={trade !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="w-[min(460px,calc(100vw-32px))] overflow-visible text-center">
@@ -80,7 +94,7 @@ export function FirstTradeDialog({
         <div className="mt-5 text-left">
           <CopyField
             wrap
-            value={trade ? `${statement} ${trade.url}` : ''}
+            value={trade ? postText(statement, trade.url) : ''}
             onCopied={() => track('share_copied', { target: 'link', variant: 'first_trade' })}
           />
         </div>
@@ -88,10 +102,32 @@ export function FirstTradeDialog({
           <ShareButtons
             text={statement}
             url={trade.url}
-            services={['x', 'linkedin']}
+            services={plan.whatsapp ? ['x', 'linkedin', 'whatsapp'] : ['x', 'linkedin']}
             variant="first_trade"
             className="mt-4"
-          />
+          >
+            {plan.system && (
+              <SystemShareButton
+                title="Your first trade"
+                text={statement}
+                url={trade.url}
+                image={trade.image && withImage ? trade.image : null}
+                variant="first_trade"
+              />
+            )}
+          </ShareButtons>
+        )}
+        {trade?.image && (
+          <div className="mt-4 text-left">
+            <IncludeImage
+              imagePath={trade.image.path}
+              fileName={trade.image.fileName}
+              alt={plainTitle(trade.title)}
+              checked={withImage}
+              onCheckedChange={setWithImage}
+              variant="first_trade"
+            />
+          </div>
         )}
       </DialogContent>
     </Dialog>

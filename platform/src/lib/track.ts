@@ -95,7 +95,8 @@ export interface EventData {
   /** A problem page's chart tab (issue #77; trades in the pro layout, #211), or discussion or activity (#171). */
   tab?: 'history' | 'prediction' | 'trades' | 'discussion' | 'activity';
   /**
-   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'link'; how much a sell was:
+   * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'whatsapp' | 'system' (the phone's share sheet, 'system_image' with
+   * the picture) | 'link' | 'image' | 'image_file' | 'embed' (#383); how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
    * 'name' | 'password'; how the tutorial ended: 'explore' | 'agent'; a tutorial step's name
    * ('markets' | 'proof' | 'create' | 'agent' | 'prompt'); where an agent prompt was copied; where a comment went: 'comment' | 'reply'.
