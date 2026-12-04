@@ -50,6 +50,17 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
   with the institution redacted ("Hidden by its owner"), and the account isn't on its institution's board. With one
   person from an institution, showing it says who that is: the switch is the protection.
+- **An institution has a page, a comparison and a rank** (#362: `/institutions`, `/institutions/<name>`,
+  `/institutions/compare?a=&b=`, and `GET /institutions`, `GET /institutions/{name}`). Which institutions exist is
+  `rankedInstitutions()`, the ranking's rule (#370), and every page and API call asks it. One it leaves out is a 404, the
+  same as an unknown name, so a page never confirms an institution that isn't shown. The numbers add up every account
+  the ranking counts, those who hide their institution too: they are left out of the list of traders, not of the
+  totals. The gain of an account is its net worth minus what it was given (`profitMicro`), an institution's total is their
+  sum, and its average is the total over its traders; orders compare the exact fractions, so rounding never decides one.
+  The default order is the total gain; the average per trader is the order that a big institution does not win by size alone. Amounts are published to two
+  significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
+  has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
+  queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
@@ -98,6 +109,19 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   `UMAMI_API_TOKEN`), kept half a minute per isolate beside the counts rather than inside them, given 1.5 seconds,
   and `null` when anything is missing or fails (the answer of `GET /stats` then carries `liveVisitors: null`, and
   the bar and the page say nothing). It never brings a closed bar back, because it is true only this moment.
+- **A market lists its holders, with exact shares and a rounded profit** (#217, `GET /markets/{id}/holders`,
+  `server/holders.ts`). Every account's exact positions are public already (#47, #262), so the list adds nothing that
+  isn't: it shows them from the market's side, for everyone, with no opt-out and not only after resolution. The tape
+  stays anonymous: no fills, no times. Once resolved, each account's profit in the market (winning shares paid minus
+  what its orders cost, the ranking's `realised` per market) is shown to two significant figures like there, because a
+  profile never gives a cost basis and an exact profit next to exact shares would. For an LMSR that profit is the
+  account's contribution to the winning outcome's price, `b·(ln p′ − ln p)`, so the profits of all accounts add up to
+  what the market maker lost, `b·ln(2·p_final)` less the rounding of each order's cost (exactly: the collateral less
+  what the creator got back). A resolved market lists every account that traded in it, also one that sold out, because
+  the engine zeroes `positions` at resolution and that profit is part of the sum. The problem page shows it as the
+  Holders tab beside Discussion and Activity, in two columns, the holders of YES and of NO, the biggest position first
+  in each (an account with both sides is in both); once resolved, those who sold out before it are listed under the
+  columns with what they made.
 - **A toolbar over the text boxes** (#226, `MarkdownEditor`, `lib/markdown-wrap.ts`): buttons for bold, italic, code,
   link, quote, lists and TeX, each a toggle that works on the textarea's selection; the Edit/Preview toggle sits on the
   same row. Display math inserts `$$` on lines of its own, because `$$x$$` on one line is drawn inline (remark-math and
@@ -244,6 +268,13 @@ engine, a scraper) any copy kept, and never makes a new one while one is. The fo
 fetched from Google Fonts once per isolate: the site's own faces are the reader's system fonts (Georgia, the system
 sans), which can't be bundled; Gelasio is metric-compatible with Georgia. Without them the renderer's built-in sans
 draws the image.
+
+The rankings have previews too (#361): `/ranking/image` (the top five by the order and the one board in the address),
+`/institutions/image` and `/institutions/<name>/image`, each with the date, since a ranking is only true on a day. Each
+state has one address (`lib/ranking-share.ts`: a default is left out, anything else is dropped, two boards are everyone's,
+a search for a trader is not followed), so a query can't make a new copy; a board or an institution the ranking doesn't
+show is a 404 before the cache is asked. Their share buttons are the plain `ShareDialog`: the link keeps the page's whole
+address, the text names the order and the boards and never a trader searched for.
 
 A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-Agent: `lib/link-preview.ts`
 `unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
