@@ -42,7 +42,6 @@ export function BookDepth({
   const [outcome, setOutcome] = useState<OutcomeLabel>(() => ticketOutcome(market.id));
 
   useEffect(() => {
-    setOutcome(ticketOutcome(market.id));
     return listen(market.id, (m) => {
       if (m.kind === 'outcome') setOutcome(m.outcome);
     });
