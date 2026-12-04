@@ -13,6 +13,7 @@ import { requestDeletion } from '../deletion';
 import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHandleCheck } from '../handles';
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
+import { getSettings, updateSettings } from '../settings';
 import {
   getComment,
   getCommentEntry,
@@ -1224,6 +1225,19 @@ export const postInvite = route(async (req) => {
     principal.account.id,
   );
   return respond(S.AdminInvite, presentInvite((await findInvite(invite.id))!), { status: 201, principal });
+});
+
+// -- settings (issue #408) -----------------------------------------------------
+
+export const getAdminSettings = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AdminSettings, await getSettings(), { principal });
+});
+
+export const patchAdminSettings = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.AdminSettingsRequest);
+  return respond(S.AdminSettings, await updateSettings(body, principal.account), { principal });
 });
 
 export const postInviteRevoke = route(async (req, params) => {

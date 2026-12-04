@@ -1,6 +1,5 @@
 'use client';
 
-import { exactTime } from '@/components/ExactTime';
 import { SolvedMark } from './SolvedMark';
 import { isPending, MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
@@ -49,6 +48,7 @@ import {
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
+import { weightOf } from '@/lib/maker-ui';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
@@ -63,6 +63,7 @@ import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
+import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
 import { Prize } from './Prize';
@@ -746,7 +747,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: m.b })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m) })),
     now,
   );
 
@@ -1161,43 +1162,6 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
       )}
     </>
   );
-}
-
-/** The "Solved by" card for a market: its question, dates, liquidity and trading. */
-function MarketDetails({ m, picked, color }: { m: MarketJson; picked: boolean; color: string }) {
-  return (
-    <>
-      <p className="flex items-baseline gap-2 font-serif text-[15px] leading-snug text-ink">
-        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ background: color }} />
-        <TitleText title={m.question} />
-      </p>
-      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        <dt className="text-muted">created</dt>
-        <dd className="font-mono">{exactTime(m.createdAt)}</dd>
-        <dt className="text-muted">due</dt>
-        <dd className="font-mono">{exactTime(m.dueAt)}</dd>
-        <dt className="text-muted">liquidity b</dt>
-        <dd className="font-mono">{money(BigInt(Math.round(m.b)), 0)}</dd>
-        <dt className="text-muted">collateral</dt>
-        <dd className="font-mono">{money(m.collateralMicro, 0)}</dd>
-        <dt className="text-muted">trades</dt>
-        <dd className="font-mono">{m.orderCount}</dd>
-        <dt className="text-muted">volume</dt>
-        <dd className="font-mono">{money(m.volumeMicro, 0)}</dd>
-      </dl>
-      <p className="mt-2 text-xs text-muted">{picked ? 'Click to unpick it.' : 'Click to trade it in the widget.'}</p>
-    </>
-  );
-}
-
-/** The same, read out to a screen reader. */
-function marketDetails(m: MarketJson, picked: boolean): string {
-  return [
-    m.question,
-    `Created ${exactTime(m.createdAt)}, due ${exactTime(m.dueAt)}.`,
-    `Liquidity b = ${money(BigInt(Math.round(m.b)), 0)}, collateral ${money(m.collateralMicro, 0)}; ${m.orderCount} ${m.orderCount === 1 ? 'trade' : 'trades'}, volume ${money(m.volumeMicro, 0)}.`,
-    picked ? 'Click to unpick it.' : 'Click to trade it in the widget below.',
-  ].join('\n');
 }
 
 /** It trades no more and its tape is final. */

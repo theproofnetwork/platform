@@ -15,6 +15,7 @@ import { RANKING_SORTS } from '@/lib/ranking';
 import { STATS_PERIODS } from '@/lib/site-stats';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
+import { CREATOR_FEE_SHARE_BPS, TRADE_FEE_BPS } from '@/lib/fee';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { isBlankLink, LINK_KINDS, LINK_SITES, parseProfileLink, type LinkKind } from '@/lib/profile-links';
@@ -487,11 +488,22 @@ export const Market = z
     challenge: Challenge,
     verifier: Verifier,
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
-    b: z.number().meta({ description: 'The LMSR liquidity parameter, in micro-units. Fixed at creation.' }),
+    maker: z.string().meta({
+      description:
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr` today. The default for new markets is an admin setting (`GET /admin/settings`); a market keeps its own.',
+    }),
+    b: z.number().meta({
+      description:
+        'The market maker’s size parameter (for `lmsr`, the liquidity parameter), in micro-units. Fixed at creation.',
+    }),
     collateralMicro: Micro.meta({
       description: 'The market maker’s maximum loss, `b · ln 2`, paid by the creator or the treasury.',
     }),
     gifted: z.boolean().meta({ description: 'The treasury funded this market’s collateral.' }),
+    creatorFeeShareBps: z.number().int().meta({
+      description:
+        'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
+    }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
     volumeMicro: Micro,
     orderCount: z.number().int(),
@@ -970,7 +982,11 @@ export const Quote = z
     outcome: OutcomeLabel,
     sharesMicro: Micro,
     costMicro: Micro.meta({
-      description: 'For the whole size, slippage included. Positive is paid, negative is received.',
+      description: 'For the whole size, slippage included, without the fee. Positive is paid, negative is received.',
+    }),
+    feeMicro: Micro.meta({
+      description:
+        'Added 2026-12-04 (issue #408). The trade fee, never negative: paid on top of `costMicro` for a buy, taken out of what a sell receives. It is `f · min(a, 1 − a) · shares`, rounded up, with `f` the `trade_fee_bps` setting as a fraction (100 bps = 1%) and `a` the average price `costMicro / sharesMicro`, so a trade at a price near 0 or 1 pays little. `"0"` while the fee is 0 and on the shares an order only redeems. It does not move the price. A buy needs `costMicro + feeMicro`; a sell receives `−costMicro − feeMicro`. `maxCostMicro` limits `costMicro` alone.',
     }),
     priceBefore: OutcomePriceBefore,
     priceAfter: OutcomePriceAfter,
@@ -1923,6 +1939,10 @@ export const Orders = z
         outcome: OutcomeLabel,
         sharesMicro: Micro.meta({ description: 'Signed: negative is a sell.' }),
         costMicro: Micro.meta({ description: 'Signed: a buy’s cost is positive, a sell’s proceeds negative.' }),
+        feeMicro: Micro.meta({
+          description:
+            'Added 2026-12-04 (issue #408). The fee the order paid (the fill’s field of the same name), never negative, on top of `costMicro` for a buy and out of the proceeds for a sell.',
+        }),
         redeemedPairsMicro: Micro.meta({
           description:
             'Added 2026-12-04. The YES and NO pairs this order closed (the fill’s field of the same name); they paid the same number of micro-units on top of `costMicro`.',
@@ -2221,3 +2241,59 @@ export const AdminInviteList = z
   .meta({ id: 'AdminInviteList' });
 
 export const AdminInviteQuery = z.object({ state: InviteState.optional() });
+
+// -- settings (issue #408) ------------------------------------------------------
+
+const BpsRange = z.object({ min: z.number().int(), max: z.number().int() });
+
+/** A change to the settings: each key optional, the ones given are set, nothing else is allowed. */
+export const AdminSettingsRequest = z
+  .object({
+    defaultMarketMaker: z.string().min(1).max(64).optional().meta({
+      description:
+        'The market maker a market opened from now on gets: one of `allowed.defaultMarketMaker`. Markets already open keep theirs.',
+      example: 'lmsr',
+    }),
+    tradeFeeBps: z
+      .number()
+      .int()
+      .min(TRADE_FEE_BPS.min)
+      .max(TRADE_FEE_BPS.max)
+      .optional()
+      .meta({
+        description: `The fee on the cash of every trade, in basis points: 100 = 1%. A whole number from ${TRADE_FEE_BPS.min} to ${TRADE_FEE_BPS.max}; 0 is no fee. Applies to the next order.`,
+        example: 100,
+      }),
+    creatorFeeShareBps: z
+      .number()
+      .int()
+      .min(CREATOR_FEE_SHARE_BPS.min)
+      .max(CREATOR_FEE_SHARE_BPS.max)
+      .optional()
+      .meta({
+        description: `The share of the fees a market's creator gets on top of its loss repaid, in basis points: 100 = 1%. A whole number from ${CREATOR_FEE_SHARE_BPS.min} to ${CREATOR_FEE_SHARE_BPS.max} (50%); 0 gives the creator its loss back and no more. Stored on each market when it opens: it changes only the markets opened after.`,
+        example: 0,
+      }),
+  })
+  .strict()
+  .meta({
+    id: 'AdminSettingsRequest',
+    description: 'Any of the settings, to change; the ones left out stay. Unknown keys are refused.',
+  });
+
+export const AdminSettings = z
+  .object({
+    defaultMarketMaker: z.string(),
+    tradeFeeBps: z.number().int(),
+    creatorFeeShareBps: z.number().int(),
+    allowed: z
+      .object({
+        defaultMarketMaker: z.array(z.string()).meta({ description: 'The market makers there are.' }),
+        tradeFeeBps: BpsRange,
+        creatorFeeShareBps: BpsRange,
+      })
+      .meta({ description: 'What each setting may be set to: the dashboard builds its fields from this.' }),
+    updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),
+    updatedBy: z.string().nullable().meta({ description: 'The handle of the admin who made that change.' }),
+  })
+  .meta({ id: 'AdminSettings' });

@@ -4,18 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { MarketJson } from '@/components/market-types';
 import type { CreateVerifier } from '@/lib/create-market';
 import { buildAnotherMarket, buildNewMarket } from '@/lib/create-market';
-import {
-  collateralHint,
-  depthSummary,
-  liquidityUnits,
-  lossShare,
-  MAX_MARKET_COLLATERAL_MICRO,
-  oddsText,
-  pointsPerShare,
-  pointsText,
-  priceAfterBuy,
-} from '@/lib/market-depth';
+import { liquidityUnits, LMSR_DEPTH } from '@/lib/lmsr-curve';
+import { depthSummary, MAX_MARKET_COLLATERAL_MICRO, oddsText, pointsText } from '@/lib/market-depth';
 import { Parameters } from '@/lib/contract/parameters';
+import { makerUi } from '@/lib/maker-ui';
 import { money } from '@/lib/format';
 
 vi.mock('next/navigation', () => ({
@@ -24,7 +16,7 @@ vi.mock('next/navigation', () => ({
 }));
 const { CollateralField, collateralToAsk, microOf } = await import('@/app/create/CollateralField');
 const { NewForm, AnotherForm } = await import('@/app/create/CreateLive');
-const { CollateralLine } = await import('@/app/problems/[slug]/TradeBox');
+const { TradeLines } = await import('@/app/problems/[slug]/TradeBox');
 
 const UNIT = 1_000_000n;
 const K100 = (100n * UNIT).toString();
@@ -38,16 +30,16 @@ describe('F-386: how deep a market is, from its collateral', () => {
   });
 
   it('one share moves the odds p(1−p)/b: 0.17 points at 50% with 100, 0.058 with 300', () => {
-    expect(pointsPerShare(K100)).toBeCloseTo(0.1733, 4);
-    expect(pointsPerShare(K300)).toBeCloseTo(0.0578, 4);
+    expect(LMSR_DEPTH.pointsPerShare(K100)).toBeCloseTo(0.1733, 4);
+    expect(LMSR_DEPTH.pointsPerShare(K300)).toBeCloseTo(0.0578, 4);
     // Nearer the ends it moves less: 0.062 at 90%.
-    expect(pointsPerShare(K100, 0.9)).toBeCloseTo(0.0624, 4);
+    expect(LMSR_DEPTH.pointsPerShare(K100, 0.9)).toBeCloseTo(0.0624, 4);
   });
 
   it('a 10-unit buy takes YES from 50% to 53.3% with 100 and to 51.14% with 300; 100 units reach 75% with 100', () => {
-    expect(priceAfterBuy(K100, 10)).toBeCloseTo(0.5335, 4);
-    expect(priceAfterBuy(K300, 10)).toBeCloseTo(0.5114, 4);
-    expect(priceAfterBuy(K100, 100)).toBeCloseTo(0.75, 10);
+    expect(LMSR_DEPTH.priceAfterBuy(K100, 10)).toBeCloseTo(0.5335, 4);
+    expect(LMSR_DEPTH.priceAfterBuy(K300, 10)).toBeCloseTo(0.5114, 4);
+    expect(LMSR_DEPTH.priceAfterBuy(K100, 100)).toBeCloseTo(0.75, 10);
   });
 
   it('more collateral always moves the odds less, per share and per unit spent', () => {
@@ -55,18 +47,18 @@ describe('F-386: how deep a market is, from its collateral', () => {
     let spent = 1;
     for (let units = 100; units <= 500; units += 10) {
       const k = (BigInt(units) * UNIT).toString();
-      expect(pointsPerShare(k)).toBeLessThan(share);
-      expect(priceAfterBuy(k, 10)).toBeLessThan(spent);
-      share = pointsPerShare(k);
-      spent = priceAfterBuy(k, 10);
+      expect(LMSR_DEPTH.pointsPerShare(k)).toBeLessThan(share);
+      expect(LMSR_DEPTH.priceAfterBuy(k, 10)).toBeLessThan(spent);
+      share = LMSR_DEPTH.pointsPerShare(k);
+      spent = LMSR_DEPTH.priceAfterBuy(k, 10);
     }
   });
 
   it('what the maker loses when the winner ends at p is b · ln(2p): 58.5% of the collateral at 75%, 84.8% at 90%', () => {
-    expect(lossShare(0.75)).toBeCloseTo(0.585, 3);
-    expect(lossShare(0.9)).toBeCloseTo(0.848, 3);
-    expect(lossShare(0.99)).toBeCloseTo(0.986, 3);
-    expect(lossShare(0.5)).toBe(0);
+    expect(LMSR_DEPTH.lossShare(0.75)).toBeCloseTo(0.585, 3);
+    expect(LMSR_DEPTH.lossShare(0.9)).toBeCloseTo(0.848, 3);
+    expect(LMSR_DEPTH.lossShare(0.99)).toBeCloseTo(0.986, 3);
+    expect(LMSR_DEPTH.lossShare(0.5)).toBe(0);
   });
 
   it('is written to two significant digits, never as 0.00', () => {
@@ -75,8 +67,8 @@ describe('F-386: how deep a market is, from its collateral', () => {
     expect(pointsText(0.0035)).toBe('0.0035');
     expect(pointsText(2.46)).toBe('2.5');
     expect(oddsText(0.5336)).toBe('53.4%');
-    expect(depthSummary(K100)).toEqual({ share: '0.17 points', buy: '53.3%' });
-    expect(depthSummary(K300)).toEqual({ share: '0.058 points', buy: '51.1%' });
+    expect(depthSummary(LMSR_DEPTH, K100)).toEqual({ share: '0.17 points', buy: '53.3%' });
+    expect(depthSummary(LMSR_DEPTH, K300)).toEqual({ share: '0.058 points', buy: '51.1%' });
   });
 });
 
@@ -107,6 +99,7 @@ const choice = (units: number, over: Partial<{ min: number; max: number }> = {})
   minMicro: BigInt(over.min ?? 100) * UNIT,
   maxMicro: BigInt(over.max ?? 500) * UNIT,
   valueMicro: BigInt(units) * UNIT,
+  maker: 'lmsr',
   onChange: () => {},
 });
 
@@ -229,6 +222,8 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
     dueAt: '2027-01-31T23:59:59.000Z',
     b: 144269504,
     collateralMicro: '100000000',
+    maker: 'lmsr',
+    creatorFeeShareBps: 0,
     outcomes: [
       { id: 'y', label: 'yes', sharesMicro: '0', price: 0.5 },
       { id: 'n', label: 'no', sharesMicro: '0', price: 0.5 },
@@ -238,7 +233,7 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
 }
 
 describe('F-386: the collateral line of the trade box', () => {
-  const line = (m: MarketJson) => renderToStaticMarkup(createElement(CollateralLine, { market: m }));
+  const line = (m: MarketJson) => renderToStaticMarkup(createElement(TradeLines, { market: m, ui: makerUi(m.maker) }));
 
   it('shows the market’s collateral, and nothing of how far one share moves the odds', () => {
     const html = line(market());
@@ -254,9 +249,9 @@ describe('F-386: the collateral line of the trade box', () => {
   });
 
   it('the hover says what the collateral is, what b is, and that a larger one is a deeper market', () => {
-    const tip = collateralHint(144_269_504);
+    const [{ tip }] = makerUi('lmsr').tradeLines(market());
     expect(tip).toContain('the most it can lose, b · ln 2, with b = 144.');
     expect(tip).toContain('A larger one is a deeper market');
-    expect(tip).not.toMatch(/a buy of|From 50.0%|move less/);
+    expect(tip).not.toMatch(/a buy of|From 50\.0%|move less/);
   });
 });

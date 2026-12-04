@@ -21,6 +21,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Manifest } from '@/lib/contract';
+import { MAX_CREATOR_FEE_SHARE_BPS } from '@/lib/fee';
 import type { Values } from '@/lib/contract/parameters';
 import type { RunResult } from '@/lib/runner';
 import { user } from './auth-schema';
@@ -608,6 +609,24 @@ export const markets = pgTable(
     makerAccountId: uuid('maker_account_id')
       .notNull()
       .references(() => accounts.id),
+    /**
+     * The type of market maker that prices it (issue #408, `server/makers/`): `lmsr` for every market there was.
+     * Set when it opens, from the setting `default_market_maker`, and never changed.
+     */
+    maker: text('maker').notNull().default('lmsr'),
+    /**
+     * The fees its trades paid and it still holds (issue #408): in the maker's account, with the collateral and the
+     * cost of the trades, and counted apart. Paid out when it resolves (`creatorPayout`, `lib/fee.ts`) or given back
+     * when it is voided; 0 once it ended.
+     */
+    feePotMicro: money('fee_pot_micro')
+      .notNull()
+      .default(sql`0`),
+    /**
+     * The share of the fees left after its creator's loss is repaid that the creator gets (issue #408), in basis
+     * points: the setting `creator_fee_share_bps` when it opened, so a later change does not touch it.
+     */
+    creatorFeeShareBps: integer('creator_fee_share_bps').notNull().default(0),
     /** No FK: `outcomes` references `markets`. */
     resolvedOutcomeId: uuid('resolved_outcome_id'),
     /** The passing submission that resolved it YES: the solution, and who submitted it. */
@@ -656,6 +675,11 @@ export const markets = pgTable(
     index('markets_collateral_sponsor_idx')
       .on(t.collateralSponsorId)
       .where(sql`${t.collateralSponsorId} is not null`),
+    check('markets_fee_pot_not_negative', sql`${t.feePotMicro} >= 0`),
+    check(
+      'markets_creator_fee_share',
+      sql`${t.creatorFeeShareBps} between 0 and ${sql.raw(String(MAX_CREATOR_FEE_SHARE_BPS))}`,
+    ),
     check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
     check('markets_pause_has_cause', sql`(${t.pausedAt} is null) = (${t.pausedFor} is null)`),
     check('markets_paused_for', sql`${t.pausedFor} in ('admin', 'verifier', 'challenge')`),
@@ -712,6 +736,14 @@ export const orders = pgTable(
     redeemedMicro: money('redeemed_micro')
       .notNull()
       .default(sql`0`),
+    /**
+     * The fee this order paid (issue #408), on the cash of the trade: on top of `cost_micro` for a buy, out of its
+     * proceeds for a sell. Never negative, and 0 while the fee setting is 0. It went into the market's fee pot as a
+     * pair of `fee` ledger rows. A void gives back `cost_micro` and this.
+     */
+    feeMicro: money('fee_micro')
+      .notNull()
+      .default(sql`0`),
     priceBefore: doublePrecision('price_before').notNull(),
     priceAfter: doublePrecision('price_after').notNull(),
     idempotencyKey: text('idempotency_key'),
@@ -724,6 +756,7 @@ export const orders = pgTable(
   },
   (t) => [
     check('orders_redeemed_not_negative', sql`${t.redeemedMicro} >= 0`),
+    check('orders_fee_not_negative', sql`${t.feeMicro} >= 0`),
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
     // Trending (`server/trending.ts`) reads the last day's or week's trades.
     index('orders_created_idx').on(t.createdAt),
@@ -822,7 +855,9 @@ export const positions = pgTable(
 
 /**
  * `refund`: what a voided market gives back, to its traders and its creator (issue #16). `redeem`: a YES and a NO
- * share paid out as 1 credit from the market's pool, the pool's half negative (issue #218).
+ * share paid out as 1 credit from the market's pool, the pool's half negative (issue #218). `fee`: a trade's fee, the
+ * trader's half negative, paid into the market's fee pot; and what the pot pays out when the market resolves, to its
+ * creator and to the treasury, the maker's half negative (issue #408).
  */
 export const ledgerReason = pgEnum('ledger_reason', [
   'grant',
@@ -833,6 +868,7 @@ export const ledgerReason = pgEnum('ledger_reason', [
   'refund',
   'transfer',
   'redeem',
+  'fee',
 ]);
 
 /**
@@ -1420,6 +1456,20 @@ export const rateLimitBuckets = pgTable('rate_limit_buckets', {
   key: text('key').primaryKey(),
   tokens: doublePrecision('tokens').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
+/**
+ * Settings an admin changes without a deploy (issue #408): one row per key, the value as JSON. Read by
+ * `server/settings.ts`, which alone knows the keys, their types and their defaults; a key without a row has its
+ * default. Every change is also in the `events` log (`settings.changed`), under the admin; the row keeps only who
+ * made the last one and when.
+ */
+export const settings = pgTable('settings', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  /** The admin's account. */
+  updatedBy: uuid('updated_by').references(() => accounts.id, { onDelete: 'set null' }),
 });
 
 export type Account = typeof accounts.$inferSelect;
