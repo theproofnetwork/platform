@@ -75,7 +75,7 @@ export type EventName =
   | 'tutorial_back'
   | 'tutorial_finished'
   | 'tutorial_closed'
-  // onboarding an agent: the prompt copied, and from where (`target`: 'tour' | 'agent_link' | 'account')
+  // onboarding an agent: the prompt copied, and from where (`target`: 'tour' | 'agent_link' | 'account' | 'problem')
   | 'agent_prompt_copied';
 
 export interface EventData {

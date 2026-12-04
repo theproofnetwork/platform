@@ -9,6 +9,7 @@ import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
 import { requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
+import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import {
   getComment,
@@ -831,6 +832,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     scopes: [...scopes],
     terms: presentTerms(account),
     banned: account.bannedAt !== null,
+    links: await listProfileLinks(account.id),
   };
 }
 
@@ -840,12 +842,14 @@ export const getMe = route(async (req) => {
   return respond(S.Me, await presentMe(account, principal.scopes), { principal });
 });
 
-/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, and the name shown for them. */
+/** Change the caller's settings: `mentionMailOptIn`, `marketMailOptIn`, `proLayout`, `showInstitution`, the name shown for them and their `links`. */
 export const patchMe = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const body = await parseBody(req, S.UpdateMeRequest);
   const db = getDb();
   if (body.displayName !== undefined) await setDisplayName(principal.account, body.displayName, db);
+  // The schema has checked every link already, so this one writes them all in one transaction, or none (#371).
+  if (body.links !== undefined) await setProfileLinks(principal.account.id, body.links, db);
   if (body.mentionMailOptIn !== undefined) {
     await db
       .update(accounts)

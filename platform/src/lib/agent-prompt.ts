@@ -1,5 +1,7 @@
 import { TRANSFERS_ENABLED } from './transfer-limits';
 import { CONTACT_EMAIL } from '@/lib/contact';
+import { problemPath } from '@/lib/links';
+import { shortId } from '@/lib/problem-numbers';
 
 /** Where an agent reads the API: the OpenAPI spec, generated from the Zod schemas. */
 export const AGENT_DOCS_PATH = '/api/v1/openapi.json';
@@ -16,11 +18,25 @@ export const AGENT_GUIDE_PATH = '/agent.md';
  * the person. The guide says everything else; signed out, it has the agent
  * sign in through the person's browser or a mailed code.
  */
-export function agentPrompt(origin: string, code?: string): string {
+export function agentPrompt(origin: string, code?: string, task?: string): string {
   const guide = `${origin}${AGENT_GUIDE_PATH}`;
-  return code
+  const start = code
     ? `Follow ${guide} and sign in with my code ${code}.`
     : `Follow ${guide} and sign in or create an account.`;
+  return task ? `${start} ${task}` : start;
+}
+
+/**
+ * What the problem page's "Let your agent work on it" button (#367) adds to {@link agentPrompt}: which problem, and
+ * what to do there. Only its number and link, never its title or text: whoever opened the problem wrote those, and
+ * the prompt is pasted into a person's agent as an instruction. The agent reads the problem itself, as data. With no
+ * market open, no proof can be submitted, so the agent is asked to read.
+ */
+export function agentProblemTask(origin: string, number: number, open: boolean): string {
+  const problem = `${shortId(number)} (${origin}${problemPath({ number, slug: '' })})`;
+  return open
+    ? `Then work on problem ${problem}: read its statement and its markets, look for a proof in Lean and submit it if you find one, and trade on its markets if you have a view.`
+    : `Then read problem ${problem}: its statement, its markets and how they were decided. No market on it is open, so don't submit a proof.`;
 }
 
 /**

@@ -77,12 +77,22 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   `server/holders.ts`). Every account's exact positions are public already (#47, #262), so the list adds nothing that
   isn't: it shows them from the market's side, for everyone, with no opt-out and not only after resolution. The tape
   stays anonymous: no fills, no times. Once resolved, each account's profit in the market (winning shares paid minus
-  what its orders cost, the ranking's `realised` per market) is shown to two significant figures like there, because
-  a profile never gives a cost basis and an exact profit next to exact shares would. For an LMSR that profit is the
+  what its orders cost, the ranking's `realised` per market) is shown to two significant figures like there, because a
+  profile never gives a cost basis and an exact profit next to exact shares would. For an LMSR that profit is the
   account's contribution to the winning outcome's price, `b·(ln p′ − ln p)`, so the profits of all accounts add up to
   what the market maker lost, `b·ln(2·p_final)` less the rounding of each order's cost (exactly: the collateral less
-  what the creator got back). A resolved market lists every account that traded in it, also one that sold out,
-  because the engine zeroes `positions` at resolution and that profit is part of the sum.
+  what the creator got back). A resolved market lists every account that traded in it, also one that sold out, because
+  the engine zeroes `positions` at resolution and that profit is part of the sum. The problem page shows it as the
+  Holders tab beside Discussion and Activity, in two columns, the holders of YES and of NO, the biggest position first
+  in each (an account with both sides is in both); once resolved, those who sold out before it are listed under the
+  columns with what they made.
+- **A toolbar over the text boxes** (#226, `MarkdownEditor`, `lib/markdown-wrap.ts`): buttons for bold, italic, code,
+  link, quote, lists and TeX, each a toggle that works on the textarea's selection; the Edit/Preview toggle sits on the
+  same row. Display math inserts `$$` on lines of its own, because `$$x$$` on one line is drawn inline (remark-math and
+  KaTeX). Italic is `*x*`, since `_x_` does not open inside a word. The edit goes in through
+  `execCommand('insertText')`, so Ctrl+Z still undoes it and what was typed before it; where that fails the value is
+  set instead (undo lost). Shortcuts are Ctrl/Cmd+B, I, K; on a Mac only Cmd, since Ctrl+B and Ctrl+K are caret
+  movement there. No dependency, no editor library.
 
 ## Overview
 
@@ -226,6 +236,20 @@ draws the image.
 A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-Agent: `lib/link-preview.ts`
 `unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
 since no browser of ours is there to send it. It is the only server-side Umami event, sent after the response.
+
+### Profile links are a handle, one row per site, unverified (#371)
+
+A profile can link to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn and one website. Each is a row of `account_links`
+(`account_id`, `kind`, `value`, `verified_at`; one per account and site). The person gives the handle or id and
+`lib/profile-links.ts` builds the address, so a link is always to its site and a URL is never taken where a handle is
+expected; only the website is an address, and only `https://`. The same pure function checks a value in the settings
+form, in `PATCH /me` and when a stored row is shown, which skips a row that would not pass. Values are plain ASCII (a
+Unicode host is stored as punycode), so nothing in a link can draw as something else.
+
+A table of rows, not a column of JSON, so that `verified_at` can be set per link when verification exists (OAuth for
+GitHub and ORCID, a link back for websites and Mastodon; none is built yet) and a new site needs no migration: `kind`
+is text, its list lives in code. A changed value clears `verified_at` in the same statement. Links are public and
+shown as "not verified"; nothing fetches them. Removing an account's links is one function, `clearProfileLinks`.
 
 ## Currency and ledger
 
