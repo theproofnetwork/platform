@@ -201,6 +201,26 @@ verifier is part of what was traded, so a newer release doesn't take over old ma
 - It is not a `state`: `state` says whether the verifier can run (copied images, not blocked), which submissions
   to its markets still need. The create flow offers only verifiers that are `ready` and not deprecated.
 
+### The creator chooses the collateral (issue #386)
+
+A market's collateral is what its creator puts in as the market maker's most possible loss, and it fixes `b = collateral / ln 2`
+(invariant 4): a larger collateral is a deeper market, where one share or one unit moves the odds less (`p(1−p)/b` per share).
+`POST /markets` takes an optional `collateralMicro`, and the create page a slider for it (`lib/market-depth.ts` holds the maths
+and the limits, `app/create/CollateralField.tsx` the control, `CollateralLine` in `app/problems/[slug]/TradeBox.tsx` the collateral line of the trade box).
+
+- **Limits.** At least the usual collateral (`marketCollateralMicro()`, 100 units by default, which is also what is asked when
+  nothing is), at most `MAX_MARKET_COLLATERAL_MICRO`, 500 units at first (half of what a new account holds; a creator who puts
+  in 1,000 and sees the winner end at 90% loses 848 of it; #219, #398). Outside them: `invalid_collateral`
+  (400), checked before anything is made, so also before a new challenge is. More than the balance: `insufficient_balance`.
+- **The creator pays exactly what they chose.** `b` is `collateral / ln 2`, nudged down by a float step where rounding the
+  opening cost up would charge one micro-unit more (about a tenth of all amounts), so `collateral_micro` is the amount chosen and
+  the maker's balance is `C(0)`. Nothing else assumes one collateral: resolve and void read the market's own.
+- **A pending market keeps the amount** in `pending_markets.collateral_micro`, paid when it opens. `null` is the usual one as it
+  is then (every row from before). Asking again for the same market while it is checked returns the one kept, with its amount.
+- **The forecast weights a problem's markets by `b`** (`lib/forecast.ts`, `weight`): the isotonic fit pools a dip toward the
+  deeper market. Before, the weights were equal because the collateral was.
+- **A form kept before sign-in does not keep the slider**: it comes back at the usual collateral, the smaller risk.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

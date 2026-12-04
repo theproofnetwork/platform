@@ -769,6 +769,8 @@ export const pendingMarkets = pgTable(
     problemId: uuid('problem_id').references(() => problems.id),
     dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
     slug: text('slug'),
+    /** The collateral the creator chose, paid when it opens (issue #386); `null`: the default, as it is then. */
+    collateralMicro: money('collateral_micro'),
     /** The creator agreed to open this market only with a sponsorship. */
     requireGift: boolean('require_gift').notNull().default(false),
     status: pendingMarketStatus('status').notNull().default('checking'),

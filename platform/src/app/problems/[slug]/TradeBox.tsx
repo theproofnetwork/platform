@@ -7,8 +7,9 @@ import { useOrder } from '@/components/orders';
 import { sharesForStake, useQuote } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
-import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
+import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger, Tip } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
+import { collateralHint } from '@/lib/market-depth';
 import { parseAmount } from '@/lib/money';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
@@ -49,6 +50,23 @@ export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string;
   const t = text.replace(/[$,\s]/g, '');
   if (!/^[-−–]/.test(t)) return { text, mode };
   return { text: t.slice(1), mode: mode === 'buy' ? 'sell' : 'buy' };
+}
+
+/**
+ * The market's collateral, a line of the trade box (#386): the most the market maker can lose, with what that means on
+ * hover. Of the market, not of the quote, so it is there before an amount is typed.
+ */
+export function CollateralLine({ market }: { market: Pick<MarketJson, 'collateralMicro' | 'b'> }) {
+  return (
+    <p className="mt-1 flex justify-between" data-testid="trade-line">
+      <Tip content={collateralHint(market.b)}>
+        <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+          Collateral
+        </span>
+      </Tip>
+      <span className="font-mono">{money(market.collateralMicro, 0)}</span>
+    </p>
+  );
 }
 
 /**
@@ -287,6 +305,7 @@ export function TradeBox({
                 You hold {sharesText(held, 2)} {side.toUpperCase()}.
               </p>
             ) : null}
+            <CollateralLine market={market} />
             {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
           </div>
 

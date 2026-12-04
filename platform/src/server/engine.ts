@@ -14,6 +14,7 @@ import {
   submissions,
 } from '@/db/schema';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
+import { MAX_MARKET_COLLATERAL_MICRO } from '@/lib/market-depth';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
@@ -35,7 +36,9 @@ import { requireCurrent } from './verifier-deprecation';
  * Every market has its own **maker account** (`markets.maker_account_id`), and
  * the maker's balance is always `C(q)`, the cost function's current value:
  *
- *   - at creation the creator or the treasury pays the fixed collateral `C(0) = b·ln 2` into the maker;
+ *   - at creation the creator pays the collateral `C(0) = b·ln 2` into the
+ *     maker (specs/platform.md), the default or what they chose (issue #386),
+ *     or the treasury pays the default for a creator's free creation (#381);
  *   - every trade moves its cost between the trader and the maker;
  *   - at resolution the maker pays 1 credit per winning share, which is at
  *     most `C(q)`, and what is left goes back to whoever funded the market;
@@ -149,9 +152,9 @@ function requireBalance(account: schema.Account, costMicro: bigint): void {
 // ---------------------------------------------------------------------------
 
 /**
- * The collateral each market needs: the market maker's maximum
- * loss, `b · ln 2` (specs/platform.md). The same fixed amount for every
- * market for now, so `b` is the same too.
+ * The collateral a market needs by default, and the least a creator may pay: the market maker's maximum
+ * loss, `b · ln 2` (specs/platform.md). A creator may choose more, up to `MAX_MARKET_COLLATERAL_MICRO`
+ * (`CreateMarketInput.collateralMicro`, issue #386); a larger collateral is a larger `b`, a deeper market.
  */
 export function marketCollateralMicro(): bigint {
   return marketFundingTerms().collateralMicro;
@@ -178,9 +181,28 @@ async function fundedGiftTreasury(database: Executor, collateralMicro: bigint) {
   return treasury;
 }
 
-/** Whether the account can currently open a gift market. Opening checks again under the locks. */
-export async function marketGiftAvailable(account: schema.Account, database: Executor = getDb()): Promise<boolean> {
-  return giftEligible(account) && (await fundedGiftTreasury(database, marketCollateralMicro())) !== undefined;
+/**
+ * A free creation covers the usual collateral only (#381, #386): a creator who chooses more pays all of it and keeps
+ * the creation.
+ */
+function giftCovers(collateralMicro: bigint): boolean {
+  return collateralMicro === marketCollateralMicro();
+}
+
+/**
+ * Whether the account can currently open a gift market, for the usual collateral or the `collateralMicro` asked
+ * (a larger one is never a gift). Opening checks again under the locks.
+ */
+export async function marketGiftAvailable(
+  account: schema.Account,
+  database: Executor = getDb(),
+  collateralMicro: bigint = marketCollateralMicro(),
+): Promise<boolean> {
+  return (
+    giftCovers(collateralMicro) &&
+    giftEligible(account) &&
+    (await fundedGiftTreasury(database, collateralMicro)) !== undefined
+  );
 }
 
 export function requireMarketGift(available: boolean): void {
@@ -189,6 +211,46 @@ export function requireMarketGift(available: boolean): void {
       'market_gift_unavailable',
       'a free market is no longer available and no collateral was charged',
     );
+}
+
+/**
+ * The most a creator may put in: `MAX_MARKET_COLLATERAL_MICRO` (issue #386). An operator who raises the default above it
+ * doesn't close the door on everyone: the default is then the most too.
+ */
+export function maxMarketCollateralMicro(): bigint {
+  const least = marketCollateralMicro();
+  return least > MAX_MARKET_COLLATERAL_MICRO ? least : MAX_MARKET_COLLATERAL_MICRO;
+}
+
+/**
+ * The collateral a creator asked for, or the default, checked against the limits: at least the default, at most
+ * `maxMarketCollateralMicro()` (issue #386). The creator's balance is checked under the lock, in `insertMarket`.
+ */
+export function chosenCollateralMicro(asked?: bigint | null): bigint {
+  const least = marketCollateralMicro();
+  const most = maxMarketCollateralMicro();
+  const collateral = asked ?? least;
+  if (collateral < least || collateral > most) {
+    throw new EngineError('invalid_collateral', `the collateral is at least ${least} and at most ${most} micro-units`, {
+      minMicro: least.toString(),
+      maxMicro: most.toString(),
+    });
+  }
+  return collateral;
+}
+
+/**
+ * `b` for a collateral: `C(0, b) = b·ln 2`, so `b = K / ln 2`. The opening cost is rounded once, in the house's
+ * favour (up), and for about a tenth of the amounts that comes out one micro-unit over `K`; `b` then goes down by
+ * a float step or two, so that the creator pays exactly the collateral they chose and the maker's balance still
+ * covers `C(0)` (issue #386).
+ */
+export function liquidityForCollateral(collateralMicro: bigint): number {
+  let b = microToFloat(collateralMicro) / Math.LN2;
+  for (let step = 0; step < 8 && costToMicro(cost([0, 0], b)) > collateralMicro; step += 1) {
+    b *= 1 - Number.EPSILON;
+  }
+  return b;
 }
 
 export interface CreateMarketInput {
@@ -202,6 +264,11 @@ export interface CreateMarketInput {
   requireGift?: boolean;
   /** Defaults to the challenge's slug and the due date. */
   slug?: string;
+  /**
+   * What the creator puts in, which fixes `b = collateral / ln 2` (issue #386). By default, and at least,
+   * `marketCollateralMicro()`; at most `MAX_MARKET_COLLATERAL_MICRO`, and never more than the creator holds.
+   */
+  collateralMicro?: bigint;
   now?: Date;
 }
 
@@ -214,7 +281,9 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     throw new EngineError('invalid_due_date', 'the due date must be in the future');
   }
 
-  const { b, collateralMicro } = marketFundingTerms();
+  // C(0, b) = b·ln 2: the collateral fixes b, and the creator pays exactly the collateral.
+  const collateralMicro = chosenCollateralMicro(input.collateralMicro);
+  const b = liquidityForCollateral(collateralMicro);
 
   const [challenge] = await database.select().from(challenges).where(eq(challenges.id, input.challengeId));
   if (!challenge) throw new EngineError('not_found', `no challenge ${input.challengeId}`);
@@ -290,7 +359,9 @@ async function insertMarket(
   },
 ) {
   return database.transaction(async (tx) => {
-    const treasury = await fundedGiftTreasury(tx, input.collateralMicro);
+    const treasury = giftCovers(input.collateralMicro)
+      ? await fundedGiftTreasury(tx, input.collateralMicro)
+      : undefined;
     const locked = await lockAccounts(tx, treasury ? [input.creatorId, treasury.id] : [input.creatorId]);
     const creator = requireTradingAccount(
       locked.find((account) => account.id === input.creatorId),

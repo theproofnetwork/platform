@@ -15,8 +15,9 @@
  * 1. `F` must be non-decreasing, but the markets are traded separately, so
  *    their prices need not be. The fit `F̂` is the least-squares
  *    non-decreasing fit to `p` (isotonic regression, pool adjacent
- *    violators), clamped to `[0, 1]`. Every market has the same `b` (the
- *    collateral is fixed), so the weights are equal.
+ *    violators), clamped to `[0, 1]`, weighted by each market's liquidity `b`
+ *    (issue #386): a creator may put in more collateral, and a price in a
+ *    deeper market has more behind it. With equal `b` the weights are equal.
  * 2. Between due dates `F` is linear: the density is constant on each
  *    `(tᵢ₋₁, tᵢ]`, carrying the mass `mᵢ = F̂ᵢ − F̂ᵢ₋₁`.
  * 3. `𝔼 = E[T | T ≤ tₙ] = Σ mᵢ · (tᵢ₋₁ + tᵢ)/2 / F̂ₙ`, defined iff `F̂ₙ > 0`:
@@ -73,10 +74,12 @@ export function isotonic(ys: number[], ws: number[] = ys.map(() => 1)): number[]
   return blocks.flatMap((b) => Array<number>(b.count).fill(b.sum / b.weight));
 }
 
-/** A market as the forecast reads it: its due date (ms) and YES price. */
+/** A market as the forecast reads it: its due date (ms), YES price and liquidity `b` (the weight, by default 1). */
 export interface Point {
   at: number;
   price: number;
+  /** The market's `b`, in any one unit: only the ratios between a problem's markets count. */
+  weight?: number;
 }
 
 export interface Forecast {
@@ -100,7 +103,10 @@ export function forecast(points: Point[], now: number): Forecast | null {
   const sorted = points.filter((p) => p.at > now).sort((a, b) => a.at - b.at || a.price - b.price);
   if (sorted.length === 0) return null;
   const raw = sorted.map((p) => p.price);
-  const fit = isotonic(raw).map((v) => Math.min(1, Math.max(0, v)));
+  const weights = sorted.map((p) =>
+    p.weight !== undefined && p.weight > 0 && Number.isFinite(p.weight) ? p.weight : 1,
+  );
+  const fit = isotonic(raw, weights).map((v) => Math.min(1, Math.max(0, v)));
   let mean = 0;
   let prevAt = now;
   let prevF = 0;

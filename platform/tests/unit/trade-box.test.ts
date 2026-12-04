@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { MarketJson } from '@/components/market-types';
+import { money } from '@/lib/format';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh() {}, push() {} }),
@@ -100,6 +101,15 @@ describe('the trade box (#171)', () => {
     for (const n of QUICK_ADD) expect(html.replaceAll('<!-- -->', '')).toContain(`>+${n}<`);
     expect(html.match(/>Trade</g)).toHaveLength(1);
     expect(html).toContain('Estimate the timeline');
+  });
+
+  it('F-386: the collateral is a line of the trade box, with what it is on hover; there is no Depth section', () => {
+    const html = render().replaceAll('<!-- -->', '');
+    expect(html).toContain('data-testid="trade-line"');
+    expect(html).toContain('>Collateral<');
+    expect(html).toContain(money(100n * 1_000_000n, 0));
+    expect(html).not.toContain('Depth');
+    expect(html).not.toContain('one share moves');
   });
 
   it('F-171-AC3: names the market it trades, Yes picked first', () => {

@@ -746,7 +746,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m) })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: m.b })),
     now,
   );
 

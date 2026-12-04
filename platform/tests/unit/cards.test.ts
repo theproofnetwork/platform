@@ -24,6 +24,7 @@ function market(
   yes: number,
   yesDayAgo: number | null,
   status: CardMarket['status'] = 'open',
+  b = 144_269_504,
 ): CardMarket {
   return {
     id,
@@ -33,6 +34,7 @@ function market(
     status,
     resolvedOutcome: null,
     yes,
+    b,
     yesDayAgo,
     volumeMicro: '1000000',
     history: [],
@@ -69,6 +71,15 @@ describe('I77-AC5: the market and challenge cards', () => {
     const { now, dayAgo } = challengeForecasts(c);
     expect(now!.expected! / DAY - NOW / DAY).toBeCloseTo((0.2 * 5 + 0.4 * 15) / 0.6, 6);
     expect(expectedShiftDays(now, dayAgo)!).toBeGreaterThan(0);
+  });
+
+  it('F-386: the forecast weighs a market by its b: a deeper market’s price counts for more in a dip', () => {
+    const dip = (b1: number, b2: number) =>
+      card([market('a', 10, 0.6, 0.6, 'open', b1), market('b', 20, 0.4, 0.4, 'open', b2)]);
+    expect(challengeForecasts(dip(100, 100)).now!.curve.map((p) => p.price)).toEqual([0.5, 0.5]);
+    // Three times the collateral, three times the weight: (3 · 0.6 + 0.4) / 4.
+    expect(challengeForecasts(dip(300, 100)).now!.curve[0].price).toBeCloseTo(0.55, 12);
+    expect(challengeForecasts(dip(100, 300)).dayAgo!.curve[0].price).toBeCloseTo(0.45, 12);
   });
 
   it('𝔼 moving shows as signed days, with no arrow', () => {
