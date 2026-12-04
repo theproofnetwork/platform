@@ -1,52 +1,53 @@
-import { bForCollateral, buildLadder, maxLossMicro, reach, type Ladder } from '@/lib/ladder';
-import { BeyondLadderError, ladderValue, orderCostMicro } from '@/lib/ladder-order';
-import { decodeLadder, encodeLadder } from '@/lib/ladder-params';
-import { LADDER_UI } from '@/lib/ladder-ui';
+import { bForCollateral, buildBook, maxLossMicro, reach, type Book } from '@/lib/book';
+import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
+import { decodeBook, encodeBook } from '@/lib/book-params';
+import { BOOK_UI } from '@/lib/book-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { EngineError } from '../errors';
 import type { MakerState, MarketMaker } from './types';
 
 /**
- * The ladder, the platform's second market maker (issue #219, `specs/market-maker.md` sections 3, 4 and 9 step 7): the
- * LMSR cut into 1% rungs. A rung sells a stretch of shares at one price; the cash the maker holds is the LMSR's at every
- * rung boundary (a knot) and the chord of it in between, never less (the bridge lemma, `lib/ladder.ts`). So its loss is
+ * The book, the platform's second market maker (issue #219, `specs/market-maker.md` sections 3, 4 and 9 step 7): the
+ * LMSR cut into 1% levels. A level sells a stretch of shares at one price; the cash the maker holds is the LMSR's at
+ * every level boundary and the chord of it in between, never less (the bridge lemma, `lib/book.ts`). So its loss is
  * at most `b·ln 2` and the creator's collateral `K = b·ln 2` covers it, as for the LMSR.
  *
- * - **The rungs are stored.** They are computed once, when the market opens (`open`), and kept as integers in
- *   `markets.maker_params` (`lib/ladder-params.ts`); every price after that is integer arithmetic on them
- *   (`lib/ladder-order.ts`), and no float is evaluated on the trade path but the price shown (the curve's, 5 of the
- *   spec). A state with no stored rungs (the conformance tests) is priced from the ladder built from `b`.
+ * - **The levels are stored.** They are computed once, when the market opens (`open`), and kept as integers in
+ *   `markets.maker_params` (`lib/book-params.ts`); every price after that is integer arithmetic on them
+ *   (`lib/book-order.ts`), and no float is evaluated on the trade path but the price shown (the curve's, 5 of the
+ *   spec). A state with no stored levels (the conformance tests) is priced from the book built from `b`.
  * - **The pool.** `b·ln 2 + min(q) + P(|d|)`: the collateral, the pairs set aside (a pair is one unit, as for every
  *   maker) and the chord of the LMSR's cash for the net position `d = q_yes − q_no`. An order costs the change of it,
  *   rounded up once, so the pool is the value plus at most one micro-unit for each order (`types.ts`, clause 1).
- * - **The price shown** is the curve's, the LMSR's (`prices`): between two knots the price a trade meets is the rung's
+ * - **The price shown** is the curve's, the LMSR's (`prices`): between two level boundaries the price a trade meets is
+ * the level's
  *   flat one, and the shown price is the same smooth curve the LMSR shows (section 5 of the spec).
- * - **It ends at its last rung.** The ladder is cut at 99% and 1%. An order that would take the position past it is
- *   refused (`invalid_size`, clause 5) and nothing is written; a market never leaves the ladder, so the position past
+ * - **It ends at its last level.** The book is cut at 99% and 1%. An order that would take the position past it is
+ *   refused (`invalid_size`, clause 5) and nothing is written; a market never leaves the book, so the position past
  *   it has a value only so that the pool covers any claim (one unit a share, the price of a certain thing).
  *
  * This file does not import the LMSR's maths: a maker's maths is its own (`tests/unit/maker-imports.test.ts`).
  */
 
-export const LADDER_TYPE = 'ladder';
+export const BOOK_TYPE = 'book';
 
-/** Ladders by their stored text (or, with none, by `b`): a market is read for every page, its rungs are parsed once. */
-const KNOWN = new Map<string, Ladder>();
+/** Books by their stored text (or, with none, by `b`): a market is read for every page, its levels are parsed once. */
+const KNOWN = new Map<string, Book>();
 const KNOWN_MAX = 64;
 
-function ladderOf(state: MakerState): Ladder {
+function bookOf(state: MakerState): Book {
   const key = state.params ? `${state.b}|${state.params}` : `${state.b}`;
   const known = KNOWN.get(key);
   if (known) return known;
-  let ladder: Ladder;
+  let book: Book;
   try {
-    ladder = state.params ? decodeLadder(state.params, state.b) : buildLadder(state.b);
+    book = state.params ? decodeBook(state.params, state.b) : buildBook(state.b);
   } catch (err) {
-    throw new EngineError('invalid_market', `the ladder of this market cannot be read: ${(err as Error).message}`);
+    throw new EngineError('invalid_market', `the book of this market cannot be read: ${(err as Error).message}`);
   }
   if (KNOWN.size >= KNOWN_MAX) KNOWN.delete(KNOWN.keys().next().value!);
-  KNOWN.set(key, ladder);
-  return ladder;
+  KNOWN.set(key, book);
+  return book;
 }
 
 /** The share counts of a state as integers: the maker's state keeps them as floats, exact below 2^53. */
@@ -67,14 +68,14 @@ function curvePrices(state: MakerState): number[] {
   return e.map((v) => v / sum);
 }
 
-export const ladder: MarketMaker = {
-  type: LADDER_TYPE,
-  ui: LADDER_UI,
+export const book: MarketMaker = {
+  type: BOOK_TYPE,
+  ui: BOOK_UI,
 
   open(collateralMicro) {
-    // `b` as for the LMSR (`b·ln 2` within the collateral), and the rungs from it, once, as integers.
+    // `b` as for the LMSR (`b·ln 2` within the collateral), and the levels from it, once, as integers.
     const b = bForCollateral(collateralMicro);
-    return { b, params: encodeLadder(buildLadder(b)) };
+    return { b, params: encodeBook(buildBook(b)) };
   },
   stateOf: (b, sharesMicro, params) => ({ b, q: sharesMicro.map(microToFloat), params: params ?? null }),
 
@@ -84,10 +85,10 @@ export const ladder: MarketMaker = {
     let costMicro = 0n;
     if (sharesMicro !== 0n) {
       try {
-        costMicro = orderCostMicro(ladderOf(state), sharesOf(state), index, sharesMicro);
+        costMicro = orderCostMicro(bookOf(state), sharesOf(state), index, sharesMicro);
       } catch (err) {
-        if (!(err instanceof BeyondLadderError)) throw err;
-        throw new EngineError('invalid_size', 'the ladder has nothing more to sell that far: it ends at 99% and 1%', {
+        if (!(err instanceof BeyondBookError)) throw err;
+        throw new EngineError('invalid_size', 'the book has nothing more to sell that far: it ends at 99% and 1%', {
           sharesMicro: sharesMicro.toString(),
         });
       }
@@ -95,7 +96,7 @@ export const ladder: MarketMaker = {
     return {
       costMicro,
       priceBefore: curvePrices(state)[index],
-      priceAfter: curvePrices(ladder.apply(state, index, sharesMicro))[index],
+      priceAfter: curvePrices(book.apply(state, index, sharesMicro))[index],
     };
   },
   apply(state, index, sharesMicro): MakerState {
@@ -105,18 +106,18 @@ export const ladder: MarketMaker = {
   },
 
   valueMicro(state) {
-    const rungs = ladderOf(state);
+    const levels = bookOf(state);
     const [yes, no] = sharesOf(state);
     const d = yes - no;
     const low = yes < no ? yes : no;
-    // Past the last rung there is nothing to sell; a position there is priced at 1 a share so that the pool covers it.
-    const end = d >= 0n ? reach(rungs).up : reach(rungs).down;
+    // Past the last level there is nothing to sell; a position there is priced at 1 a share so that the pool covers it.
+    const end = d >= 0n ? reach(levels).up : reach(levels).down;
     const at = d >= 0n ? d : -d;
     const inside = at > end ? end : at;
-    const v = ladderValue(rungs, d >= 0n ? [low + inside, low] : [low, low + inside]);
+    const v = bookValue(levels, d >= 0n ? [low + inside, low] : [low, low + inside]);
     const whole = v.whole + (at - inside);
     return state.b * Math.log(2) + Number(whole) + Number(v.num) / Number(v.den);
   },
-  poolMicro: (state) => costToMicro(ladder.valueMicro(state)),
+  poolMicro: (state) => costToMicro(book.valueMicro(state)),
   maxLossMicro,
 };

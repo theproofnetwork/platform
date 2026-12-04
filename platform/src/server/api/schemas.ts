@@ -490,7 +490,7 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `ladder` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
     b: z.number().meta({
       description:
@@ -2298,38 +2298,38 @@ export const AdminSettings = z
   })
   .meta({ id: 'AdminSettings' });
 
-// -- ladder shadow mode (issue #219) --------------------------------------------
+// -- book shadow mode (issue #219) --------------------------------------------
 
-export const AdminLadderShadowMarket = z
+export const AdminBookShadowMarket = z
   .object({
     marketId: Id,
     slug: z.string(),
     status: z.string(),
     orders: z.number().int().meta({ description: 'The fills the market has had, shadowed or not.' }),
     fills: z.number().int().meta({ description: 'The fills with a shadow row.' }),
-    beyondLadder: z.number().int().meta({
-      description: 'Fills the ladder could not have taken (past its last rung, 99%): shadowed without a ladder cost.',
+    beyondBook: z.number().int().meta({
+      description: 'Fills the book could not have taken (past its last level, 99%): shadowed without a book cost.',
     }),
     lmsrMicro: Micro.meta({
-      description: 'What the LMSR charged in all, over the fills the ladder took (signed: sales negative).',
+      description: 'What the LMSR charged in all, over the fills the book took (signed: sales negative).',
     }),
-    ladderMicro: Micro.meta({ description: 'What the ladder would have charged for the same fills.' }),
+    bookMicro: Micro.meta({ description: 'What the book would have charged for the same fills.' }),
     differenceMicro: Micro.meta({
       description:
-        '`ladderMicro − lmsrMicro`: what the ladder would hold more than the LMSR. Never below the rounding of the orders.',
+        '`bookMicro − lmsrMicro`: what the book would hold more than the LMSR. Never below the rounding of the orders.',
     }),
     lowestRunningMicro: Micro.meta({
       description:
-        'The lowest the running difference was after any fill. At least minus one micro-unit for each fill (rounding) if the ladder keeps the LMSR’s cash, as the spec’s bridge lemma says.',
+        'The lowest the running difference was after any fill. At least minus one micro-unit for each fill (rounding) if the book keeps the LMSR’s cash, as the spec’s bridge lemma says.',
     }),
   })
-  .meta({ id: 'AdminLadderShadowMarket' });
+  .meta({ id: 'AdminBookShadowMarket' });
 
-export const AdminLadderShadow = z
+export const AdminBookShadow = z
   .object({
-    enabled: z.boolean().meta({ description: 'Whether fills are being shadowed now (`LADDER_SHADOW` on the server).' }),
-    items: z.array(AdminLadderShadowMarket).meta({
+    enabled: z.boolean().meta({ description: 'Whether fills are being shadowed now (`BOOK_SHADOW` on the server).' }),
+    items: z.array(AdminBookShadowMarket).meta({
       description: 'Markets with a shadow, the one with the lowest running difference first; at most 200.',
     }),
   })
-  .meta({ id: 'AdminLadderShadow' });
+  .meta({ id: 'AdminBookShadow' });

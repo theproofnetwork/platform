@@ -184,7 +184,7 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
         impl.stateOf(Number(m.b), shares, m.maker_params === null ? null : asText(m.maker_params)),
       );
     } catch (err) {
-      // What the maker froze when the market opened (the ladder's rungs) can no longer be read: its value is unknown.
+      // What the maker froze when the market opened (the book's levels) can no longer be read: its value is unknown.
       bad.push(`${slug}: its market maker cannot value it: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }

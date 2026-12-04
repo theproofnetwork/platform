@@ -17,8 +17,8 @@ const env = prod
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
       // The starting grant of a new account: 10,000 credits, in micro-units (issue #311).
       startingBalanceMicro: '10000000000',
-      // Shadow mode of the ladder (#219, server/ladder-shadow.ts): off until the owner decides, then '1'.
-      ladderShadow: null,
+      // Shadow mode of the book (#219, server/book-shadow.ts): off until the owner decides, then '1'.
+      bookShadow: null,
       // Near the database, as staging (below), where it cut page times by three to five (#280).
       placement: { mode: 'smart' } as const,
       // Public since 2026-12-02: no site password, and no secret for one (a declared secret must be set to deploy).
@@ -35,8 +35,9 @@ const env = prod
       hyperdrive: 'f757f61923a647b08388096266f36a8d',
       // Unset: the default of `startingBalanceMicro()` (server/accounts.ts), 1,000 credits.
       startingBalanceMicro: null,
-      // Shadow mode of the ladder (#219, server/ladder-shadow.ts): a record of what the ladder would have charged; no money moves.
-      ladderShadow: '1',
+      // Shadow mode of the book (#219, server/book-shadow.ts): a record of what the book would have charged; no money
+      // moves.
+      bookShadow: '1',
       // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
       // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
       placement: { mode: 'smart' } as const,
@@ -66,7 +67,7 @@ export default defineConfig({
       // Browsers ask for /favicon.ico on every page: served as a file, it costs no Worker CPU (issue #48).
       runWorkerFirst: ['/*', '!/_next/static/*', '!/*/_next/static/*', '!/favicon.ico'],
     },
-    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups and accounts whose deletion is due (`src/worker.ts`).
+    // Every minute: verdicts and due markets. Daily: unconfirmed sign-ups, accounts whose deletion is due and institutions' icons (`src/worker.ts`).
     triggers: [triggers.scheduled({ schedule: '* * * * *' }), triggers.scheduled({ schedule: '17 3 * * *' })],
     env: {
       ASSETS: bindings.assets(),
@@ -87,14 +88,19 @@ export default defineConfig({
       MAIL_FROM: bindings.text('qedmarket <accounts@qedmarket.com>'),
       // The starting grant of a new account, in micro-units. Only prod sets it; staging keeps the default.
       ...(env.startingBalanceMicro ? { STARTING_BALANCE_MICRO: bindings.text(env.startingBalanceMicro) } : {}),
-      // Shadow mode of the ladder (#219): `1` on, `0` off, unset off here in production (server/ladder-shadow.ts).
-      ...(env.ladderShadow ? { LADDER_SHADOW: bindings.text(env.ladderShadow) } : {}),
+      // Shadow mode of the book (#219): `1` on, `0` off, unset off here in production (server/book-shadow.ts).
+      ...(env.bookShadow ? { BOOK_SHADOW: bindings.text(env.bookShadow) } : {}),
       // Page analytics and browser errors. Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
       ...(env.umamiWebsiteId
         ? {
             UMAMI_URL: bindings.text('https://analytics.qedmarket.com'),
             UMAMI_WEBSITE_ID: bindings.text(env.umamiWebsiteId),
           }
+        : {}),
+      // Optional: the `User-Agent` of the daily job that fetches institutions' icons (server/institution-logos.ts). Read from
+      // the deploy's environment; unset, the job sends the plain token `qedmarket-logo-cache/1.0`. Never a personal detail.
+      ...(process.env.LOGO_FETCH_USER_AGENT
+        ? { LOGO_FETCH_USER_AGENT: bindings.text(process.env.LOGO_FETCH_USER_AGENT) }
         : {}),
       // Where browsers upload exports (issue #33): the store's endpoint, allowed in the page's connect-src.
       // The verification Worker signs for its R2_ENDPOINT (wrangler.verify*.jsonc), which must be this one (tests/unit/export-upload.test.ts).

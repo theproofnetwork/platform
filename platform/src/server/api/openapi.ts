@@ -1494,17 +1494,17 @@ export function buildRegistry(): OpenAPIRegistry {
       },
     }),
   );
-  // -- admin: ladder shadow mode (issue #219) ---------------------------------
+  // -- admin: book shadow mode (issue #219) ---------------------------------
   r.registerPath(
     op({
       method: 'get',
-      path: '/admin/ladder-shadow',
+      path: '/admin/book-shadow',
       tags: ['meta'],
-      summary: 'Ladder shadow mode',
+      summary: 'Book shadow mode',
       description:
-        'Admins only, read-only. For every fill of an LMSR market the server also computes what the ladder (the LMSR cut into rungs, specs/market-maker.md) would have charged, and stores both; no balance changes. This lists each market with a shadow: its fills, what each maker charged in all, the difference, and the lowest the running difference reached. `enabled` says whether the server shadows fills now.',
+        'Admins only, read-only. For every fill of an LMSR market the server also computes what the book (the LMSR cut into levels, specs/market-maker.md) would have charged, and stores both; no balance changes. This lists each market with a shadow: its fills, what each maker charged in all, the difference, and the lowest the running difference reached. `enabled` says whether the server shadows fills now.',
       scope: 'admin',
-      ok: { status: 200, schema: S.AdminLadderShadow, description: 'The markets with a shadow.' },
+      ok: { status: 200, schema: S.AdminBookShadow, description: 'The markets with a shadow.' },
     }),
   );
   r.registerPath(
@@ -1519,6 +1519,19 @@ export function buildRegistry(): OpenAPIRegistry {
       request: { params: z.object({ id: S.Id }), ...body(S.RemoveCommentRequest) },
       ok: { status: 200, schema: S.CommentRemoval, description: 'The removal.' },
       errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'put',
+      path: '/admin/institution-logos/{name}',
+      tags: ['accounts'],
+      summary: 'Block an institution’s icon',
+      description:
+        'Admins only. The icon beside an institution’s name is taken from its own website and served by us. Blocking it (a `reason`) stops it being served and fetched; `reason: null` allows it again. It works before the icon exists, too: a blocked name is never fetched. Idempotent.',
+      scope: 'admin',
+      request: { params: z.object({ name: z.string() }), ...body(IS.BlockInstitutionLogoRequest) },
+      ok: { status: 200, schema: IS.InstitutionLogoBlock, description: 'Whether the icon is now blocked.' },
     }),
   );
 
@@ -1538,7 +1551,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number. 2026-12-04 (issue #365): votes on comments at `POST /comments/{id}/vote`; comments carry `score` and `myVote`, and the feed `score`; `sort=top` on `GET /problems/{id}/comments`; the `sort` now orders the replies inside their parent too (the previews, and `GET /comments/{id}/replies?sort=`, which stays oldest first without it). 2026-12-04 (issue #408): markets have `maker` and `creatorFeeShareBps`; quotes, fills and orders have `feeMicro`, the fee on the cash of a trade (0 until an admin sets one); admins read and change the settings at `GET`/`PATCH /admin/settings`. 2026-12-04 (issue #219): admins read what a ladder would have charged for each market’s real fills at `GET /admin/ladder-shadow`. 2026-12-04 (issue #219): a market’s `maker` can be `ladder` (the LMSR in 1% steps), set as the admin default at `PATCH /admin/settings`; an order that would go past 99% or below 1% on one is refused with `invalid_size`.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged. 2026-12-03 (issue #372): `GET /stats?period=24h|7d|30d|all`, the site’s numbers, public; `trading.activeAgents` counts the AI agents among the active traders, and `liveVisitors` is the people on the site now, or `null` when the platform has no such number. 2026-12-04 (issue #365): votes on comments at `POST /comments/{id}/vote`; comments carry `score` and `myVote`, and the feed `score`; `sort=top` on `GET /problems/{id}/comments`; the `sort` now orders the replies inside their parent too (the previews, and `GET /comments/{id}/replies?sort=`, which stays oldest first without it). 2026-12-04 (issue #408): markets have `maker` and `creatorFeeShareBps`; quotes, fills and orders have `feeMicro`, the fee on the cash of a trade (0 until an admin sets one); admins read and change the settings at `GET`/`PATCH /admin/settings`. 2026-12-04: admins block an institution’s icon at `PUT /admin/institution-logos/{name}`. 2026-12-04 (issue #219): admins read what a book would have charged for each market’s real fills at `GET /admin/book-shadow`. 2026-12-04 (issue #219): a market’s `maker` can be `book` (the LMSR in 1% steps), set as the admin default at `PATCH /admin/settings`; an order that would go past 99% or below 1% on one is refused with `invalid_size`.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

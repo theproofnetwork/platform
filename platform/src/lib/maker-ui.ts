@@ -1,4 +1,4 @@
-import { LADDER_UI } from '@/lib/ladder-ui';
+import { BOOK_UI } from '@/lib/book-ui';
 import { LMSR_UI } from '@/lib/lmsr-ui';
 import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
 
@@ -86,7 +86,7 @@ const UNKNOWN_UI: MakerUi = {
 
 const TYPES = new Map<string, MakerUi>([
   ['lmsr', LMSR_UI],
-  ['ladder', LADDER_UI],
+  ['book', BOOK_UI],
 ]);
 
 /** The descriptor of a maker type. A type nobody described shows no block of its own. */

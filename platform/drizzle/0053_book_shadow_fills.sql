@@ -4,8 +4,8 @@ CREATE TABLE "maker_shadow_fills" (
 	"seq" integer NOT NULL,
 	"position_micro" bigint NOT NULL,
 	"lmsr_cost_micro" bigint NOT NULL,
-	"ladder_cost_micro" bigint,
-	"ladder_hash" text NOT NULL,
+	"book_cost_micro" bigint,
+	"book_hash" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint

@@ -20,7 +20,7 @@ import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
-import { recordShadowFill } from './ladder-shadow';
+import { recordShadowFill } from './book-shadow';
 import { getMaker, type MakerState, type MarketMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
@@ -66,7 +66,7 @@ import { requireCurrent } from './verifier-deprecation';
  * pair of ledger rows, so the sum of all balances is exactly what was granted
  * and never moves, and the maker never goes negative.
  *
- * A fill of an LMSR market also writes a shadow row, what the ladder would have charged (`ladder-shadow.ts`, issue
+ * A fill of an LMSR market also writes a shadow row, what the book would have charged (`book-shadow.ts`, issue
  * #219): a record in the same transaction that moves no money and that a failure cannot take the trade with it.
  *
  * ## Lock order
@@ -326,7 +326,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
-  // What the maker freezes besides `b` (the ladder's rungs, as integers, #219) is stored with the market.
+  // What the maker freezes besides `b` (the book's levels, as integers, #219) is stored with the market.
   const { b, params } = getMaker(makerType).open(collateralMicro);
   // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
   const creatorFeeShareBps = await getCreatorFeeShareBps(database);
@@ -731,9 +731,9 @@ async function runTrade(
       })
       .returning();
 
-    // Shadow mode of the ladder (issue #219): what the ladder would have charged for this fill, stored beside the LMSR's.
+    // Shadow mode of the book (issue #219): what the book would have charged for this fill, stored beside the LMSR's.
     // A record, written under the lock held here and never read back by the engine; it cannot fail the trade
-    // (`ladder-shadow.ts`).
+    // (`book-shadow.ts`).
     if (board.maker.shadowed) {
       await recordShadowFill(tx, {
         orderId: order.id,

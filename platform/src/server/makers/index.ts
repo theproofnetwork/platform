@@ -1,5 +1,5 @@
 import { EngineError } from '../errors';
-import { ladder } from './ladder';
+import { book } from './book';
 import { lmsr } from './lmsr';
 import type { MarketMaker } from './types';
 
@@ -17,7 +17,7 @@ export type { MakerQuote, MakerState, MarketMaker } from './types';
  */
 const REGISTRY = new Map<string, MarketMaker>([
   [lmsr.type, lmsr],
-  [ladder.type, ladder],
+  [book.type, book],
 ]);
 
 /** The maker of a market's type. A type nobody registered is a broken market, not a user's mistake. */

@@ -35,7 +35,7 @@ const DEFAULTS = {
   tradeFeeBps: 0,
   creatorFeeShareBps: 0,
   allowed: {
-    defaultMarketMaker: ['lmsr', 'ladder'],
+    defaultMarketMaker: ['lmsr', 'book'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
   },
@@ -198,7 +198,7 @@ describe('admin settings (issue #408)', () => {
     try {
       expect((await api('GET', '/admin/settings', { token: root.token })).body.allowed.defaultMarketMaker).toEqual([
         'lmsr',
-        'ladder',
+        'book',
         'second',
       ]);
       expect((await patch(root.token, { defaultMarketMaker: 'second' })).body.defaultMarketMaker).toBe('second');

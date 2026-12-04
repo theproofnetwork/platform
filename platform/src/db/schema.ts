@@ -39,6 +39,9 @@ const money = (name: string) => bigint(name, { mode: 'bigint' });
 /** A Postgres `tsvector`, for full-text search. Written only by Postgres, as a generated column. */
 const tsvector = customType<{ data: string }>({ dataType: () => 'tsvector' });
 
+/** A Postgres `bytea`, read and written as a `Buffer`. */
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
+
 const createdAt = () => timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow();
 
 /**
@@ -616,7 +619,7 @@ export const markets = pgTable(
     maker: text('maker').notNull().default('lmsr'),
     /**
      * What the maker froze when the market opened, besides `b`, as text only the maker reads (`server/makers/`, issue
-     * #219): the ladder's rungs, as integers, so that a market is priced from what was stored and never from a float
+     * #219): the book's levels, as integers, so that a market is priced from what was stored and never from a float
      * computed again. Null for a maker that has none (the LMSR). Set with the market and never changed.
      */
     makerParams: text('maker_params'),
@@ -775,11 +778,11 @@ export const orders = pgTable(
 );
 
 /**
- * Shadow mode of the ladder (issue #219, `specs/market-maker.md` section 9 step 6): for every fill of an LMSR market,
- * what the ladder would have charged for the same trade, stored next to what the LMSR did charge. A record, never read
+ * Shadow mode of the book (issue #219, `specs/market-maker.md` section 9 step 6): for every fill of an LMSR market,
+ * what the book would have charged for the same trade, stored next to what the LMSR did charge. A record, never read
  * by the engine and never part of the money: no balance, ledger row or position depends on it
- * (`server/ladder-shadow.ts`). Written in the fill's own transaction under the market's lock, only while
- * `LADDER_SHADOW` is on.
+ * (`server/book-shadow.ts`). Written in the fill's own transaction under the market's lock, only while
+ * `BOOK_SHADOW` is on.
  */
 export const makerShadowFills = pgTable(
   'maker_shadow_fills',
@@ -792,14 +795,14 @@ export const makerShadowFills = pgTable(
       .references(() => markets.id, { onDelete: 'cascade' }),
     /** The fill's number in its market (`markets.order_count` after it): the order the fills happened in, under the lock. */
     seq: integer('seq').notNull(),
-    /** The net YES position `shares(YES) − shares(NO)` before the fill, in micro-shares: where on the ladder it started. */
+    /** The net YES position `shares(YES) − shares(NO)` before the fill, in micro-shares: where on the book it started. */
     positionMicro: money('position_micro').notNull(),
     /** What the LMSR charged, signed as `orders.cost_micro`. */
     lmsrCostMicro: money('lmsr_cost_micro').notNull(),
-    /** What the ladder would have charged; null when the fill goes past the ladder's last rung (it could not take it). */
-    ladderCostMicro: money('ladder_cost_micro'),
-    /** SHA-256 of the market's rungs as built from its `b` (`server/ladder-shadow.ts`): rows with another hash are not comparable. */
-    ladderHash: text('ladder_hash').notNull(),
+    /** What the book would have charged; null when the fill goes past the book's last level (it could not take it). */
+    bookCostMicro: money('book_cost_micro'),
+    /** SHA-256 of the market's levels as built from its `b` (`server/book-shadow.ts`): rows with another hash are not comparable. */
+    bookHash: text('book_hash').notNull(),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('maker_shadow_fills_market_seq_key').on(t.marketId, t.seq)],
@@ -1558,6 +1561,39 @@ export const searchDirty = pgTable('search_dirty', {
     .references(() => challenges.id, { onDelete: 'cascade' }),
   changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * The icon of an institution, taken from its own website and served from ours (`app/institutions/[name]/logo/route.ts`).
+ * One row per institution name, exactly as `accounts.institution` has it, made by `server/institution-logos.ts`:
+ *
+ * - **Found:** `bytes` and `mime` are the vetted icon (at most 150 kB; PNG, JPEG, WebP or an SVG that passed the check),
+ *   `domain` the registrable domain it was taken from, `source_url` the icon's address on that site, `fetched_at` when
+ *   it was last confirmed (asked again after 90 days, with `etag`/`last_modified` as validators).
+ * - **Not found:** `bytes` is null and `not_found_at` says when; the name is looked up again after 30 days.
+ *   `not_found_reason` is for the admins.
+ * - **Blocked:** an admin turned it off (`PUT /admin/institution-logos/{name}`): never served, never fetched again.
+ *
+ * Only the domain is kept of where it came from: never an address, never which accounts, never how many.
+ */
+export const institutionLogos = pgTable('institution_logos', {
+  name: text('name').primaryKey(),
+  domain: text('domain'),
+  sourceUrl: text('source_url'),
+  mime: text('mime'),
+  bytes: bytea('bytes'),
+  etag: text('etag'),
+  lastModified: text('last_modified'),
+  fetchedAt: timestamp('fetched_at', { withTimezone: true, mode: 'date' }),
+  notFoundAt: timestamp('not_found_at', { withTimezone: true, mode: 'date' }),
+  notFoundReason: text('not_found_reason'),
+  blocked: boolean('blocked').notNull().default(false),
+  blockedReason: text('blocked_reason'),
+  blockedAt: timestamp('blocked_at', { withTimezone: true, mode: 'date' }),
+  blockedBy: uuid('blocked_by').references(() => accounts.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export type InstitutionLogo = typeof institutionLogos.$inferSelect;
 
 export type Transfer = typeof transfers.$inferSelect;
 export type Challenge = typeof challenges.$inferSelect;
