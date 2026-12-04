@@ -107,24 +107,28 @@ async function admin(name: string) {
 }
 
 describe('which site an institution’s icon comes from', () => {
-  it('I-icon-72: the domain two confirmed accounts share, subdomains of one institution counting as one', async () => {
+  it('I-icon-72: the domain the confirmed accounts share, subdomains of one institution counting as one', async () => {
     await person('a1', 'ETH Zurich', 'ada@inf.ethz.ch');
     await person('a2', 'ETH Zurich', 'bo@math.ethz.ch');
     await person('a3', 'ETH Zurich', 'cy@ethz.ch');
     expect(await logoDomainFor('ETH Zurich', db)).toBe('ethz.ch');
   });
 
-  it('I-icon-73: one account, a tie, an address not confirmed, free-mail and the platform’s own never give one', async () => {
+  it('I-icon-73: one confirmed account is enough; a tie, an address not confirmed, free-mail and the platform’s own are not', async () => {
     await person('b1', 'Solo College', 'ada@solo.edu');
-    expect(await logoDomainFor('Solo College', db)).toBeNull();
+    expect(await logoDomainFor('Solo College', db)).toBe('solo.edu');
 
     await twoAt('Tie College', 'one.edu', 't1');
     await twoAt('Tie College', 'two.edu', 't2');
     expect(await logoDomainFor('Tie College', db)).toBeNull();
+    await person('t3', 'Tie College', 'cy@one.edu');
+    expect(await logoDomainFor('Tie College', db)).toBe('one.edu');
 
-    await person('u1', 'Unconfirmed College', 'ada@unconfirmed.edu');
-    await person('u2', 'Unconfirmed College', 'bo@unconfirmed.edu', false);
+    // An address that is not confirmed gives nothing; a confirmed one beside it gives its own domain.
+    await person('u1', 'Unconfirmed College', 'ada@unconfirmed.edu', false);
     expect(await logoDomainFor('Unconfirmed College', db)).toBeNull();
+    await person('u2', 'Unconfirmed College', 'bo@confirmed.edu');
+    expect(await logoDomainFor('Unconfirmed College', db)).toBe('confirmed.edu');
 
     await person('m1', 'Mail College', 'ada@gmail.com');
     await person('m2', 'Mail College', 'bo@gmail.com');
@@ -133,6 +137,7 @@ describe('which site an institution’s icon comes from', () => {
     expect(await logoDomainFor('Mail College', db)).toBeNull();
 
     await person('q1', 'Staff College', 'ada@qedmarket.com');
+    expect(await logoDomainFor('Staff College', db)).toBeNull();
     await person('q2', 'Staff College', 'bo@qedmarket.com');
     expect(await logoDomainFor('Staff College', db)).toBeNull();
 
@@ -141,20 +146,19 @@ describe('which site an institution’s icon comes from', () => {
   });
 
   it('I-icon-74: other institutions’ accounts do not count, and neither do deleted, house or bot accounts', async () => {
-    await person('c1', 'Mixed College', 'ada@mixed.edu');
-    await person('c2', 'Other College', 'bo@mixed.edu');
-    expect(await logoDomainFor('Mixed College', db)).toBeNull();
-
-    const c3 = await person('c3', 'Mixed College', 'cy@mixed.edu');
+    const c1 = await person('c1', 'Mixed College', 'ada@mixed.edu');
+    await person('c2', 'Other College', 'bo@other.edu');
     expect(await logoDomainFor('Mixed College', db)).toBe('mixed.edu');
+    expect(await logoDomainFor('Other College', db)).toBe('other.edu');
+
     const now = new Date();
     for (const flag of [{ deletionRequestedAt: now, deletedAt: now }, { isBot: true }, { isHouse: true }]) {
-      await db.update(accounts).set(flag).where(eq(accounts.id, c3.account.id));
+      await db.update(accounts).set(flag).where(eq(accounts.id, c1.account.id));
       expect(await logoDomainFor('Mixed College', db), JSON.stringify(flag)).toBeNull();
       await db
         .update(accounts)
         .set({ deletedAt: null, deletionRequestedAt: null, isBot: false, isHouse: false })
-        .where(eq(accounts.id, c3.account.id));
+        .where(eq(accounts.id, c1.account.id));
     }
     expect(await logoDomainFor('Mixed College', db)).toBe('mixed.edu');
   });
@@ -168,8 +172,8 @@ describe('which site an institution’s icon comes from', () => {
 });
 
 describe('the daily job', () => {
-  it('I-icon-76: an institution with two accounts at one domain gets that site’s icon, and only the domain is kept', async () => {
-    await twoAt('Example University', 'example.edu');
+  it('I-icon-76: an institution with one account gets the icon of that account’s domain, and only the domain is kept', async () => {
+    await person('p1', 'Example University', 'ada@example.edu');
     const site = siteAt('example.edu');
     const report = await refreshInstitutionLogos({ deps: depsFor(site.fetch), database: db, now: T0, log: quiet });
     expect(report).toEqual({ looked: 1, found: ['Example University'], notFound: 0, failed: 0 });
@@ -219,8 +223,8 @@ describe('the daily job', () => {
     expect(file).toMatchObject({ mime: 'image/png', fetchedAt: T0 });
   });
 
-  it('I-icon-77: an institution with one account is not looked up on any site, and is left alone for 30 days', async () => {
-    await person('s1', 'Solo College', 'ada@solo.edu');
+  it('I-icon-77: an institution with no usable address is not looked up on any site, and is left alone for 30 days', async () => {
+    const s1 = await person('s1', 'Solo College', 'ada@gmail.com');
     const site = fakeFetch({});
     const first = await refreshInstitutionLogos({ deps: depsFor(site.fetch), database: db, now: T0, log: quiet });
     expect(first).toEqual({ looked: 1, found: [], notFound: 1, failed: 0 });
@@ -229,7 +233,7 @@ describe('the daily job', () => {
       domain: null,
       bytes: null,
       notFoundAt: T0,
-      notFoundReason: 'no domain shared by two accounts',
+      notFoundReason: 'no usable domain among the accounts’ confirmed addresses',
     });
 
     // Not again the next day, nor on day 29; on day 30 it is looked at again.
@@ -242,8 +246,8 @@ describe('the daily job', () => {
       });
       expect(again.looked, `day ${days}`).toBe(0);
     }
-    // A second account has come: the next look finds the site.
-    await person('s2', 'Solo College', 'bo@solo.edu');
+    // The account now has a confirmed address at the institution: the next look finds the site.
+    await db.update(authUser).set({ email: 'ada@solo.edu' }).where(eq(authUser.id, s1.account.userId!));
     const solo = siteAt('solo.edu');
     const due = await refreshInstitutionLogos({
       deps: depsFor(solo.fetch),

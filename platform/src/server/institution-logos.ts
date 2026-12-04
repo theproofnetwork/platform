@@ -22,8 +22,8 @@ import { rankedInstitutions } from './views';
  * `refreshInstitutionLogos` does the fetching, from the daily job (`src/worker.ts`) and `npm run institutions:logos`.
  *
  * Which institutions: those the ranking shows (`rankedInstitutions`, #370), so an institution that is hidden never has a
- * row made. Which site: the registrable domain most of its accounts' confirmed addresses share, with at least two
- * different accounts (`chooseInstitutionDomain`). Only that domain is stored: no address, no account, no count.
+ * row made. Which site: the registrable domain most of its accounts' confirmed addresses share; one account is enough
+ * (`chooseInstitutionDomain`). Only that domain is stored: no address, no account, no count.
  */
 
 /** The domains that are ours: an address there never decides an institution's site. */
@@ -271,7 +271,7 @@ export async function refreshInstitutionLogos(options: {
     try {
       const domain = await logoDomainFor(name, database);
       if (!domain) {
-        await none(name, 'no domain shared by two accounts');
+        await none(name, 'no usable domain among the accounts’ confirmed addresses');
         continue;
       }
       const row = byName.get(name);

@@ -83,9 +83,12 @@ describe('the domain an institution’s icon is taken from', () => {
     expect(chooseInstitutionDomain([at('a', 'ada@ethz.ch'), at('b', 'bo@ethz.ch')])).toBe('ethz.ch');
   });
 
-  it('I-icon-7: one account only gives none: one person cannot put an icon on a name', () => {
-    expect(chooseInstitutionDomain([at('a', 'ada@evil.example')])).toBeNull();
+  it('I-icon-7: one account is enough, as it is for an institution to be shown; no account gives none', () => {
+    expect(chooseInstitutionDomain([at('a', 'ada@ethz.ch')])).toBe('ethz.ch');
+    expect(chooseInstitutionDomain([at('a', 'ada@inf.ethz.ch')])).toBe('ethz.ch');
     expect(chooseInstitutionDomain([])).toBeNull();
+    // An address with no domain part counts for nothing.
+    expect(chooseInstitutionDomain([at('a', 'ada'), at('b', '@ethz.ch')])).toBeNull();
   });
 
   it('I-icon-8: subdomains of one institution are one domain', () => {
@@ -95,6 +98,8 @@ describe('the domain an institution’s icon is taken from', () => {
   });
 
   it('I-icon-9: a tie gives none, and a clear winner wins over a smaller group', () => {
+    expect(chooseInstitutionDomain([at('a', 'a@one.edu'), at('b', 'b@two.edu')])).toBeNull();
+    expect(chooseInstitutionDomain([at('a', 'a@one.edu'), at('b', 'b@one.edu'), at('c', 'c@two.edu')])).toBe('one.edu');
     expect(
       chooseInstitutionDomain([at('a', 'a@one.edu'), at('b', 'b@one.edu'), at('c', 'c@two.edu'), at('d', 'd@two.edu')]),
     ).toBeNull();
@@ -119,13 +124,16 @@ describe('the domain an institution’s icon is taken from', () => {
   it('I-icon-11: the platform’s own domains never count', () => {
     const staff = [at('a', 'a@qedmarket.com'), at('b', 'b@qedmarket.com')];
     expect(chooseInstitutionDomain(staff, { own: ['qedmarket.com'] })).toBeNull();
+    expect(chooseInstitutionDomain(staff.slice(0, 1), { own: ['qedmarket.com'] })).toBeNull();
     expect(
       chooseInstitutionDomain([...staff, at('c', 'c@uni.edu'), at('d', 'd@uni.edu')], { own: ['qedmarket.com'] }),
     ).toBe('uni.edu');
   });
 
   it('I-icon-12: an account counts once however many addresses it has', () => {
-    expect(chooseInstitutionDomain([at('a', 'a@uni.edu'), at('a', 'a2@uni.edu')])).toBeNull();
+    // Counted twice, `one.edu` would win over `two.edu`; counted once, they tie.
+    expect(chooseInstitutionDomain([at('a', 'a@one.edu'), at('a', 'a2@one.edu'), at('b', 'b@two.edu')])).toBeNull();
+    expect(chooseInstitutionDomain([at('a', 'a@uni.edu'), at('a', 'a2@uni.edu')])).toBe('uni.edu');
   });
 
   it('I-icon-13: the allowlist decides the domain of an address when it names one', () => {

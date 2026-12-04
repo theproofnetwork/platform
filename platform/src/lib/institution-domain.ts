@@ -124,13 +124,11 @@ export function isGenericDomain(domain: string): boolean {
   return GENERIC_DOMAINS.has(domain);
 }
 
-/** The domain with the most accounts needs at least this many different accounts. */
-export const MIN_ACCOUNTS_FOR_DOMAIN = 2;
-
 /**
  * The domain to take an institution's icon from, or `null`: the registrable domain most of its accounts' confirmed
- * addresses share, when at least {@link MIN_ACCOUNTS_FOR_DOMAIN} different accounts have it and no other domain ties.
- * So one person who types a well-known name and signs up from a domain they control cannot put an icon on it.
+ * addresses share, when no other domain ties. One confirmed account is enough, as it is for the institution to be shown
+ * at all (#370): sign-up is open only to the institutional domains on the allowlist, and an admin's block removes an
+ * icon that is wrong.
  *
  * Free-mail providers and the platform's own domains (`own`) never count. `listed` names the institution's domain for
  * an address, as the sign-up allowlist does. Each account counts once, however many addresses it had. Accounts that
@@ -153,6 +151,6 @@ export function chooseInstitutionDomain(
   }
   const ranked = [...by.entries()].map(([domain, ids]) => ({ domain, n: ids.size })).sort((a, b) => b.n - a.n);
   const [first, second] = ranked;
-  if (!first || first.n < MIN_ACCOUNTS_FOR_DOMAIN || second?.n === first.n) return null;
+  if (!first || second?.n === first.n) return null;
   return first.domain;
 }
