@@ -490,7 +490,7 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr` today. The default for new markets is an admin setting (`GET /admin/settings`); a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
     b: z.number().meta({
       description:
@@ -998,6 +998,10 @@ export const Quote = z
       description:
         'Added 2026-12-04. What the closed pairs pay you, paid in the same order on top of `costMicro`: exactly 1 `$𝕚` a pair (1 micro-unit per micro-pair), with no fee and no effect on the price. The same cash as selling the shares you held would pay, to within a micro-unit.',
     }),
+    maxSharesMicro: Micro.nullable().meta({
+      description:
+        'Added 2026-12-04 (issue #219). The largest order of this kind (the same outcome, buying or selling as `sharesMicro` does) that the market maker still takes from here, signed like `sharesMicro`, so that a larger one is refused with `invalid_size` and says this size in `details.maxSharesMicro`. `null` for a market maker that takes any size (`lmsr`); for a `book` market it is what is left up to 99% (buying) or down to 1% (selling).',
+    }),
   })
   .meta({ id: 'Quote' });
 
@@ -1017,14 +1021,16 @@ export const OrderRequest = TradeRequest.extend({
   }),
 }).meta({ id: 'OrderRequest' });
 
-export const Fill = Quote.extend({
-  orderId: Id,
-  url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
-  balanceAfterMicro: Micro,
-  positionAfterMicro: Micro,
-  createdAt: Timestamp,
-  replayed: z.boolean(),
-}).meta({ id: 'Fill' });
+export const Fill = Quote.omit({ maxSharesMicro: true })
+  .extend({
+    orderId: Id,
+    url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
+    balanceAfterMicro: Micro,
+    positionAfterMicro: Micro,
+    createdAt: Timestamp,
+    replayed: z.boolean(),
+  })
+  .meta({ id: 'Fill' });
 
 export const Tape = z
   .object({

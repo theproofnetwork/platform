@@ -265,6 +265,7 @@ the same for every maker.
 | `TradingWidget.tsx`, `carry-stake.ts`: `m.b`                                                            | `b` is the LMSR's                                                                 | `curveOf(m)`.                                                                                                                                            | `maker-ui`                                                                                 |
 | `MarketContract.tsx`: the "Liquidity b" row                                                             | Every market has a liquidity `b`                                                  | The row is the descriptor's `sizeLabel`, and absent when it is `null`.                                                                                   | `maker-ui` (details), unchanged text for the LMSR                                          |
 | `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
+| `engine.ts`: `createMarket` and `readBoard` (the book’s levels, `markets.maker_params`, #219)           | Only `b` is frozen when a market opens                                            | A maker may freeze more: `open(K)` gives `{ b, params }`, `stateOf(b, shares, params)` reads it back (see "The book as a market maker").                 | `book-maker`, `maker-conformance`                                                          |
 | `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
 | `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
 | The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
@@ -279,6 +280,33 @@ The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), neve
 needs nothing to support it: the engine adds it to the order and writes it as a pair of `fee` ledger rows into the market's
 pot, `markets.fee_pot_micro`, which sits in the maker's account beside its pool. `creatorPayout` is the one function that
 says who gets the pot when a market resolves; a void gives every fee back.
+
+### The book as a market maker (issue #219)
+
+The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cut into 1% levels (`lib/book.ts`), which
+holds the LMSR's cash at every level boundary and at least it in between (`specs/market-maker.md`, PR #398). It was
+called the ladder in #219, its levels rungs and its level boundaries knots.
+It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
+choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
+
+- **Frozen as integers.** The levels are computed once, when the market opens, and stored in `markets.maker_params` as
+  text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR). Every price after that is integer arithmetic
+  on what was stored, so a change of runtime or of `lib/book.ts` cannot move a micro-unit of an open market. `b` is
+  `markets.b` and never changes (invariant 4), and the levels are never rewritten.
+- **The pool.** `b·ln 2 + min(q) + P(|d|)`, with `d = q_yes − q_no` and `P` the chord of the LMSR's cash between level boundaries. An
+  order costs the change of it rounded up once (`lib/book-order.ts`), so the pool is the value plus at most one micro-unit
+  an order, as for every maker (clause 1). At a level boundary the book holds exactly the LMSR's cash for one order from
+  the opening; after several orders the LMSR's own rounding of each order can keep up to one micro-unit an order more.
+- **It ends at its last level.** An order that would take the position past 99% or below 1% is refused with
+  `invalid_size` (clause 5 of the contract) and nothing is written; a market never leaves the book. The refusal names the
+  largest order of that kind that works (the maker's `limit`: in the message, in `details.maxSharesMicro`, and with the
+  price it ends at in `details.priceAfter`), and a quote carries the same size as `maxSharesMicro` (`null` for the LMSR),
+  which the trade box shows. Resolve, void and the redeem of pairs are the engine's and unchanged: they move money
+  between accounts, and the pool covers every claim.
+- **The pages.** The descriptor has no closed forms (`curve` is `UNPRICED`: the trading widget stages no trade on a book
+  market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the book's own
+  integer prices (`sharesForStake`). The shown price is the LMSR's curve.
+- **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 
 ### Uploaded exports (issue #33)
 

@@ -331,6 +331,7 @@ function presentMarket(
     maker.stateOf(
       m.b,
       sorted.map((r) => r.sharesMicro),
+      m.makerParams,
     ),
   );
   const resolved = sorted.find((r) => r.id === m.resolvedOutcomeId);
@@ -1456,6 +1457,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     const state = maker.stateOf(
       market.b,
       board.map((o) => o.sharesMicro),
+      market.makerParams,
     );
     const price = maker.prices(state)[outcome.ordinal];
     const shares = microToFloat(position.sharesMicro);
@@ -2353,7 +2355,7 @@ export async function openPositionValues(accountIds: string[], database: Db): Pr
   }
   for (const h of open) {
     const maker = getMaker(h.market.maker);
-    const state = maker.stateOf(h.market.b, shares.get(h.market.id)!);
+    const state = maker.stateOf(h.market.b, shares.get(h.market.id)!, h.market.makerParams);
     const sale = saleValue(maker, state, h.outcome.ordinal, h.sharesMicro, feeBps);
     out.set(h.accountId, (out.get(h.accountId) ?? 0n) + sale);
   }

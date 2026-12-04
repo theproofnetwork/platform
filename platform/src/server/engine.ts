@@ -149,6 +149,7 @@ async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
     state: maker.stateOf(
       market.b,
       rows.map((r) => r.sharesMicro),
+      market.makerParams,
     ),
   };
 }
@@ -321,7 +322,8 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
-  const { b } = getMaker(makerType).open(collateralMicro);
+  // What the maker freezes besides `b` (the book's levels, as integers, #219) is stored with the market.
+  const { b, params } = getMaker(makerType).open(collateralMicro);
   // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
   const creatorFeeShareBps = await getCreatorFeeShareBps(database);
 
@@ -349,6 +351,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
         verifierId: challenge.verifierId,
         slug,
         b,
+        makerParams: params ?? null,
         collateralMicro,
         makerType,
         creatorFeeShareBps,
@@ -397,6 +400,7 @@ async function insertMarket(
     verifierId: string;
     slug: string;
     b: number;
+    makerParams: string | null;
     collateralMicro: bigint;
     makerType: string;
     creatorFeeShareBps: number;
@@ -434,13 +438,14 @@ async function insertMarket(
         verifierId: input.verifierId,
         dueAt: input.dueAt,
         b: input.b,
+        makerParams: input.makerParams,
         collateralMicro: input.collateralMicro,
         collateralSponsorId: sponsor?.id,
         makerAccountId: maker.id,
         maker: marketMaker.type,
         creatorFeeShareBps: input.creatorFeeShareBps,
         createdBy: creator.id,
-        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n])),
+        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n], input.makerParams)),
       })
       .returning();
 
@@ -546,7 +551,15 @@ export async function quote(
     requireHeld(held[side], sharesMicro);
     pairsMicro = redeemedBy(held, side, sharesMicro);
   }
-  return { ...priced, feeMicro, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
+  // For a maker that ends (the book): the largest order of this kind it still takes, so that a page can say it (#219).
+  const end = board.maker.limit?.(board.state, index, sharesMicro > 0n ? 'buy' : 'sell');
+  return {
+    ...priced,
+    feeMicro,
+    redeemedPairsMicro: pairsMicro,
+    redeemPayoutMicro: redeemPays(pairsMicro),
+    maxSharesMicro: end ? end.sharesMicro : null,
+  };
 }
 
 /** No naked shorts: an unbacked short takes proceeds now and owes later. */

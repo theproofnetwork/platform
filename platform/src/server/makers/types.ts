@@ -3,7 +3,7 @@ import type { MakerUi } from '@/lib/maker-ui';
 /**
  * A market maker (issue #408): what prices a market's orders and holds its money. Every market has one, named by
  * `markets.maker`; the engine asks `getMaker(market.maker)` and never knows which it got. The LMSR is the first
- * (`lmsr.ts`); a ladder and an order book are meant to follow (#219).
+ * (`lmsr.ts`); the book of #219 and an order book are meant to follow.
  *
  * What a maker is and is not responsible for:
  *
@@ -32,6 +32,10 @@ import type { MakerUi } from '@/lib/maker-ui';
  *    always be paid, and the creator loses at most its collateral.
  * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
  *    pays exactly `K`.
+ * 5. **A refusal is an `EngineError` of code `invalid_size`.** A maker that cannot take an order (the book ends at its
+ *    last level, 99%) says so by throwing it from `quote`, and nothing is written. The refusal names the largest order
+ *    of that kind that works (`limit`, in the message and in `details.maxSharesMicro`). Every maker must take a small
+ *    order from the opening state (`tests/helpers/maker-conformance.ts` checks it).
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
@@ -45,6 +49,12 @@ import type { MakerUi } from '@/lib/maker-ui';
 export interface MakerState {
   q: number[];
   b: number;
+  /**
+   * What the maker froze when the market opened (`markets.maker_params`, set from `open`'s `params`), for a maker that
+   * has something besides `b`: the book's levels. Opaque to everything but the maker; a state that has none is priced
+   * from `b` alone.
+   */
+  params?: string | null;
 }
 
 export interface MakerQuote {
@@ -65,9 +75,12 @@ export interface MarketMaker {
    * The size parameter a market opens with for the collateral its creator puts in; stored as `markets.b` and never
    * changed. The creator pays exactly `collateralMicro`, and the maker's pool must cover the opening state with it.
    */
-  open(collateralMicro: bigint): { b: number };
-  /** The state of a market from its `b` and its outcomes' share counts, in `ordinal` order. */
-  stateOf(b: number, sharesMicro: readonly bigint[]): MakerState;
+  open(collateralMicro: bigint): { b: number; params?: string };
+  /**
+   * The state of a market from its `b`, what it froze when it opened (`params`, `markets.maker_params`; absent when it
+   * froze nothing) and its outcomes' share counts, in `ordinal` order.
+   */
+  stateOf(b: number, sharesMicro: readonly bigint[], params?: string | null): MakerState;
 
   /** Each outcome's price, a probability, in `ordinal` order. */
   prices(state: MakerState): number[];
@@ -75,6 +88,12 @@ export interface MarketMaker {
   yesPrice(state: MakerState): number;
   /** What `sharesMicro` more shares (negative: fewer) of outcome `index` cost, and the prices around it. */
   quote(state: MakerState, index: number, sharesMicro: bigint): MakerQuote;
+  /**
+   * For a maker that ends (the book, at 99% and 1%): the largest order of one kind (outcome `index`, a buy or a sell)
+   * that `quote` still takes from this state, signed like `sharesMicro`, and the price of the outcome after it. A
+   * larger order is refused with `invalid_size` and says this size. Absent for a maker that takes any size (the LMSR).
+   */
+  limit?(state: MakerState, index: number, direction: 'buy' | 'sell'): { sharesMicro: bigint; priceAfter: number };
   /** The state after the order. */
   apply(state: MakerState, index: number, sharesMicro: bigint): MakerState;
 

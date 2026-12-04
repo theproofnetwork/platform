@@ -618,6 +618,12 @@ export const markets = pgTable(
      */
     maker: text('maker').notNull().default('lmsr'),
     /**
+     * What the maker froze when the market opened, besides `b`, as text only the maker reads (`server/makers/`, issue
+     * #219): the book's levels, as integers, so that a market is priced from what was stored and never from a float
+     * computed again. Null for a maker that has none (the LMSR). Set with the market and never changed.
+     */
+    makerParams: text('maker_params'),
+    /**
      * The fees its trades paid and it still holds (issue #408): in the maker's account, with the collateral and the
      * cost of the trades, and counted apart. Paid out when it resolves (`creatorPayout`, `lib/fee.ts`) or given back
      * when it is voided; 0 once it ended.

@@ -139,6 +139,8 @@ export interface QuoteJson {
   /** The YES and NO pairs the order closes, and what they pay (#218); `"0"` for a quote asked without credentials. */
   redeemedPairsMicro?: string;
   redeemPayoutMicro?: string;
+  /** The largest order of this kind the maker still takes, signed like `sharesMicro` (the book, #219); null for the LMSR. */
+  maxSharesMicro?: string | null;
 }
 
 export interface FillJson {
