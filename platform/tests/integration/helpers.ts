@@ -4,7 +4,8 @@ import { user as authUser } from '@/db/auth-schema';
 import { accounts, challenges, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
-import { createMarket } from '@/server/engine';
+import { createMarket, marketCollateralMicro, treasuryAccount } from '@/server/engine';
+import { credit } from '@/server/ledger';
 import type { Manifest } from '@/lib/contract';
 import { digestOf, imagesOf } from '@/server/compute/images';
 import { standIn, STAND_IN_IMAGE } from '../../scripts/stand-in';
@@ -67,6 +68,12 @@ export async function closePool(): Promise<void> {
 
 export async function makeTrader(handle: string, grantMicro = STARTING_MICRO) {
   return createAccount({ handle, displayName: handle, grantMicro }, db);
+}
+
+export async function givenGiftTreasury(credits: bigint) {
+  const treasury = await treasuryAccount(db);
+  await db.transaction((tx) => credit(tx, treasury.id, marketCollateralMicro() * credits, 'grant'));
+  return treasury.id;
 }
 
 const hex = (char: string, length: number) => char.repeat(length);

@@ -57,6 +57,7 @@ export interface MarketJson {
   dueAt: string;
   b: number;
   collateralMicro: string;
+  gifted: boolean;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
   volumeMicro: string;
   orderCount: number;

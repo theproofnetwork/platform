@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, ConfirmDialog, Fine, KeyValue, Note, Panel } from '@/components/ui';
 import { PENDING_FAILED, pathOf, PENDING_LABEL, type PendingMarketJson } from '@/lib/create-market';
@@ -19,6 +20,7 @@ const POLL_MS = 5_000;
  * to it, and when it fails it says why.
  */
 export function PendingLive({ initial, mine }: { initial: PendingMarketJson; mine: boolean }) {
+  const router = useRouter();
   const [p, setP] = useState(initial);
   const [note, setNote] = useState<string | null>(null);
   const checking = p.status === 'checking';
@@ -26,11 +28,15 @@ export function PendingLive({ initial, mine }: { initial: PendingMarketJson; min
   const refresh = useCallback(async () => {
     try {
       const res = await fetch(`/api/v1/pending-markets/${p.id}`, { credentials: 'omit' });
-      if (res.ok) setP(await res.json());
+      if (res.ok) {
+        const next: PendingMarketJson = await res.json();
+        setP(next);
+        if (mine && next.status === 'opened') router.refresh();
+      }
     } catch {
       // The next poll tries again.
     }
-  }, [p.id]);
+  }, [mine, p.id, router]);
 
   useEffect(() => {
     if (!checking) return;
@@ -127,13 +133,13 @@ export function PendingLive({ initial, mine }: { initial: PendingMarketJson; min
             <KeyValue
               label={
                 p.status === 'opened'
-                  ? 'Collateral paid'
+                  ? 'Collateral paid by the creator'
                   : p.status === 'checking'
-                    ? 'Collateral, paid when it opens'
-                    : 'Collateral (not charged)'
+                    ? 'Maximum collateral cost for the creator'
+                    : 'Collateral charged'
               }
             >
-              <span>{money(p.collateralMicro)}</span>
+              <span>{money(p.status === 'cancelled' || p.status === 'failed' ? 0n : p.collateralMicro)}</span>
             </KeyValue>
             <KeyValue label="Asked">
               <span>

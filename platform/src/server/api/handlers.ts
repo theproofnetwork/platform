@@ -41,6 +41,8 @@ import {
   setVerifierOfficial,
 } from '../challenges';
 import { requestUpload } from '../exports';
+import { liveVisitors } from '../live-visitors';
+import { SITE_STATS_TTL_MS, siteStats } from '../site-stats';
 import { requireCurrent, setDeprecated } from '../verifier-deprecation';
 import { createExportSubmission, createSubmission } from '../submissions';
 import { sendableMicro, sendTransfer } from '../transfers';
@@ -139,6 +141,24 @@ function idempotencyKeyOf(req: Request, fromBody: string | undefined): string | 
 export const getVersion = route(async () => respond(S.Version, runningVersion()));
 
 export const getOpenApi = route(async () => Response.json(openApiDocument()));
+
+/**
+ * The site's numbers in a period (#372). Public: no credential is read, so there is no per-account answer to cache
+ * wrongly, and the answer is the same for everyone. `siteStats` keeps it a minute per isolate; the header lets a
+ * client or a shared cache keep it a minute too. `liveVisitors` is the one live number (kept half a minute, `null`
+ * without Umami or when it is slow or down): asked beside the counts, never in them, so neither waits for the other.
+ */
+export const getSiteStats = route(async (req) => {
+  const q = parseQuery(req, S.SiteStatsQuery);
+  const [stats, live] = await Promise.all([siteStats(q.period), liveVisitors()]);
+  return respond(
+    S.SiteStats,
+    { ...stats, liveVisitors: live },
+    {
+      headers: { 'Cache-Control': `public, max-age=${SITE_STATS_TTL_MS / 1000}` },
+    },
+  );
+});
 
 // -- challenges and verifiers -------------------------------------------------
 
@@ -325,6 +345,7 @@ export const postMarket = route(async (req) => {
       problemId: problem?.id,
       dueAt: new Date(body.dueAt),
       slug: body.slug,
+      requireGift: body.requireGift,
     });
     return respond(S.PendingMarket, await presentPendingMarket(pending), { status: 202, principal });
   }
@@ -334,6 +355,7 @@ export const postMarket = route(async (req) => {
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
     slug: body.slug,
+    requireGift: body.requireGift,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
 });
@@ -874,6 +896,8 @@ function presentTerms(account: typeof accounts.$inferSelect) {
 async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
+    freeMarketCreations: account.freeMarketCreations,
+    marketGiftAvailable: await engine.marketGiftAvailable(account),
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,

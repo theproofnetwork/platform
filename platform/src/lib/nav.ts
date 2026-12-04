@@ -10,6 +10,9 @@ export const accountPath = '/account';
 /** The page about the site: why prediction markets, and how rewards work (#235). */
 export const aboutPath = '/about';
 
+/** The site's numbers, every one for every period (#372): the page the bar at the top and the footer link to. */
+export const statsPath = '/stats';
+
 /**
  * The header bar's tabs (issue #77's mockup): Markets, Portfolio, Ranking,
  * Open and Submit, and About (#366, as the footer had it alone). Portfolio only
