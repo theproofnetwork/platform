@@ -4,8 +4,6 @@ import { parseAmount } from '@/lib/money';
 import {
   cashAt,
   LEVELS,
-  MAX_OPEN_ORDERS,
-  MIN_ORDER_MICRO,
   routeMissing,
   type BookJson,
   type LimitOrderJson,
@@ -74,15 +72,6 @@ export function readShares(text: string): { value: bigint | null; problem: strin
   return 'micro' in parsed ? { value: parsed.micro, problem: null } : { value: null, problem: parsed.problem };
 }
 
-/** A number of shares in words: "1 share", "2.5 shares". */
-export function sharesWord(micro: string | bigint): string {
-  const text = sharesText(micro, 2);
-  return `${text} ${text === '1' ? 'share' : 'shares'}`;
-}
-
-/** The least a limit order holds, as words. */
-export const SMALLEST = `The smallest limit order is ${sharesWord(MIN_ORDER_MICRO)}.`;
-
 export interface OrderCheck {
   /** The size to send: whole and allowed, `null` until the text is something the engine would take. */
   sharesMicro: bigint | null;
@@ -98,7 +87,6 @@ export function checkSize(text: string, side: OrderSide, outcome: OutcomeLabel, 
   const { value, problem } = readShares(text);
   if (problem) return { sharesMicro: null, problem };
   if (value === null || value === 0n) return { sharesMicro: null, problem: null };
-  if (value < MIN_ORDER_MICRO) return { sharesMicro: null, problem: SMALLEST };
   if (side === 'sell' && value > heldMicro) {
     return { sharesMicro: null, problem: `You hold ${sharesText(heldMicro, 2)} ${nameOf(outcome)}.` };
   }
@@ -387,7 +375,6 @@ export const LIMIT_MESSAGES: Record<string, string> = {
   insufficient_shares: 'You can only sell shares you hold that no open order is already offering.',
   limit_orders_unsupported: 'This market has no book, so it takes no limit orders.',
   self_cross: 'This would trade with one of your own open orders. Cancel it first, or pick another price.',
-  too_many_orders: `You have ${MAX_OPEN_ORDERS} open orders in this market, the most it takes. Cancel one first.`,
   order_not_open: 'That order is already filled or cancelled.',
   too_many_fills: 'This would meet too many other orders at once. Try a smaller size.',
   market_closed: 'This market has stopped trading.',
@@ -401,12 +388,6 @@ export interface Refusal {
   details: Record<string, unknown> | null;
 }
 
-/** A number of micro-shares in the refusal's details, as words ("1 share"), or `null`. */
-function detailShares(details: Record<string, unknown> | null, key: string): string | null {
-  const v = details?.[key];
-  return typeof v === 'string' && /^\d{1,18}$/.test(v) ? sharesWord(v) : null;
-}
-
 /** The field a `validation_error` names, from its issues (`{ path, message }`). */
 function invalidField(details: Record<string, unknown> | null): string | null {
   const issues = details?.issues;
@@ -416,26 +397,19 @@ function invalidField(details: Record<string, unknown> | null): string | null {
 }
 
 /**
- * A refused order, as a sentence. `invalid_size` names the limit that was hit: the engine's smallest or largest order
- * when it says one, else the smallest, the only size the contract refuses with that code (fewer than 1 share). A
- * level outside the book is told as the book's range. Any other code the page has no sentence for gives the server's
- * message, and a plain "Something went wrong" only when there is none.
+ * A refused order, as a sentence. There is no smallest or largest order any more: `invalid_size` means a size that is
+ * not a positive number. A level outside the book is told as the book's range. Any other code the page has no
+ * sentence for gives the server's message, and a plain "Something went wrong" only when there is none.
  */
 export function refusalText(refusal: Refusal, shared: Record<string, string> = {}): string {
   const { status, code, message, details } = refusal;
   if (routeMissing(refusal)) return 'Limit orders are not open on this server yet.';
   if (status === 0) return 'Network error. Your order may or may not have gone through: check your open orders.';
-  if (code === 'invalid_size') {
-    const min = detailShares(details, 'minMicro');
-    const max = detailShares(details, 'maxMicro');
-    if (min) return `The smallest limit order is ${min}.`;
-    if (max) return `The largest limit order is ${max}.`;
-    return SMALLEST;
-  }
+  if (code === 'invalid_size') return 'Enter the number of shares you want, more than 0.';
   if (code === 'validation_error') {
     const field = invalidField(details);
     if (field === 'limitLevel') return `Pick a price from ${levelText(LEVELS.min)} to ${levelText(LEVELS.max)}.`;
-    if (field === 'sharesMicro') return 'Enter the number of shares, at least 1.';
+    if (field === 'sharesMicro') return 'Enter the number of shares you want, more than 0.';
   }
   if (code && LIMIT_MESSAGES[code]) return LIMIT_MESSAGES[code];
   if (code && shared[code]) return shared[code];

@@ -20,7 +20,7 @@ import type { OutcomeLabel } from '@/components/market-types';
 
 // ---------------------------------------------------------------------------
 // What the engine owns (`lib/matching.ts`). STAND-INS: that file is on the engine's branch, not on main yet. When it
-// is, replace this block by an import of `cashAt`, `MIN_ORDER_MICRO` and `MAX_OPEN_ORDERS` and read `LEVELS` from
+// is, replace this block by an import of `cashAt` and read `LEVELS` from
 // `MIN_TICKS`, `MAX_TICKS` and `TICKS_PER_CREDIT`. `tests/unit/orders-ui.test.ts` keeps the numbers (F-219-orders-ui).
 // ---------------------------------------------------------------------------
 
@@ -29,11 +29,6 @@ import type { OutcomeLabel } from '@/components/market-types';
  * and `level × 100 / perCredit` percent. 1% steps today (levels 1 to 99); 0.1% would be 1000 with 1 to 999.
  */
 export const LEVELS = { perCredit: 100, min: 1, max: 99 } as const;
-
-/** The least a resting order may hold: 1 share. */
-export const MIN_ORDER_MICRO = 1_000_000n;
-/** How many orders an account may have open in one market. */
-export const MAX_OPEN_ORDERS = 20;
 
 /** What `micro` shares at `level` cost, in micro-units, rounded up (the engine's cash for an order, its escrow and all). */
 export function cashAt(level: number, micro: bigint): bigint {

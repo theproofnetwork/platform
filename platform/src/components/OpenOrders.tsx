@@ -39,6 +39,7 @@ export function OpenOrders({
   naming = null,
   framed = false,
   hideWhenEmpty = false,
+  headingHidden = false,
 }: {
   /** Only the orders in these markets (a problem's); all of the viewer's orders when left out. */
   marketIds?: string[];
@@ -52,6 +53,8 @@ export function OpenOrders({
   framed?: boolean;
   /** Show nothing while the viewer has no open orders (the portfolio: most people never place one). */
   hideWhenEmpty?: boolean;
+  /** A tab already says "Open orders": keep the heading for screen readers only. */
+  headingHidden?: boolean;
 }) {
   const router = useRouter();
   const headingId = useId();
@@ -86,7 +89,8 @@ export function OpenOrders({
 
   useEffect(() => {
     const ctl = new AbortController();
-    void load(ctl.signal);
+    // Reads the server and sets state when the answer is in, not synchronously.
+    void load(ctl.signal); // eslint-disable-line react-hooks/set-state-in-effect
     return () => ctl.abort();
   }, [load, version]);
   useEffect(() => {
@@ -118,7 +122,7 @@ export function OpenOrders({
     // Still reading, or nothing to show.
     return hideWhenEmpty ? null : (
       <section aria-labelledby={headingId} className={cn('font-sans', framed && 'border border-rule bg-card p-4')}>
-        <Heading id={headingId} framed={framed} />
+        <Heading id={headingId} framed={framed} hidden={headingHidden} />
         <p className="text-[13px] text-muted">Loading…</p>
       </section>
     );
@@ -131,7 +135,7 @@ export function OpenOrders({
       data-testid="open-orders"
     >
       <div ref={focusRef} tabIndex={-1} className="outline-none">
-        <Heading id={headingId} framed={framed} />
+        <Heading id={headingId} framed={framed} hidden={headingHidden} />
       </div>
       {orders.length === 0 ? (
         <EmptyState className="py-3 text-[13px]">
@@ -156,11 +160,11 @@ export function OpenOrders({
   );
 }
 
-function Heading({ id, framed }: { id: string; framed: boolean }) {
+function Heading({ id, framed, hidden }: { id: string; framed: boolean; hidden: boolean }) {
   return framed ? (
     <BoxHeading id={id}>Open orders</BoxHeading>
   ) : (
-    <SectionHeading id={id} className="mb-1">
+    <SectionHeading id={id} className={hidden ? 'sr-only' : 'mb-1'}>
       Open orders
     </SectionHeading>
   );

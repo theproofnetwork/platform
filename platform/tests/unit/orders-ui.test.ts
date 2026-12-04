@@ -5,8 +5,6 @@ import type { MarketJson } from '@/components/market-types';
 import {
   cashAt,
   LEVELS,
-  MAX_OPEN_ORDERS,
-  MIN_ORDER_MICRO,
   routeMissing,
   type BookLevelJson,
   type LimitOrderJson,
@@ -22,6 +20,7 @@ import {
   filledPercent,
   filledText,
   hasBook,
+  LIMIT_MESSAGES,
   holdsText,
   levelText,
   orderTitle,
@@ -32,7 +31,6 @@ import {
   readShares,
   refusalText,
   settledText,
-  SMALLEST,
   startLevel,
   stateText,
   stepLevel,
@@ -202,7 +200,7 @@ describe('limit orders: the book levels (F-219)', () => {
     expect(cashAt(42, 25n * M)).toBe(10_500_000n);
     // 33% of 1.000001 shares is 0.33000033: rounded up to the micro-unit, as the engine escrows it.
     expect(cashAt(33, 1_000_001n)).toBe(330_001n);
-    expect(cashAt(99, MIN_ORDER_MICRO)).toBe(990_000n);
+    expect(cashAt(99, M)).toBe(990_000n);
   });
 
   it('F-219-orders-6: only a market with a book offers a limit order', () => {
@@ -225,10 +223,10 @@ describe('limit orders: the size (F-219)', () => {
     expect(readShares('-3').problem).toMatch(/negative/);
   });
 
-  it('F-219-orders-8: less than one share is refused with the limit named, before anything is sent', () => {
-    expect(checkSize('0.5', 'buy', 'yes', 0n)).toEqual({ sharesMicro: null, problem: SMALLEST });
-    expect(SMALLEST).toBe('The smallest limit order is 1 share.');
-    expect(checkSize('1', 'buy', 'yes', 0n)).toEqual({ sharesMicro: MIN_ORDER_MICRO, problem: null });
+  it('F-219-orders-8: no size is too small or too large; only nothing typed sends nothing', () => {
+    expect(checkSize('0.5', 'buy', 'yes', 0n)).toEqual({ sharesMicro: 500_000n, problem: null });
+    expect(checkSize('1', 'buy', 'yes', 0n)).toEqual({ sharesMicro: M, problem: null });
+    expect(checkSize('1000000', 'buy', 'yes', 0n).sharesMicro).toBe(1_000_000n * M);
     expect(checkSize('0', 'buy', 'yes', 0n)).toEqual({ sharesMicro: null, problem: null });
   });
 
@@ -539,18 +537,13 @@ describe('limit orders: errors as sentences (F-219)', () => {
       { market_not_open: 'This market is not open.' },
     );
 
-  it('F-219-orders-34: invalid_size names the limit that was hit', () => {
-    expect(refused('invalid_size', { status: 400 })).toBe('The smallest limit order is 1 share.');
-    expect(refused('invalid_size', { status: 400, details: { minMicro: '2500000' } })).toBe(
-      'The smallest limit order is 2.5 shares.',
-    );
-    expect(refused('invalid_size', { status: 400, details: { maxMicro: '1000000000' } })).toBe(
-      'The largest limit order is 1,000 shares.',
-    );
+  it('F-219-orders-34: invalid_size is a size that is not above zero; no limit is named', () => {
+    expect(refused('invalid_size', { status: 400 })).toBe('Enter the number of shares you want, more than 0.');
+    expect(refused('invalid_size', { status: 400 })).not.toMatch(/smallest|largest/);
   });
 
-  it('F-219-orders-35: each code of the engine has a sentence, the cap on open orders with its number', () => {
-    expect(refused('too_many_orders')).toContain(`${MAX_OPEN_ORDERS} open orders`);
+  it('F-219-orders-35: each code of the engine has a sentence, and there is none for a cap on open orders', () => {
+    expect(Object.keys(LIMIT_MESSAGES)).not.toContain('too_many_orders');
     expect(refused('self_cross')).toContain('one of your own open orders');
     expect(refused('order_not_open')).toBe('That order is already filled or cancelled.');
     expect(refused('limit_orders_unsupported')).toBe('This market has no book, so it takes no limit orders.');
