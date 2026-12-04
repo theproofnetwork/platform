@@ -6,7 +6,7 @@ import { AccountTick } from '@/components/AccountHandle';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { BlockSkeleton } from '@/components/Skeleton';
-import { Badge, Button, EmptyState, Fine, ScrollArea, SectionHeading, Table, TableBody, Td, Th } from '@/components/ui';
+import { Badge, Button, EmptyState, Fine, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
 import { shares, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 
@@ -27,13 +27,16 @@ export interface HoldersJson {
   }[];
 }
 
-/** Holders shown before "Show all". */
+type Holder = HoldersJson['items'][number];
+
+/** Holders shown in each column before "Show all". */
 export const HOLDERS_SHOWN = 10;
 
 /**
  * Who holds the market, and once it is resolved what each account made in it (#217): the market's page's view of the
- * exact positions every profile shows already. Read when the page opens and again whenever the market gets a trade or
- * changes phase (the page's poll tells), not on a timer of its own.
+ * exact positions every profile shows already. The "Holders" tab beside Discussion and Activity. Read when the page
+ * opens and again whenever the market gets a trade or changes phase (the page's poll tells), not on a timer of its
+ * own.
  */
 export function Holders({ market, several = false }: { market: MarketJson; several?: boolean }) {
   const [holders, setHolders] = useState<{ marketId: string; data: HoldersJson } | null>(null);
@@ -58,10 +61,8 @@ export function Holders({ market, several = false }: { market: MarketJson; sever
   // Another market's list is not shown under this one's name while it loads.
   const data = holders?.marketId === market.id ? holders.data : null;
   return (
-    <section aria-label="Holders" className="mt-8">
-      <SectionHeading className="mb-3">
-        Holders{several && <span className="font-sans text-sm text-muted normal-case"> · {market.label}</span>}
-      </SectionHeading>
+    <div>
+      {several && <p className="mb-3 font-sans text-sm text-muted">{market.label}</p>}
       {data ? (
         <HoldersTable data={data} />
       ) : failed ? (
@@ -69,86 +70,137 @@ export function Holders({ market, several = false }: { market: MarketJson; sever
       ) : (
         <BlockSkeleton className="h-24 w-full" />
       )}
-    </section>
+    </div>
   );
 }
 
-/** The holders as a table: what each holds and, once the market is resolved, what it made. */
+/** What `holder` holds of `outcome`, in shares (micro), 0 when none. */
+const heldOf = (holder: Holder, outcome: 'yes' | 'no'): bigint =>
+  BigInt(holder.positions.find((p) => p.outcome === outcome)?.sharesMicro ?? '0');
+
+/** Those who hold `outcome`, the biggest position first (the same size: by name, so the order is the same on every poll). */
+function biggest(items: Holder[], outcome: 'yes' | 'no'): { holder: Holder; sharesMicro: bigint }[] {
+  return items
+    .map((holder) => ({ holder, sharesMicro: heldOf(holder, outcome) }))
+    .filter((r) => r.sharesMicro > 0n)
+    .sort((a, b) =>
+      a.sharesMicro === b.sharesMicro
+        ? a.holder.handle.localeCompare(b.holder.handle)
+        : a.sharesMicro > b.sharesMicro
+          ? -1
+          : 1,
+    );
+}
+
+/** An account's name on the list: a link to its profile, its tick when it is the platform's, a badge for an agent. */
+function Who({ holder }: { holder: Holder }) {
+  return (
+    <>
+      <Link href={userPath(holder.handle)} className="hover:underline">
+        @{holder.handle}
+      </Link>
+      <AccountTick official={holder.official} className="ml-1" />
+      {holder.isBot && (
+        <Badge className="ml-1.5" title="An AI agent’s account">
+          agent
+        </Badge>
+      )}
+    </>
+  );
+}
+
+/** What an account made: the sign and the colour of a gain or a loss. */
+function madeClass(profitMicro: string | null): string {
+  if (profitMicro === null || showsAsZero(profitMicro)) return 'pl-4';
+  return BigInt(profitMicro) < 0n ? 'pl-4 text-down' : 'pl-4 text-up';
+}
+
+/**
+ * The holders in two columns, YES and NO, the biggest position first in each (an account with both is in both): what
+ * each holds and, once the market is resolved, what it made. Those who sold out before it resolved are listed under
+ * them with what they made.
+ */
 export function HoldersTable({ data }: { data: HoldersJson }) {
   const [all, setAll] = useState(false);
   const resolved = data.status === 'resolved';
   if (data.items.length === 0) {
     return <EmptyState>{data.status === 'voided' ? 'Voided: nobody holds it.' : 'Nobody holds it yet.'}</EmptyState>;
   }
-  const items = all ? data.items : data.items.slice(0, HOLDERS_SHOWN);
+  const columns = (['yes', 'no'] as const).map((outcome) => ({ outcome, rows: biggest(data.items, outcome) }));
+  const soldOut = data.items.filter((h) => h.positions.length === 0);
+  const cut = columns.some((c) => c.rows.length > HOLDERS_SHOWN);
   return (
     <>
-      <ScrollArea>
-        <Table aria-label="Holders">
-          <thead>
-            <tr>
-              <Th>Account</Th>
-              <Th className="pl-4">{resolved ? 'Held when it resolved' : 'Holds'}</Th>
-              {resolved && (
-                <Th numeric className="pl-4">
-                  Made
-                </Th>
-              )}
-            </tr>
-          </thead>
-          <TableBody>
-            {items.map((h) => (
-              <tr key={h.handle}>
-                <Td className="font-serif text-[15px]">
-                  <Link href={userPath(h.handle)} className="hover:underline">
-                    @{h.handle}
-                  </Link>
-                  <AccountTick official={h.official} className="ml-1" />
-                  {h.isBot && (
-                    <Badge className="ml-1.5" title="An AI agent’s account">
-                      agent
-                    </Badge>
-                  )}
-                </Td>
-                <Td className="pl-4">
-                  {h.positions.length === 0 ? (
-                    <span className="text-faint">sold out</span>
-                  ) : (
-                    h.positions.map((p, i) => (
-                      <span key={p.outcome}>
-                        {i > 0 && <span className="text-faint"> · </span>}
-                        {shares(p.sharesMicro, 2)}{' '}
-                        <span className={OUTCOME[p.outcome].text}>{p.outcome.toUpperCase()}</span>
-                      </span>
-                    ))
-                  )}
-                </Td>
-                {resolved && (
-                  <Td
-                    numeric
-                    className={
-                      h.profitMicro === null || showsAsZero(h.profitMicro)
-                        ? 'pl-4'
-                        : BigInt(h.profitMicro) < 0n
-                          ? 'pl-4 text-down'
-                          : 'pl-4 text-up'
-                    }
-                  >
-                    {h.profitMicro === null ? '—' : signedCompactMoney(h.profitMicro)}
-                  </Td>
-                )}
-              </tr>
-            ))}
-          </TableBody>
-        </Table>
-      </ScrollArea>
-      {data.items.length > HOLDERS_SHOWN && !all && (
+      <div className="grid gap-x-8 gap-y-6 sm:grid-cols-2">
+        {columns.map(({ outcome, rows }) => (
+          <section key={outcome} aria-label={`Holders of ${outcome.toUpperCase()}`}>
+            <h3 className="mb-1 font-sans text-sm font-semibold">
+              <span className={OUTCOME[outcome].text}>{outcome.toUpperCase()}</span>
+              <span className="font-normal text-muted"> · {rows.length === 0 ? 'none' : 'biggest first'}</span>
+            </h3>
+            {rows.length > 0 && (
+              <ScrollArea>
+                <Table aria-label={`Holders of ${outcome.toUpperCase()}`}>
+                  <thead>
+                    <tr>
+                      <Th>Account</Th>
+                      <Th numeric className="pl-4">
+                        {resolved ? 'Held at the end' : 'Shares'}
+                      </Th>
+                      {resolved && (
+                        <Th numeric className="pl-4">
+                          Made
+                        </Th>
+                      )}
+                    </tr>
+                  </thead>
+                  <TableBody>
+                    {(all ? rows : rows.slice(0, HOLDERS_SHOWN)).map(({ holder, sharesMicro }) => (
+                      <tr key={holder.handle}>
+                        <Td className="font-serif text-[15px]">
+                          <Who holder={holder} />
+                        </Td>
+                        <Td numeric className="pl-4">
+                          {shares(sharesMicro.toString(), 2)}
+                        </Td>
+                        {resolved && (
+                          <Td numeric className={madeClass(holder.profitMicro)}>
+                            {holder.profitMicro === null ? '—' : signedCompactMoney(holder.profitMicro)}
+                          </Td>
+                        )}
+                      </tr>
+                    ))}
+                  </TableBody>
+                </Table>
+              </ScrollArea>
+            )}
+          </section>
+        ))}
+      </div>
+      {cut && !all && (
         <Button type="button" variant="link" className="mt-1 font-sans text-xs" onClick={() => setAll(true)}>
-          Show all {data.items.length}
+          Show all
         </Button>
       )}
+      {resolved && soldOut.length > 0 && (
+        <Fine className="mt-3">
+          Sold out before it resolved:{' '}
+          {soldOut.map((h, i) => (
+            <span key={h.handle}>
+              {i > 0 && ', '}
+              <Link href={userPath(h.handle)} className="hover:underline">
+                @{h.handle}
+              </Link>{' '}
+              <span className={madeClass(h.profitMicro).replace('pl-4', '').trim()}>
+                {h.profitMicro === null ? '—' : signedCompactMoney(h.profitMicro)}
+              </span>
+            </span>
+          ))}
+          .
+        </Fine>
+      )}
       <Fine>
-        {data.total > data.items.length && `The first ${data.items.length} of ${data.total}. `}
+        {data.total > data.items.length && `The first ${data.items.length} of ${data.total} holders. `}
         Exact shares, as on each profile.
         {resolved
           ? ' Made: what the winning shares paid minus what the orders cost, to two figures. It is also what each added to the winning price, so the most is who moved it most.'

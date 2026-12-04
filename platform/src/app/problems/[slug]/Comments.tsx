@@ -142,9 +142,12 @@ export function Comments({
   viewer,
   version,
   activity,
+  holders,
 }: {
   /** Every trade, shown in the Activity tab beside Discussion (#171). */
   activity?: React.ReactNode;
+  /** Who holds the market in focus, in the Holders tab after Activity (#217). */
+  holders?: React.ReactNode;
   problemId: string;
   initial: CommentListJson;
   linked?: CommentThreadJson | null;
@@ -157,7 +160,7 @@ export function Comments({
   const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
-  const [view, setView] = useState<'discussion' | 'activity'>('discussion');
+  const [view, setView] = useState<'discussion' | 'activity' | 'holders'>('discussion');
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
@@ -352,8 +355,8 @@ export function Comments({
       id="discussion"
       value={view}
       onValueChange={(v) => {
-        setView(v as 'discussion' | 'activity');
-        track('problem_tab', { tab: v as 'discussion' | 'activity' });
+        setView(v as 'discussion' | 'activity' | 'holders');
+        track('problem_tab', { tab: v as 'discussion' | 'activity' | 'holders' });
       }}
       className="mt-12"
       asChild
@@ -361,13 +364,18 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion or activity" className="gap-5">
+          <TabsList aria-label="Discussion, activity or holders" className="gap-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
             {activity && (
               <TabsTrigger value="activity" className={HEADING_TAB}>
                 Activity
+              </TabsTrigger>
+            )}
+            {holders && (
+              <TabsTrigger value="holders" className={HEADING_TAB}>
+                Holders
               </TabsTrigger>
             )}
           </TabsList>
@@ -478,6 +486,11 @@ export function Comments({
         {activity && (
           <TabsContent value="activity" forceMount className="data-[state=inactive]:hidden">
             {activity}
+          </TabsContent>
+        )}
+        {holders && (
+          <TabsContent value="holders" forceMount className="data-[state=inactive]:hidden">
+            {holders}
           </TabsContent>
         )}
       </section>

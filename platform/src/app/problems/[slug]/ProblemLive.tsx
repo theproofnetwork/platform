@@ -606,9 +606,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         </section>
       )}
 
-      {/* Who holds the market in focus, and once resolved what each made (#217). */}
-      <Holders market={market} several={several} />
-
       <Related cards={initial.related} mentionedIn={initial.links.mentionedIn} />
 
       <Comments
@@ -619,6 +616,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         version={version}
         // In the pro layout the trades are a tab beside the charts instead (#211).
         activity={pro ? undefined : activity}
+        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
+        holders={<Holders market={market} several={several} />}
       />
     </>
   );

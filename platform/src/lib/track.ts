@@ -35,7 +35,7 @@ export type EventName =
   | 'finish_left'
   // trading
   | 'market_picked'
-  // a problem page's tab: history, prediction or (pro layout, #211) trades (issue #77), discussion or activity (#171)
+  // a problem page's tab: history, prediction or (pro layout, #211) trades (issue #77), discussion, activity (#171) or holders (#217)
   | 'problem_tab'
   // a discussion searched (issue #77)
   | 'comments_searched'
@@ -93,7 +93,7 @@ export interface EventData {
   /** A toggle's new state. */
   on?: boolean;
   /** A problem page's chart tab (issue #77; trades in the pro layout, #211), or discussion or activity (#171). */
-  tab?: 'history' | 'prediction' | 'trades' | 'discussion' | 'activity';
+  tab?: 'history' | 'prediction' | 'trades' | 'discussion' | 'activity' | 'holders';
   /**
    * Where a share went: 'x' | 'linkedin' | 'bluesky' | 'link'; how much a sell was:
    * '10' | '50' | '100' | 'custom'; a sort: 'top' | 'new' | …; a reaction's emoji; a finish step:
