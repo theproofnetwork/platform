@@ -70,3 +70,30 @@ export const Institution = InstitutionNumbers.extend({
   id: 'Institution',
   description: 'One institution: its numbers and where it stands under each way of ranking. `rank` is by total gain.',
 });
+
+export const BlockInstitutionLogoRequest = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(1000)
+      .regex(/^[^\u0000]*$/)
+      .nullable()
+      .meta({
+        description:
+          'Why, for the record, or `null` to allow the icon again. A blocked icon is never served and never fetched again.',
+      }),
+  })
+  .meta({ id: 'BlockInstitutionLogoRequest' });
+
+export const InstitutionLogoBlock = z
+  .object({
+    name: z.string(),
+    blocked: z.boolean(),
+    blockedReason: z.string().nullable(),
+  })
+  .meta({
+    id: 'InstitutionLogoBlock',
+    description: 'Whether an institution’s icon is blocked. Admins only: never shown in public.',
+  });
