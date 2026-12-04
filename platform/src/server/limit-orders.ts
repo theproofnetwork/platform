@@ -26,8 +26,10 @@ import {
   type Plan,
 } from '@/lib/matching';
 import { pairsIn, redeemedBy, redeemPays, type Held } from '@/lib/redeem';
+import { realLevelsOfBook } from '@/lib/reference-price';
 import { EngineError } from './errors';
 import * as events from './events';
+import { currentReference, marketColumns, orderColumns, referenceAfter, setDepthSource, tradeYes } from './reference';
 import {
   heldOf,
   lockMarket,
@@ -553,6 +555,8 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   const ordinalOf = (outcome: Outcome) => board.rows.findIndex((r) => r.label === outcome);
   let fill: Fill | null = null;
   let balanceAfterMicro = account.balanceMicro;
+  let afterState = board.state;
+  let mineId: string | null = null;
   let positionAfterMicro = 0n;
   const makerId = market.makerAccountId;
 
@@ -628,7 +632,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
           .where(eq(outcomes.id, board.rows[i].id));
       }
     }
-    const after =
+    afterState =
       walk.makerSharesMicro !== 0n ? board.maker.apply(board.state, walk.index, walk.makerSharesMicro) : board.state;
     const tradedMicro = walk.costMicro < 0n ? -walk.costMicro : walk.costMicro;
     await tx
@@ -638,9 +642,9 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
         feePotMicro: sql`${markets.feePotMicro} + ${feeMicro}`,
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: mine.createdAt,
-        headline: board.maker.yesPrice(after),
       })
       .where(eq(markets.id, market.id));
+    mineId = mine.id;
     await participate(market.problemId, accountId, takenPartAt.order(mine.id), tx);
 
     // Money: each account's net for the order in one pair of rows with the maker's, as the legs say (they add up to zero).
@@ -739,8 +743,31 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       if (fill) fill = { ...fill, balanceAfterMicro: left };
     }
   }
+  // The reference price the pages read (`reference.ts`), once the depth is what it is now: after a fill, stored with its
+  // row and on the market; after a rest that crossed nothing, on the market alone.
+  if (mineId !== null) {
+    const reference = await referenceAfter(
+      tx,
+      market,
+      afterState,
+      tradeYes(walk.index, walk.costMicro, walk.sharesMicro),
+    );
+    await tx.update(orders).set(orderColumns(reference)).where(eq(orders.id, mineId));
+    await tx.update(markets).set(marketColumns(reference)).where(eq(markets.id, market.id));
+  } else if (rested !== null) {
+    await storeCurrentReference(tx, market.id);
+  }
   return { fill, rested };
 }
+
+/** The reference price of the market as the book is now, on the market, for a change that is not a fill. */
+async function storeCurrentReference(tx: Executor, marketId: string): Promise<void> {
+  const reference = await currentReference(tx, marketId);
+  if (reference) await tx.update(markets).set(marketColumns(reference)).where(eq(markets.id, marketId));
+}
+
+// The reference price reads the real depth of a book market from here: one line, where the book is defined.
+setDepthSource(async (ex, id) => realLevelsOfBook(await depthByLevel(ex, id)));
 
 /** `size` micro-shares of `outcome`, signed, as a change of what an account holds. */
 function shareOf(outcome: Outcome, size: bigint): Held {
@@ -780,6 +807,7 @@ export async function cancelLimitOrder(
       .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
       .where(eq(restingOrders.id, orderId))
       .returning();
+    await storeCurrentReference(tx, market.id);
     return presentLimitOrder(closed);
   });
 }

@@ -122,6 +122,18 @@ describe('limit orders on a market with a book (issue #219)', () => {
     await sound();
   });
 
+  it('F-219-limit-reference: a resting buy inside the maker’s spread is the market’s best bid, and a cancel takes it away', async () => {
+    const { m, cash } = await openBook('reference');
+    const bestBid = async () => (await db.select().from(markets).where(eq(markets.id, m.marketId)))[0].bestBid;
+    const before = await bestBid();
+    expect(before).toBeLessThan(0.5);
+    const placed = await limit(cash.id, m, 'yes', 'buy', 10n * M, 50);
+    expect(await bestBid()).toBeCloseTo(0.5, 9);
+    await cancelLimitOrder(cash.id, placed.order.id, db);
+    expect(await bestBid()).toBe(before);
+    await sound();
+  });
+
   it('F-219-limit-owner-only: nobody cancels another account’s order, and an unknown one is not found', async () => {
     const { m, cash, holder } = await openBook();
     const placed = await limit(cash.id, m, 'yes', 'buy', 5n * M, 30);
