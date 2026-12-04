@@ -5,6 +5,7 @@ import { track } from '@/lib/track';
 import { Button, Caption } from '@/components/ui';
 import { markLabels, stepIndexAt } from '@/lib/chart';
 import { clock, day, dayMonth, pct } from '@/lib/format';
+import { DRAG_SLOP, pointsText, priceChange } from '@/lib/chart-measure';
 
 export interface ChartPoint {
   at: string;
@@ -45,6 +46,7 @@ export function PriceChart({
   onFocusLine,
   onPickLine,
   legend = true,
+  from,
 }: {
   points: ChartPoint[];
   labels: string[];
@@ -69,6 +71,11 @@ export function PriceChart({
   onPickLine?: (i: number) => void;
   /** The legend under the chart; leave it out where the page lists the lines itself (the challenge page's "Solved by"). */
   legend?: boolean;
+  /**
+   * Where the time axis starts (ms), when spaced by time: the earliest market creation of the problem, or the start of
+   * a zoom (#387). Left out, it starts just before the first fill.
+   */
+  from?: number;
 }) {
   const colorOf = (i: number) => colors?.[i] ?? defaultColorOf(i);
   const box = useRef<HTMLDivElement>(null);
@@ -93,7 +100,12 @@ export function PriceChart({
   const [linearState, setLinear] = useState(false);
   const linear = linearProp ?? linearState;
   const tEnd = times[times.length - 1];
-  const t0 = linear && points.length > 1 ? times[1] - Math.max((tEnd - times[1]) * 0.1, 60_000) : times[0];
+  const t0 =
+    linear && from !== undefined
+      ? Math.min(from, tEnd)
+      : linear && points.length > 1
+        ? times[1] - Math.max((tEnd - times[1]) * 0.1, 60_000)
+        : times[0];
   const t1 = Math.max(tEnd, t0 + 1);
   const last = Math.max(points.length - 1, 1);
   // The whole of 0..1 (issue #77): a price is a probability, and lines are compared at a glance.
@@ -176,22 +188,47 @@ export function PriceChart({
   const [hoverPx, setHoverPx] = useState<number | null>(null);
   // The pointer's height, for picking a line: only for a mouse or pen, and only when the chart picks.
   const [hoverPy, setHoverPy] = useState<number | null>(null);
+  // Drag and hold (#387): the point where a press began, with the prices there, to show the change to the pointer.
+  // `px` is where the pointer went down, `x` where its point is drawn (a fill, when spaced by trade).
+  const [anchor, setAnchor] = useState<{ px: number; x: number; ms: number; prices: (number | null)[] } | null>(null);
+  // A press that moved is a drag: the click that follows it picks no line.
+  const dragged = useRef(false);
+  const pointerPx = (e: PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return Math.min(Math.max(((e.clientX - r.left) / r.width) * width, pad.l), width - pad.r);
+  };
+  // The point under a pointer at `px`: its fill, where it is drawn, and its time.
+  const locate = (px: number) => {
+    const frac = (px - pad.l) / span;
+    const k = linear
+      ? stepIndexAt(times, t0 + frac * (t1 - t0))
+      : Math.min(Math.max(Math.round(frac * last), 0), points.length - 1);
+    return { k, x: linear ? px : xk(k), ms: linear ? t0 + frac * (t1 - t0) : times[k] };
+  };
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const vx = ((e.clientX - r.left) / r.width) * width;
-    setHoverPx(Math.min(Math.max(vx, pad.l), width - pad.r));
+    const px = pointerPx(e);
+    setHoverPx(px);
     setHoverPy(onPickLine && e.pointerType !== 'touch' ? ((e.clientY - r.top) / r.height) * height : null);
+    if (anchor && Math.abs(px - anchor.px) > DRAG_SLOP) dragged.current = true;
   };
-  const frac = hoverPx === null ? null : (hoverPx - pad.l) / span;
-  const hoverK =
-    frac === null
-      ? null
-      : linear
-        ? stepIndexAt(times, t0 + frac * (t1 - t0))
-        : Math.min(Math.max(Math.round(frac * last), 0), points.length - 1);
-  const hoverX = hoverK === null ? null : linear ? hoverPx : xk(hoverK);
-  const hoverMs = hoverK === null || frac === null ? null : linear ? t0 + frac * (t1 - t0) : times[hoverK];
+  const onDown = (e: PointerEvent<SVGSVGElement>) => {
+    onMove(e);
+    if (e.button !== 0 || points.length < 2) return;
+    const px = pointerPx(e);
+    const a = locate(px);
+    // Captured, so the drag goes on past the chart's edge and its release is seen.
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragged.current = false;
+    setAnchor({ px, x: a.x, ms: a.ms, prices: points[a.k].prices });
+  };
+  const here = hoverPx === null ? null : locate(hoverPx);
+  const hoverK = here?.k ?? null;
+  const hoverX = here?.x ?? null;
+  const hoverMs = here?.ms ?? null;
   const at = hoverK === null ? null : points[hoverK];
+  // A drag past a few pixels shows the change since it began.
+  const measuring = anchor !== null && hoverPx !== null && Math.abs(hoverPx - anchor.px) > DRAG_SLOP;
   // The line under the pointer: the nearest at the pointer's fill, if within a few pixels of it.
   let near: number | null = null;
   if (at && hoverPy !== null && lines.length > 1) {
@@ -221,11 +258,17 @@ export function PriceChart({
           width="100%"
           role="img"
           aria-label="price history"
-          className={`touch-pan-y ${near !== null ? 'cursor-pointer' : ''}`}
+          className={`touch-pan-y select-none ${near !== null ? 'cursor-pointer' : ''}`}
           onPointerMove={onMove}
-          onPointerDown={onMove}
+          onPointerDown={onDown}
+          onPointerUp={() => setAnchor(null)}
+          onPointerCancel={() => (setAnchor(null), setHoverPx(null), setHoverPy(null))}
           onPointerLeave={() => (setHoverPx(null), setHoverPy(null))}
-          onClick={() => near !== null && onPickLine?.(near)}
+          onClick={() => {
+            // The click that ends a drag picks nothing.
+            if (dragged.current) dragged.current = false;
+            else if (near !== null) onPickLine?.(near);
+          }}
         >
           {ticks.map((v) => (
             <g key={v}>
@@ -251,6 +294,19 @@ export function PriceChart({
               </text>
             </g>
           ))}
+          {/* The stretch of a drag, and where it began (#387). */}
+          {measuring && anchor && hoverX !== null && (
+            <g pointerEvents="none">
+              <rect
+                x={Math.min(anchor.x, hoverX)}
+                y={pad.t}
+                width={Math.abs(hoverX - anchor.x)}
+                height={height - pad.t - pad.b}
+                className="fill-accent/10"
+              />
+              <line x1={anchor.x} x2={anchor.x} y1={pad.t} y2={height - pad.b} className="stroke-faint" />
+            </g>
+          )}
           {lines.map((i) => (
             <path
               key={i}
@@ -351,11 +407,14 @@ export function PriceChart({
             style={{ left: `${(hoverX / width) * 100}%` }}
           >
             <div className="text-muted">{when(hoverMs)}</div>
+            {measuring && anchor && <div className="text-muted">since {when(anchor.ms)}</div>}
             {readout.map((i) => {
               const v = at.prices[i];
+              const change = measuring && anchor ? priceChange(anchor.prices[i], v) : null;
               return v === null ? null : (
                 <div key={i} className={faded(i) ? 'opacity-40' : lead === i ? 'font-bold' : ''}>
                   <span style={{ color: colorOf(i) }}>━</span> {labels[i]} {pct(v)}
+                  {change !== null && <b className="ml-1.5 font-bold text-ink">{pointsText(change)}</b>}
                 </div>
               );
             })}

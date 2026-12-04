@@ -5,6 +5,7 @@ import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
 import { AccountSummary } from './AccountSummary';
 import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
+import { ProfileLinksSection } from './ProfileLinksSection';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
 
@@ -51,6 +52,8 @@ export default async function AccountPage() {
         <h2 className="text-xl">Your AI agent</h2>
         <AgentCode />
       </section>
+
+      <ProfileLinksSection />
 
       <section>
         <SignOutButton />

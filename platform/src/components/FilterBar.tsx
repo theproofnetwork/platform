@@ -50,6 +50,12 @@ export type FilterField = FieldBase &
         combine?: Combine;
         /** Values that can't go with another ("all"): choosing one drops the rest, choosing another drops it. */
         exclusive?: string[];
+        /**
+         * The options, and the counts after them, follow the other filters (the page counts them under what is chosen).
+         * After a click they are the old ones until the page has answered, so the list fades then, and is not mistaken
+         * for the answer.
+         */
+        refines?: boolean;
       }
     | { kind: 'text'; value: string | null; placeholder?: string }
   );
@@ -113,6 +119,7 @@ export function FilterBar({
   fields,
   order,
   keep = {},
+  suggested,
   label,
   className,
 }: {
@@ -122,6 +129,11 @@ export function FilterBar({
   order: OrderBy;
   /** Other parameters of the address that a choice keeps (a search). */
   keep?: Record<string, string>;
+  /**
+   * A few values of a choice filter, one click each, beside "Filter by": the most used tags. A click ticks the value or,
+   * when it is already ticked, unticks it, as in the filter's own list.
+   */
+  suggested?: { key: string; values: string[] };
   /** What the bar is called, for a screen reader: "Filter and order the markets". */
   label?: string;
   className?: string;
@@ -151,6 +163,14 @@ export function FilterBar({
     f.kind === 'text'
       ? f.value !== null
       : valuesOf(f).length > 0 && !(f.defaultValues && sameValues(valuesOf(f), f.defaultValues));
+  /** Whether a click is still waiting for the page's answer: what the bar shows is not yet what the page has. */
+  const waiting = fields.some(
+    (f) =>
+      f.kind === 'choice' &&
+      ((local.values[f.key] !== undefined && !sameValues(local.values[f.key], f.values)) ||
+        // The way is the address's only with two values or more.
+        (local.match[f.key] !== undefined && valuesOf(f).length > 1 && local.match[f.key] !== f.combine?.value)),
+  );
   const labelOf = (f: ChoiceField, value: string) => f.options.find((o) => o.value === value)?.label ?? value;
   const summary = (f: FilterField) =>
     f.kind === 'text'
@@ -193,6 +213,7 @@ export function FilterBar({
   const listId = useId();
 
   const field = fields.find((f) => f.key === picking) ?? null;
+  const suggestedField = fields.find((f): f is ChoiceField => f.kind === 'choice' && f.key === suggested?.key);
   const set = fields.filter(isSet);
 
   function open(next: boolean, key: string | null = null) {
@@ -352,8 +373,13 @@ export function FilterBar({
                     role="listbox"
                     aria-label={field.label}
                     aria-multiselectable="true"
+                    aria-busy={field.refines && waiting ? true : undefined}
                     onKeyDown={(e) => moveFocus(e, list.current, search.current)}
-                    className="max-h-64 overflow-y-auto py-1"
+                    // Faded only if the answer is slow (the delay), and at once back to full when it comes.
+                    className={cn(
+                      'max-h-64 overflow-y-auto py-1',
+                      field.refines && waiting && 'opacity-50 transition-opacity delay-200 duration-200',
+                    )}
                   >
                     {groups.map((g) => (
                       <div key={g}>
@@ -410,6 +436,38 @@ export function FilterBar({
           )}
         </PopoverContent>
       </Popover>
+
+      {suggestedField && suggested && suggested.values.length > 0 && (
+        <span
+          className="inline-flex flex-wrap items-center gap-1.5 text-xs"
+          aria-label="Suggested filters"
+          role="group"
+        >
+          {suggested.values.map((v) => {
+            const on = shownOf(suggestedField).includes(v);
+            const next = on ? shownOf(suggestedField).filter((x) => x !== v) : [...shownOf(suggestedField), v];
+            return (
+              // A link, so it works without JavaScript; with it, the bar shows the click at once.
+              <Link
+                key={v}
+                href={to({ [suggestedField.key]: next, ...matchParam(suggestedField, next, wayOf(suggestedField)) })}
+                aria-pressed={on}
+                title={`${on ? 'Remove' : 'Filter by'} the ${suggestedField.label.toLowerCase()} “${labelOf(suggestedField, v)}”`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  toggle(suggestedField, v);
+                }}
+                className={cn(
+                  'border px-1.5 py-px leading-snug whitespace-nowrap',
+                  on ? 'border-ink text-ink' : 'border-rule text-muted hover:border-ink hover:text-ink',
+                )}
+              >
+                {labelOf(suggestedField, v)}
+              </Link>
+            );
+          })}
+        </span>
+      )}
 
       {set.map((f) => (
         <span key={f.key} className={chip}>
