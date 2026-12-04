@@ -38,6 +38,7 @@ import {
   DialogContent,
   DialogTitle,
   HoverPopover,
+  PhoneSheet,
   SectionHeading,
   Tabs,
   TabsContent,
@@ -503,21 +504,34 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 />
               )}
               {tradeMarket && (
-                <TradeBox
-                  market={tradeMarket}
-                  markets={openMarkets}
-                  onPick={(id) => select(id)}
-                  signedIn={viewer.signedIn}
-                  positions={viewer.positions}
-                  onFilled={onFilled}
-                  onTimeline={() => setTimeline(true)}
-                  problemTitle={problem.title}
-                  shareUrl={problem.shareUrl}
-                  shareImage={{
-                    path: `/problems/${problem.number}/image`,
-                    fileName: `qedmarket-${shortId(problem.number)}`,
-                  }}
-                />
+                // On a phone the box is a sheet that a bar at the bottom of the screen opens (#333); elsewhere as it was.
+                <PhoneSheet
+                  title="Trade"
+                  action="Trade"
+                  bar={
+                    <>
+                      {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
+                      Yes {pct(tradeMarket.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5)} · No{' '}
+                      {pct(tradeMarket.outcomes.find((o) => o.label === 'no')?.price ?? 0.5)}
+                    </>
+                  }
+                >
+                  <TradeBox
+                    market={tradeMarket}
+                    markets={openMarkets}
+                    onPick={(id) => select(id)}
+                    signedIn={viewer.signedIn}
+                    positions={viewer.positions}
+                    onFilled={onFilled}
+                    onTimeline={() => setTimeline(true)}
+                    problemTitle={problem.title}
+                    shareUrl={problem.shareUrl}
+                    shareImage={{
+                      path: `/problems/${problem.number}/image`,
+                      fileName: `qedmarket-${shortId(problem.number)}`,
+                    }}
+                  />
+                </PhoneSheet>
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               <div className="flex justify-end">
@@ -628,6 +642,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
         holders={<Holders market={market} several={several} />}
       />
+      {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
+      {tradeMarket && !pro && <div aria-hidden="true" className="h-16 sm:hidden" />}
     </>
   );
 }

@@ -138,7 +138,7 @@ describe('no −0 (#349)', () => {
       const html = renderToStaticMarkup(
         createElement(RankingTable, { rows: [{ ...row, winRate }], me: null, columns: 8, head: null }),
       );
-      return html.match(/<td class="([^"]*)">[^<]*%<\/td>|<td class="([^"]*)">—<\/td>/g)!.pop()!;
+      return html.match(/<td[^>]* class="([^"]*)">[^<]*%<\/td>|<td[^>]* class="([^"]*)">—<\/td>/g)!.pop()!;
     };
     expect(cell(0.8)).toContain('text-up');
     expect(cell(0.3)).toContain('text-down');

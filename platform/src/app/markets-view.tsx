@@ -735,7 +735,11 @@ function MoreTags({ tags, current }: { tags: { tag: string; problems: number }[]
       align="start"
       className="w-[min(520px,calc(100vw-32px))]"
       trigger={
-        <Button type="button" variant="link" className="ml-0.5 text-xs">
+        <Button
+          type="button"
+          variant="link"
+          className="ml-0.5 text-xs max-sm:-mx-2 max-sm:-my-3 max-sm:px-2 max-sm:py-3"
+        >
           more
         </Button>
       }
@@ -758,12 +762,12 @@ function More({ paged, next, href }: { paged: boolean; next: string | null; href
   return (
     <nav aria-label="Pages" className="mt-3 flex justify-center gap-6 font-serif text-sm">
       {paged && (
-        <Button asChild variant="quiet">
+        <Button asChild variant="quiet" className="max-sm:py-3">
           <Link href={href(undefined)}>← first page</Link>
         </Button>
       )}
       {next && (
-        <Button asChild variant="quiet">
+        <Button asChild variant="quiet" className="max-sm:py-3">
           <Link href={href(next)} rel="next">
             more →
           </Link>

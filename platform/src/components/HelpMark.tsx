@@ -6,7 +6,7 @@ import { Tip } from '@/components/ui';
  */
 export function HelpMark({ tip, label }: { tip: string; label: string }) {
   return (
-    <Tip content={tip}>
+    <Tip content={tip} tap>
       <button
         type="button"
         aria-label={label}

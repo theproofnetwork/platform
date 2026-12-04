@@ -260,7 +260,7 @@ describe('the institutions table', () => {
       ['Example University', 'E'],
       ['MIT', 'MIT'],
     ]) {
-      const link = `<a class="hover:underline" href="/institutions/${encodeURIComponent(name)}">${name}</a>`;
+      const link = `<a class="hover:underline max-sm:-my-2.5 max-sm:py-2.5" href="/institutions/${encodeURIComponent(name)}">${name}</a>`;
       const at = out.indexOf(link);
       expect(at, `${name} is a link`).toBeGreaterThan(0);
       // The mark comes right before the link, with the letters inside.

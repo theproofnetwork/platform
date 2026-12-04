@@ -77,7 +77,7 @@ export function NativeSelect({
     <span className="relative inline-flex items-center">
       <select
         className={cn(
-          'cursor-pointer appearance-none border border-rule bg-white py-1 pr-6 pl-2 font-sans text-[13px] leading-[normal] text-ink max-sm:py-2.5',
+          'cursor-pointer appearance-none border border-rule bg-white py-1 pr-6 pl-2 font-sans text-[13px] leading-[normal] text-ink max-sm:py-2.5 max-sm:text-base',
           'hover:border-rule-strong focus:border-ink focus:outline-none disabled:cursor-default disabled:opacity-50',
           className,
         )}

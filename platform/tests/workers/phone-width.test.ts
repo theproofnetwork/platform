@@ -72,21 +72,27 @@ async function signIn(page: Page): Promise<void> {
   }
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Opens `path` in the phone-sized page: the frame is in, and so is what streams in behind it (`main` is there). */
+async function open(page: Page, path: string, width: number): Promise<void> {
+  await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: true });
+  await page.send('Page.navigate', { url: `${base}${path}` });
+  for (let i = 0; i < 300; i++) {
+    const ready = await page
+      .evaluate<boolean>(`document.readyState === 'complete' && !!document.querySelector('main')`)
+      .catch(() => false);
+    if (ready) break;
+    await sleep(100);
+  }
+  await sleep(1200);
+}
+
 /** The pages in `paths` at `width`, the ones that are too wide with what widens them. */
 async function tooWide(page: Page, paths: string[], width: number): Promise<string[]> {
-  await page.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: true });
   const failures: string[] = [];
   for (const path of paths) {
-    await page.send('Page.navigate', { url: `${base}${path}` });
-    // The frame is in, and so is what streams in behind it (`main` is there once the page has rendered).
-    for (let i = 0; i < 300; i++) {
-      const ready = await page
-        .evaluate<boolean>(`document.readyState === 'complete' && !!document.querySelector('main')`)
-        .catch(() => false);
-      if (ready) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    await new Promise((r) => setTimeout(r, 1200));
+    await open(page, path, width);
     const scrollWidth = await page.evaluate<number>('document.documentElement.scrollWidth');
     if (scrollWidth > width) {
       const widening = await page.evaluate<string[]>(WIDENERS(width));
@@ -120,4 +126,82 @@ describe.skipIf(!local || !chromePath)('phones (#333)', () => {
       expect(await tooWide(page, fill(SIGNED_IN_PAGES, await seeded()), width)).toEqual([]);
     });
   }
+
+  it(
+    'I333: the ranking, the institutions and the site numbers are stacked rows: no figure is off screen',
+    { timeout: 300_000 },
+    async () => {
+      const page = await openPage('about:blank');
+      pages.push(page);
+      const off: string[] = [];
+      for (const path of ['/ranking', '/institutions', '/stats']) {
+        await open(page, path, 375);
+        // A table scrolls inside its box, so a figure past the edge would not widen the page: every cell is looked at.
+        const cells = await page.evaluate<{ count: number; off: string[] }>(`(() => {
+        const all = [...document.querySelectorAll('main td')].filter((td) => td.getBoundingClientRect().width > 0);
+        const past = all.filter((td) => { const r = td.getBoundingClientRect(); return r.right > 375.5 || r.left < -0.5; });
+        return { count: all.length, off: past.slice(0, 5).map((td) => (td.textContent || '').trim().slice(0, 30)) };
+      })()`);
+        expect(cells.count, `${path} has rows to look at`).toBeGreaterThan(5);
+        if (cells.off.length) off.push(`${path}: ${cells.off.join('; ')}`);
+      }
+      expect(off).toEqual([]);
+    },
+  );
+
+  it(
+    'I333: the trade box is a sheet that a bar at the bottom opens on a phone, and in the page elsewhere',
+    { timeout: 120_000 },
+    async () => {
+      const page = await openPage('about:blank');
+      pages.push(page);
+      const { problem } = await seeded();
+      const box = `(() => {
+      const section = document.querySelector('section[aria-label="Trade"]');
+      const opener = [...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-controls') === section.parentElement.id);
+      const s = section.getBoundingClientRect();
+      const o = opener.getBoundingClientRect();
+      return { shown: s.height > 0, bottom: s.bottom, bar: o.height > 0, expanded: opener.getAttribute('aria-expanded') };
+    })()`;
+      await open(page, `/problems/${problem}`, 375);
+      expect(await page.evaluate(box)).toMatchObject({ shown: false, bar: true, expanded: 'false' });
+      await page.evaluate(
+        `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-controls') === document.querySelector('section[aria-label="Trade"]').parentElement.id).click()`,
+      );
+      await sleep(300);
+      const opened = await page.evaluate<{ shown: boolean; bottom: number }>(box);
+      expect(opened.shown).toBe(true);
+      // On the screen, not under its foot.
+      expect(opened.bottom).toBeLessThanOrEqual(800.5);
+      await page.evaluate(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+      await sleep(300);
+      expect(await page.evaluate(box)).toMatchObject({ shown: false, bar: true, expanded: 'false' });
+      // A wider screen has the box in the page and no bar.
+      await open(page, `/problems/${problem}`, 1100);
+      expect(await page.evaluate(box)).toMatchObject({ shown: true, bar: false });
+    },
+  );
+
+  it('I333: a tap opens a tooltip on a phone', { timeout: 120_000 }, async () => {
+    const page = await openPage('about:blank');
+    pages.push(page);
+    // Before the page is opened: a page opened without touch ignores a touch sent to it.
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+    await open(page, '/ranking', 375);
+    // The net worth of the first row says what it earned, on hover or focus, and now on a tap.
+    const at = await page.evaluate<{ x: number; y: number }>(`(() => {
+      const r = document.querySelector('[data-earned]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`);
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(500);
+    const tips = `[...document.querySelectorAll('[role=tooltip]')].map((e) => e.textContent).join('|')`;
+    expect(await page.evaluate<string>(tips)).toContain('Earned');
+    // A tap anywhere else closes it.
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 5, y: 5 }] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(500);
+    expect(await page.evaluate<string>(tips)).toBe('');
+  });
 });
