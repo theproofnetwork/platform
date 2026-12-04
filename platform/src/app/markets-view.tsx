@@ -106,6 +106,8 @@ const TAGS_SHOWN = 3;
 const TAGS_MORE = 50;
 /** The tags the filter bar can search: `GET /api/v1/tags` has them all. */
 const TAGS_ALL = 500;
+/** Tags suggested beside "Filter by" whatever their use, before the most used ones (as many as `TAGS_SHOWN`). */
+const TAGS_PINNED = ['millennium problems'];
 /** Cookies remembering whether a section was left collapsed. */
 const POSITIONS_COOKIE = 'home_positions_open';
 /** Whether the dashboard's four onboarding steps were left open (#78): folded away, they stay folded on a reload. */
@@ -422,11 +424,13 @@ async function HomeBar({ h }: { h: HomeQuery }) {
       ],
     },
   ];
+  const suggested = suggestedTags(tags);
   return (
     <FilterBar
       path="/"
       label="Filter and order the markets"
       fields={fields}
+      suggested={{ key: 'tag', values: suggested }}
       keep={h.typed ? { q: h.typed } : {}}
       order={{
         sortKey: 'sort',
@@ -499,17 +503,31 @@ async function ResultCount({ lists, h }: { lists: Promise<Lists>; h: HomeQuery }
   );
 }
 
-/** The most used tags, and "more". */
+/** The tags suggested on their own (beside "Filter by", or above the list on a phone): the pinned ones some problem has, then the most used. */
+function suggestedTags(tags: { tag: string }[]): string[] {
+  const pinned = TAGS_PINNED.filter((p) => tags.some((t) => t.tag === p));
+  return [
+    ...pinned,
+    ...tags
+      .map((t) => t.tag)
+      .filter((t) => !pinned.includes(t))
+      .slice(0, TAGS_SHOWN),
+  ];
+}
+
+/** The suggested tags, and "more". */
 async function Tags({ current }: { current: string[] }) {
-  const tags = await listTags({ limit: TAGS_MORE });
-  if (tags.length === 0) return null;
+  // All of them, so a pinned tag outside the most used is found; "more" lists the most used.
+  const all = await listTags({ limit: TAGS_ALL });
+  if (all.length === 0) return null;
+  const tags = all.slice(0, TAGS_MORE);
   return (
     <nav aria-label="Tags" className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1.5 text-xs">
       <span className="mr-0.5">Tags:</span>
-      {tags.slice(0, TAGS_SHOWN).map((t) => (
-        <TagLink key={t.tag} tag={t.tag} current={current.includes(t.tag)} count={t.problems} />
+      {suggestedTags(all).map((tag) => (
+        <TagLink key={tag} tag={tag} current={current.includes(tag)} count={all.find((t) => t.tag === tag)?.problems} />
       ))}
-      {tags.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
+      {all.length > TAGS_SHOWN && <MoreTags tags={tags} current={current} />}
     </nav>
   );
 }
