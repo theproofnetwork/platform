@@ -31,6 +31,7 @@ import {
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
 import * as events from '../events';
+import { runForMarket } from '../market-runner';
 import { mailMentions } from '../mentions';
 import { accountOfUnsubscribeToken } from '../unsubscribe';
 import {
@@ -457,7 +458,10 @@ export const postOrder = route(async (req, params) => {
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.OrderRequest);
   const idempotencyKey = idempotencyKeyOf(req, body.idempotencyKey);
-  const fill = await engine.trade(
+  // Through the market runner (#363): the same engine call, in the market's queue when an operator turned that on.
+  const fill = await runForMarket(
+    market.id,
+    engine.trade,
     principal.account.id,
     market.id,
     outcomeId(market, body.outcome),

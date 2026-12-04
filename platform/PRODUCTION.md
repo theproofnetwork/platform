@@ -84,6 +84,14 @@ on the site now from `GET {UMAMI_URL}/api/websites/{UMAMI_WEBSITE_ID}/active` wi
 creates it (a user that may only view this one website, then a token for it). Without it, or with the other two
 unset, the number is `null` and left out everywhere, and nothing else changes.
 
+**The market runner (optional, off, #363):** nothing to create by hand and no secret. Set the repository variable
+`MARKET_RUNNER_PROD` (`MARKET_RUNNER_DEV` for staging) to `auto` and run the deploy: `cloudflare.config.ts` then declares the
+Durable Object `MarketQueue` (SQLite class, nothing stored) and the binding `MARKET_QUEUE`, which the deploy token's "Workers
+Scripts Write" covers. `auto` queues no market until an admin raises `marketRunnerAutoOrdersPerMinute` or names a market in
+`marketRunnerOverrides` (`PATCH /api/v1/admin/settings`, no deploy); setting the threshold to 0 and taking the overrides off
+turns it off again the same way. Unset the variable and deploy to remove the binding. How it works and what it does not
+change: [ARCHITECTURE.md](ARCHITECTURE.md#one-writer-per-market-optional-and-off-363).
+
 **Verification Worker:** [wrangler.verify.prod.jsonc](wrangler.verify.prod.jsonc), a production copy of staging's: its name, the
 Hyperdrive id of `verify`, `WEB` pointing at the prod web Worker, `R2_BUCKET` (step 2), `WORKER_URL`,
 `ENVIRONMENT: "prod"`, the AWS ids (step 4), and `NODE_BUNDLE` (step 7). Its secrets are listed at the top of that

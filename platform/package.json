@@ -27,6 +27,7 @@
     "verifier:replace": "tsx scripts/replace-verifier.ts",
     "db:seed": "tsx scripts/seed.ts",
     "money:check": "tsx scripts/money-check.ts",
+    "load:market": "tsx scripts/load-market.ts",
     "e2e:staging": "tsx scripts/e2e-staging.ts",
     "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
     "accounts:complete-deletions": "tsx scripts/complete-deletions.ts",

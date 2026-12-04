@@ -1,4 +1,4 @@
-import { bindings, defineConfig, defineWorker, triggers } from 'cf/config';
+import { bindings, defineConfig, defineWorker, exports as workerExports, triggers } from 'cf/config';
 
 // The web Worker of one environment, chosen by DEPLOY_ENV when building and deploying (deploy-dev.yml,
 // deploy-prod.yml): `prod` is production, anything else staging. Both the build and the deploy must see
@@ -40,6 +40,13 @@ const env = prod
       siteGate: true,
     };
 
+// The isolated market runner (#363, ARCHITECTURE.md, "One writer per market"): `inline` (also when unset, or a word
+// that is none of the others) is off, and the deployment is as it was, with no Durable Object. `isolated` and `auto`
+// add the Durable Object `MarketQueue` and its binding. Set by a repository variable of the deploy workflows, and, as
+// `DEPLOY_ENV`, seen by the build and the deploy alike. Which markets use it is an admin setting, with no deploy.
+const marketRunnerWord = process.env.MARKET_RUNNER?.trim().toLowerCase();
+const marketRunner = marketRunnerWord === 'isolated' || marketRunnerWord === 'auto' ? marketRunnerWord : 'inline';
+
 // The account proofmarket; never whichever account the login defaults to.
 const ACCOUNT_ID = 'a5919e89cd62948d92e662cacb7f7efa';
 
@@ -49,6 +56,9 @@ export default defineConfig({
     name: env.name,
     entrypoint: './src/worker.ts',
     observability: { enabled: true },
+    ...(marketRunner !== 'inline'
+      ? { exports: { MarketQueue: workerExports.durableObject({ storage: 'sqlite' }) } }
+      : {}),
     ...(env.placement ? { placement: env.placement } : {}),
     // Deploying to a custom domain needs a token that may edit Workers routes and DNS of qedmarket.com.
     domains: env.domains,
@@ -98,6 +108,11 @@ export default defineConfig({
       // Starts machines at once when something waits for one. Each Worker names the other, so a new pair is deployed twice.
       VERIFY: bindings.worker({ worker: env.verify, exportName: 'Machines' }),
       DB: bindings.hyperdrive({ id: env.hyperdrive }),
+      // The isolated market runner's mode (`server/market-runner.ts`). The queue, one Durable Object a market, exists only when on.
+      MARKET_RUNNER: bindings.text(marketRunner),
+      ...(marketRunner !== 'inline'
+        ? { MARKET_QUEUE: bindings.durableObject({ worker: env.name, exportName: 'MarketQueue' }) }
+        : {}),
     },
   }),
 });

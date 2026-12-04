@@ -348,6 +348,45 @@ Copy the code in, without making acceptodds a shared dependency.
 
 Migrations run as their own step, and `src/db/grants.ts` sets what each role may do after them.
 
+### One writer per market, optional and off (#363)
+
+`lockMarket` already lets one transaction at a time write a market; the others wait for its row lock, each holding a
+database connection. The market runner (`server/market-runner.ts`) can put the orders of one market in a line before
+they reach the database. It is **ready and off**: nothing needs it, and nothing depends on it.
+
+- **One call.** The order handler runs `runForMarket(marketId, engine.trade, ...args)`. Inline (the default) that is
+  `engine.trade(...args)` and nothing more: no read, no wait. Isolated, it first asks the market's queue for a turn, runs the
+  same call in the same Worker, and gives the turn back (in the background). The queue is a Durable Object per market,
+  `MarketQueue` (`market-queue-do.ts`, named by the market's id, nothing stored), whose logic is `MarketLock`
+  (`market-queue.ts`): one holder, the rest first in first out, a turn is a lease of 5 s.
+- **Why the queue and not the work.** The Durable Object could run the command itself, with its own connection. It does not:
+  a closure needs no serialising, errors come out as the engine's own, the same pool and code run as before, and the
+  object is 30 lines instead of a second copy of the engine and database layer. The price is two calls to it (ask,
+  give back) instead of one. If a book later needs state in memory next to the writer (a matcher), the object running
+  the command is the next step; `runForMarket` is where that would change.
+- **What it does not change.** The transaction takes `lockMarket` as before, in the lock order above; the balances, the
+  ledger, idempotency keys and every error are the engine's. So the invariants (2, 3, 4, 11) hold with the runner on, off
+  or broken. Resolve, void, pause and the quote do not go through it: they take the database lock as before. The queue
+  moves the waiting out of the database; a market is not faster for it, since its orders are limited by how long one
+  transaction holds the lock (`npm run load:market` measures it).
+- **Falls back, never fails.** No binding, an error, a queue that is full (500), no turn in 10 s, no answer in 12 s: the order
+  runs inline, once, as if there were no queue (the database lock then orders it). The engine call itself is never run
+  twice and its errors are never caught. A turn that is never given back (a Worker that was cancelled) passes on after
+  its lease, so a market waits for it at most 5 s. Failing open is deliberate: a refused order is worse than a slow one.
+- **Switch it on.** The Worker's mode, `MARKET_RUNNER`: `inline` (also unset, or any other word), `isolated` (every
+  market) or `auto`. It is a variable of the deploy workflows (`MARKET_RUNNER_DEV`, `MARKET_RUNNER_PROD`, repository
+  variables), or the environment of a deploy by hand, and a deploy. Only then does `cloudflare.config.ts` declare the
+  Durable Object and its `MARKET_QUEUE` binding; dev, tests and a deployment on `inline` have none. Use `auto`:
+  it does nothing until a setting says so.
+- **Which markets, with no deploy.** `PATCH /api/v1/admin/settings` (`GET` shows them): `marketRunnerOverrides`, a market's
+  id to `inline` or `isolated` (`null` takes it off; merged, at most 200), and `marketRunnerAutoOrdersPerMinute`, the orders in
+  the last minute above which `auto` queues a market (0, the default, never). Order of precedence: mode `inline` wins over
+  everything (settings are not even read), then a market's own choice, then mode `isolated`, then the threshold.
+  Workers read the settings every 5 s (and a market's rate as often), the one that took the change at once; a failed read is
+  `inline`. `marketRunnerMode` in the answer is the Worker's own and read only: `inline` means the settings do nothing.
+- **Try it locally.** `MARKET_RUNNER=isolated npm run test:workers` builds the Workers bundle with the queue, serves it in
+  the local Workers runtime (the Durable Object runs in it) and runs `tests/workers/market-runner.test.ts`.
+
 ### Admin views live in a separate dashboard
 
 What the verification backend is doing (nodes, jobs, archives, snapshots, image copies, the outbox, alarms and the

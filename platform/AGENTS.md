@@ -24,6 +24,7 @@ scripts/dev-db.sh npm run db:migrate                     # migrate the dev datab
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
 npm run money:check                                      # sum the ledger, compare it with what accounts hold (MONEY.md); exit 1 on a difference
+npm run load:market                                      # N clients place orders on one market of a scratch database, inline and through a queue (ARCHITECTURE.md, #363)
 ```
 
 ## Sign-up and sign-in
