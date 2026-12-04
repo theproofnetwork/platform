@@ -9,6 +9,7 @@ import { CreatorBanned, ScrollingList } from '@/components/ScrollingList';
 import { Bar, ListSkeleton } from '@/components/Skeleton';
 import { Suspense } from 'react';
 import { homeQuery, mainListFilter, one, PAGE, STATUSES, type HomeQuery, type Status } from '@/server/home-list';
+import { homeTagOptions } from '@/server/home-tags';
 import { TagLink } from '@/components/TagLink';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
@@ -395,9 +396,13 @@ export async function MarketsView({
  * The filter bar of the list (#336): the status and the tag as filters, each a chip once set, and "Order by" with the
  * orders the list has (#28). Its tags are read, so it streams in behind a placeholder of its size. The search words
  * stay in the address (`keep`); the page's own `shown` and cursors don't, so a new filter starts at the first page.
+ *
+ * Once tags are chosen as "and", the Tag list has only the tags that can still be chosen with them, each counted
+ * under the list's own filter (`homeTagOptions`). The options follow the address, which the page reads again on every
+ * click, so a click gets the bar's answer in the same render as the list's.
  */
 async function HomeBar({ h }: { h: HomeQuery }) {
-  const tags = await listTags({ limit: TAGS_ALL });
+  const tagChoices = await homeTagOptions(h, TAGS_ALL);
   const fields: FilterField[] = [
     {
       kind: 'choice',
@@ -417,11 +422,9 @@ async function HomeBar({ h }: { h: HomeQuery }) {
       values: h.tags,
       // Several tags are "and" until the viewer asks for any of them.
       combine: { value: h.match, key: 'match' },
-      options: [
-        // A tag that isn't among those listed (an old link) stays chosen, so the bar never hides what it filters by.
-        ...h.tags.filter((c) => !tags.some((t) => t.tag === c)).map((c) => ({ value: c, label: c })),
-        ...tags.map((t) => ({ value: t.tag, label: t.tag, hint: String(t.problems) })),
-      ],
+      // With tags chosen as "and" the options and counts are under the filter, so they follow every click (#336).
+      refines: true,
+      options: tagChoices,
     },
   ];
   const suggested = suggestedTags(tags);
