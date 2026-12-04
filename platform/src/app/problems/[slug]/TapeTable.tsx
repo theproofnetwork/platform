@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import type { FillJson } from '@/components/market-types';
+import { yesOf, type FillJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Badge, EmptyState, Table, TableBody, TableCaption, Td, Th } from '@/components/ui';
 import { ago, clock, CURRENCY, day, money, pct, shares } from '@/lib/format';
@@ -60,7 +60,8 @@ export function TapeTable({
               The last {fills.length} {fills.length === 1 ? 'fill' : 'fills'}, newest first.
             </>
           )}{' '}
-          {CURRENCY} is what the fill cost, or paid for a sell. Price is the traded outcome&apos;s, before and after.
+          {CURRENCY} is what the fill cost, or paid for a sell. Price is the YES price, before and after, whichever
+          outcome was traded.
         </TableCaption>
       )}
       <thead>
@@ -71,7 +72,10 @@ export function TapeTable({
           <Th numeric>Shares</Th>
           <Th className="max-sm:hidden">Outcome</Th>
           <Th numeric>{CURRENCY}</Th>
-          <Th numeric>Price</Th>
+          <Th numeric title="The YES price, before and after the trade">
+            <span className="max-sm:hidden">YES price</span>
+            <span className="sm:hidden">YES</span>
+          </Th>
         </tr>
       </thead>
       <TableBody>
@@ -137,8 +141,9 @@ export function TapeTable({
               <Td className={`max-sm:hidden ${OUTCOME[o.outcome].text}`}>{o.outcome.toUpperCase()}</Td>
               <Td numeric>{money(sell ? -BigInt(o.costMicro) : BigInt(o.costMicro))}</Td>
               <Td numeric className="whitespace-nowrap">
-                {/* The price before is left out on phones, for the width. */}
-                <span className="text-muted max-sm:hidden">{pct(o.priceBefore, true)} →</span> {pct(o.priceAfter, true)}
+                {/* The YES price whichever outcome was traded (#384); the one before is left out on phones, for the width. */}
+                <span className="text-muted max-sm:hidden">{pct(yesOf(o, false), true)} →</span>{' '}
+                {pct(yesOf(o, true), true)}
               </Td>
             </tr>
           );
