@@ -1,5 +1,5 @@
 import { levelsOf } from '@/lib/book-levels';
-import { bForCollateral, buildBook, maxLossMicro, orderRoom, reach, type Book } from '@/lib/book';
+import { bForCollateral, buildBook, maxLossMicro, orderRoom, reach, yesPrices, type Book } from '@/lib/book';
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
 import { decodeBook, encodeRecipe } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
@@ -168,4 +168,11 @@ export const book: MarketMaker = {
   },
   poolMicro: (state) => costToMicro(book.valueMicro(state)),
   maxLossMicro,
+
+  // What it bids and asks at its position (the levels either side of it), for the reference price (`lib/reference-price.ts`).
+  // Its depth is its `b`: every level is there until a fade withdraws one.
+  standing(state) {
+    const [yes, no] = sharesOf(state);
+    return { ...yesPrices(bookOf(state), yes - no), depth: state.b };
+  },
 };
