@@ -1,8 +1,19 @@
 import { readFileSync } from 'node:fs';
 import fc from 'fast-check';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { ChangelogEntryView, TEAM_NOTE_LABEL, TEAM_TAG_LABEL } from '@/components/ChangelogEntryView';
 import { atomFeed, entryHtml, xml } from '@/lib/changelog-feed';
-import { isCalendarDate, parseChangelog, parseRoadmap, splitSections, type ChangelogEntry } from '@/lib/changelog';
+import {
+  isCalendarDate,
+  parseChangelog,
+  parseRoadmap,
+  splitSections,
+  splitTeamNotes,
+  TEAM_MARK,
+  type ChangelogEntry,
+} from '@/lib/changelog';
 import { CHANGELOG, ROADMAP } from '@/lib/changelog-source';
 import { REPOSITORY_URL } from '@/lib/links';
 
@@ -36,11 +47,19 @@ describe('reading CHANGELOG.md (#221)', () => {
       '## 2026-11-30 - so is a dash',
       '- oldest',
     ].join('\r\n');
+    const draft = (date: string, title: string | null, body: string) => ({
+      id: date,
+      date,
+      title,
+      body,
+      human: false,
+      parts: [{ human: false, markdown: body }],
+    });
     expect(parseChangelog(text)).toEqual([
-      { id: '2026-12-03', date: '2026-12-03', title: 'Filters and sorting', body: '- newer' },
-      { id: '2026-12-02', date: '2026-12-02', title: 'a colon is fine', body: '- middle' },
-      { id: '2026-12-01', date: '2026-12-01', title: null, body: '- old' },
-      { id: '2026-11-30', date: '2026-11-30', title: 'so is a dash', body: '- oldest' },
+      draft('2026-12-03', 'Filters and sorting', '- newer'),
+      draft('2026-12-02', 'a colon is fine', '- middle'),
+      draft('2026-12-01', null, '- old'),
+      draft('2026-11-30', 'so is a dash', '- oldest'),
     ]);
   });
 
@@ -111,6 +130,105 @@ describe('reading CHANGELOG.md (#221)', () => {
       { title: 'Next', body: '- b\n- c' },
     ]);
   });
+
+  it('F-221-P7: a quote that starts with the mark is a note by the team; the mark is taken off and the rest is kept in order', () => {
+    expect(TEAM_MARK).toBe('**From the team:**');
+    const body = [
+      '- a draft',
+      '',
+      '> **From the team:** one line',
+      '',
+      '- another draft',
+      '> **From the team:** two',
+      '> lines, with *marks*',
+      '>',
+      '> and a second paragraph',
+      'text straight after the quote ends it',
+    ].join('\n');
+    expect(splitTeamNotes(body)).toEqual([
+      { human: false, markdown: '- a draft' },
+      { human: true, markdown: 'one line' },
+      { human: false, markdown: '- another draft' },
+      { human: true, markdown: 'two\nlines, with *marks*\n\nand a second paragraph' },
+      { human: false, markdown: 'text straight after the quote ends it' },
+    ]);
+    // A mark on a line of its own, with the note on the next quoted lines.
+    expect(splitTeamNotes('> **From the team:**\n> The words.\n\n- x')).toEqual([
+      { human: true, markdown: 'The words.' },
+      { human: false, markdown: '- x' },
+    ]);
+    // Two marks in a row are two notes.
+    expect(splitTeamNotes('> **From the team:** a\n> **From the team:** b').map((p) => p.markdown)).toEqual(['a', 'b']);
+    const [entry] = parseChangelog(`## 2026-12-04\n${body}`);
+    expect(entry.human).toBe(true);
+    expect(entry.parts).toHaveLength(5);
+    // The entry keeps its text as written, for the feed and for GitHub.
+    expect(entry.body).toBe(body);
+  });
+
+  it('F-221-P8: it is not a note in a code block, indented as code, a plain quote, a different mark, or inside a list', () => {
+    for (const text of [
+      '```\n> **From the team:** in code\n```',
+      '~~~md\n> **From the team:** in code\n~~~',
+      '    > **From the team:** indented as code',
+      '> a plain quote',
+      '> From the team: not bold',
+      '> **From us:** another mark',
+      '**From the team:** not a quote',
+      '- > **From the team:** in a list item',
+      '> **From the team:**',
+    ]) {
+      expect(splitTeamNotes(text).every((p) => !p.human)).toBe(true);
+      const [entry] = parseChangelog(`## 2026-12-04\n${text}`);
+      expect(entry.human).toBe(false);
+      // Even a mark with nothing after it is shown, as written, rather than the entry coming out empty.
+      expect(entry.parts.map((p) => p.markdown).join('\n')).toContain(text.trim().split('\n')[0].trim());
+    }
+    // A code block ends where its fence does: a note after it is a note.
+    expect(
+      splitTeamNotes('```\n> **From the team:** code\n```\n> **From the team:** real').map((p) => p.human),
+    ).toEqual([false, true]);
+  });
+
+  it('F-221-P9: the roadmap has no notes: a marked quote there is text like any other', () => {
+    expect(parseRoadmap('## Now\n> **From the team:** said by hand\n- a')).toEqual([
+      { title: 'Now', body: '> **From the team:** said by hand\n- a' },
+    ]);
+  });
+
+  /** Lines that include the marks, the fences, quotes and blanks: whatever order, the parts must hold together. */
+  const noteLine = fc.constantFrom(
+    '- a draft',
+    'text',
+    '> **From the team:** a note',
+    '> **From the team:**',
+    '> and on',
+    '>',
+    '',
+    '```',
+    '~~~',
+    '    > **From the team:** indented',
+    '> plain quote',
+  );
+
+  it('F-221-P10: any lines: no part is empty, the entry is human exactly when a part is, no mark is left at the start of a note', () => {
+    fc.assert(
+      fc.property(fc.array(noteLine, { maxLength: 25 }), (written) => {
+        const parts = splitTeamNotes(written.join('\n'));
+        for (const p of parts) {
+          expect(p.markdown.trim()).not.toBe('');
+          if (p.human) expect(p.markdown.startsWith(TEAM_MARK)).toBe(false);
+        }
+        const [entry] = parseChangelog(`## 2026-12-04\n- x\n${written.join('\n')}`);
+        expect(entry.human).toBe(entry.parts.some((p) => p.human));
+        expect(entry.parts.length).toBeGreaterThan(0);
+        // Without a mark outside a code block nothing is a note, and the entry is one part, as written.
+        if (!written.some((l) => l.includes('From the team:'))) {
+          expect(entry.parts).toEqual([{ human: false, markdown: entry.body }]);
+        }
+      }),
+    );
+  });
 });
 
 describe('the changelog and the roadmap of the repository (#221)', () => {
@@ -126,7 +244,18 @@ describe('the changelog and the roadmap of the repository (#221)', () => {
     expect(written).toEqual([...written].sort().reverse());
     for (const e of CHANGELOG) {
       expect(isCalendarDate(e.date)).toBe(true);
-      expect(e.body).toMatch(/^- \S/);
+      // A list, which may have a note by the team above it.
+      expect(e.body).toMatch(/^- \S/m);
+    }
+  });
+
+  it('F-221-F4: the file says how a line by hand is marked, and the roadmap has no mark', () => {
+    expect(changelog).toContain('`> **From the team:**`');
+    expect(file('ROADMAP.md')).not.toContain('From the team');
+    // Every note in the file has words in it, and an entry with one is tagged.
+    for (const e of CHANGELOG) {
+      expect(e.human).toBe(e.parts.some((p) => p.human));
+      for (const p of e.parts) expect(p.markdown.trim()).not.toBe('');
     }
   });
 
@@ -248,6 +377,8 @@ describe('the Atom feed (#221)', () => {
       '&amp;',
       '\n',
       '- ',
+      '\n> **From the team:** ',
+      '\n> ',
     ),
   );
   const anyText = fc.string({ unit, maxLength: 80 });
@@ -326,5 +457,75 @@ describe('the Atom feed (#221)', () => {
     // The configured address (`BETTER_AUTH_URL`, set by the test setup), not the request's.
     expect(body).toContain('<id>http://test.local/changelog</id>');
     expect(body).not.toContain('other.example');
+  });
+
+  it('F-221-A9: a note by the team keeps its label in the feed, as a quote in the entry’s HTML, and the feed stays well formed', () => {
+    const [entry] = parseChangelog('## 2026-12-04 Notes\n\n> **From the team:** Thanks & <welcome>.\n\n- a draft');
+    const feed = atomFeed([entry], ORIGIN);
+    expect(problem(feed)).toBeNull();
+    expect(entryHtml(entry.body)).toBe(
+      '<blockquote><p><strong>From the team:</strong> Thanks &amp; &lt;welcome&gt;.</p></blockquote>\n<ul><li>a draft</li></ul>',
+    );
+    expect(feed).toContain('&lt;blockquote&gt;&lt;p&gt;&lt;strong&gt;From the team:&lt;/strong&gt; Thanks');
+    // An entry with no note has no such label.
+    const [draft] = parseChangelog('## 2026-12-03\n- a draft');
+    expect(atomFeed([draft], ORIGIN)).not.toContain('From the team');
+  });
+});
+
+describe('an entry on the page (#221)', () => {
+  const [byHand] = parseChangelog(
+    '## 2026-12-04 With a note\n\n> **From the team:** Thanks, a **lot**.\n\n- a draft\n- another draft',
+  );
+  const [draftOnly] = parseChangelog('## 2026-12-03 Drafts\n\n- a draft\n- another draft');
+  const html = (entry: ChangelogEntry) => renderToStaticMarkup(createElement(ChangelogEntryView, { entry }));
+
+  it('F-221-R1: a note by the team is in a box with its label and the mark is gone; the drafts are not boxed', () => {
+    const page = html(byHand);
+    expect(page).toContain('<aside');
+    expect(page).toContain(`aria-label="${TEAM_NOTE_LABEL}"`);
+    expect(page).toContain(`${TEAM_NOTE_LABEL}</p>`);
+    // The note's words, in Markdown, inside the box; the mark and the quote are not shown.
+    expect(page).toMatch(/<aside[^>]*>.*Thanks, a <strong>lot<\/strong>\..*<\/aside>/s);
+    expect(page).not.toContain('From the team');
+    expect(page).not.toContain('<blockquote');
+    // The drafts follow it, outside the box.
+    const box = page.slice(page.indexOf('<aside'), page.indexOf('</aside>'));
+    expect(box).not.toContain('a draft');
+    expect(page.slice(page.indexOf('</aside>'))).toContain('<li>a draft</li>');
+    expect(html(draftOnly)).not.toContain('<aside');
+  });
+
+  it('F-221-R2: an entry with a note is tagged beside its date, an entry of drafts only is not', () => {
+    const page = html(byHand);
+    expect(page).toContain(TEAM_TAG_LABEL);
+    expect(page.indexOf('<time')).toBeLessThan(page.indexOf(TEAM_TAG_LABEL));
+    expect(page.indexOf(TEAM_TAG_LABEL)).toBeLessThan(page.indexOf('With a note'));
+    // The tag and the date are in the heading.
+    expect(page).toMatch(/<h2[^>]*>.*<time.*By the team.*With a note.*<\/h2>/s);
+    expect(html(draftOnly)).not.toContain(TEAM_TAG_LABEL);
+    expect(html(draftOnly)).not.toContain(TEAM_NOTE_LABEL);
+  });
+
+  it('F-221-R3: the markup has no fixed width, so it fits a phone: the box and its text wrap, nothing is wider than the page', () => {
+    for (const page of [html(byHand), html(draftOnly)]) {
+      expect(page).not.toMatch(/(?:^|[\s"])(?:min-|max-)?w-(?:\[\d|\d)/);
+      expect(page).not.toMatch(/style="[^"]*(?:width|margin)/);
+      expect(page).not.toMatch(/\b(?:whitespace-pre|overflow-x-visible|absolute|fixed)\b/);
+    }
+    // Wrapping header: the date, the tag and the title can drop to a new line.
+    expect(html(byHand)).toMatch(/<h2 class="[^"]*\bflex-wrap\b/);
+    // The label does not carry the meaning by colour alone: it is words, and the stripe is a second hint.
+    expect(html(byHand)).toContain('border-l-accent');
+  });
+
+  it('F-221-R4: a note and the drafts around it keep their order, and any text in a note is escaped', () => {
+    const [mixed] = parseChangelog(
+      '## 2026-12-04\n- first\n\n> **From the team:** <script>alert(1)</script>\n\n- last',
+    );
+    const page = html(mixed);
+    expect(page.indexOf('<li>first</li>')).toBeLessThan(page.indexOf('<aside'));
+    expect(page.indexOf('</aside>')).toBeLessThan(page.indexOf('<li>last</li>'));
+    expect(page).not.toContain('<script>');
   });
 });

@@ -82,12 +82,16 @@ function render(node: Nodes): string {
 
 const NEVER = '1970-01-01T00:00:00Z';
 
+/** What the feed reads of an entry: `parseChangelog`'s entries, and anything else with these fields. */
+export type FeedEntry = Pick<ChangelogEntry, 'id' | 'date' | 'title' | 'body'>;
+
 /**
  * The feed of `entries`, newest first whatever order they come in, for the site at `origin` (no trailing slash).
  * An entry has its date as `updated` (a changelog says a day, not a minute) and its anchor on the page as its id,
- * so the id is the same whenever the feed is read. An entry whose date does not exist is left out.
+ * so the id is the same whenever the feed is read. An entry whose date does not exist is left out. A note by the team
+ * is a quote that starts with its label, "From the team:", in the entry as it is written, so it keeps its label here.
  */
-export function atomFeed(entries: readonly ChangelogEntry[], origin: string): string {
+export function atomFeed(entries: readonly FeedEntry[], origin: string): string {
   const site = origin.replace(/\/+$/, '');
   const page = `${site}${changelogPath}`;
   const kept = entries

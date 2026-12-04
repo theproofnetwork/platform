@@ -403,11 +403,17 @@ shown as "not verified"; nothing fetches them. Removing an account's links is on
 `/changelog` shows `CHANGELOG.md` (entries, newest first) and, as its `#roadmap` section, `ROADMAP.md`; `/roadmap`
 redirects there, and `/changelog/feed.xml` is the same entries as an Atom feed. Both files sit in `platform/` and are
 imported as text at build time (`import text from '../../CHANGELOG.md?raw'`, `lib/changelog-source.ts`), not read from
-disk: a Worker has no file system. Vite reads `?raw` by itself (the Workers build, Vitest); `next.config.ts` has the
-Turbopack rule for `next dev`. A person writes the wording, so a change to it is a pull request and a deploy, like the
-legal pages; nothing is generated from commits. A section is `## YYYY-MM-DD` and an optional title, then a list
-(`lib/changelog.ts`); a test reads the file and fails on a section the page would leave out. An entry's id is its date,
-counted from the oldest of that day, so a feed reader's ids do not change when an entry is added on top.
+disk: a Worker has no file system. Vite reads `?raw` by itself (the Workers build, Vitest); `next.config.ts` has a rule
+for Turbopack and one for webpack (`next dev --webpack`), which vinext reports as ignored. A person owns the wording, so a change to it is a pull request and a deploy, like the
+legal pages; a draft may be made from the merged pull requests, never published unread. A section is `## YYYY-MM-DD`
+and an optional title, then a list (`lib/changelog.ts`); a test reads the file and fails on a section the page would
+leave out. An entry's id is its date, counted from the oldest of that day, so a feed reader's ids do not change when an
+entry is added on top.
+
+A reader can tell what a person wrote from a draft: a line written by hand is a quote that starts with
+`> **From the team:**`. It is plain Markdown (it reads as a quote on GitHub), taken apart by `splitTeamNotes` outside
+code blocks, shown in a labelled box, and its entry is tagged "By the team" beside the date. The feed keeps the words, in
+the entry's HTML. The roadmap has no marker: all of it is by hand.
 
 ## Currency and ledger
 

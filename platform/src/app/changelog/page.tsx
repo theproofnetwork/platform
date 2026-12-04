@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
+import { ChangelogEntryView, LIST } from '@/components/ChangelogEntryView';
 import { Markdown } from '@/components/Markdown';
 import { ProsePage } from '@/components/Prose';
 import { BoxHeading, EmptyState, SectionHeading } from '@/components/ui';
 import { CHANGELOG, ROADMAP } from '@/lib/changelog-source';
-import { day } from '@/lib/format';
 import { changelogFeedPath, changelogPath } from '@/lib/nav';
 
 export const metadata: Metadata = {
@@ -12,13 +12,11 @@ export const metadata: Metadata = {
   alternates: { canonical: changelogPath, types: { 'application/atom+xml': changelogFeedPath } },
 };
 
-/** The text of a list, set a little looser than a comment: this page is read through, not skimmed. */
-const LIST = 'text-[15px] leading-relaxed [&_li]:my-1';
-
 /**
  * What changed on the site and what comes next (#221). The entries are `CHANGELOG.md` and the roadmap is
  * `ROADMAP.md`, both in the repository and read into the build (`lib/changelog-source.ts`): a pull request that
- * changes what people see adds a line, and a person edits the wording. The same entries are the Atom feed.
+ * changes what people see adds a line, and a person edits the wording. The lines a person wrote by hand are boxed
+ * (`ChangelogEntryView`); the rest are drafts from the merged pull requests. The same entries are the Atom feed.
  */
 export default function ChangelogPage() {
   return (
@@ -38,17 +36,12 @@ export default function ChangelogPage() {
         </>
       }
     >
+      <p className="mt-2 text-[13px] leading-relaxed text-subtle">
+        A boxed line is written by the team. The other lines are drafted from the merged pull requests.
+      </p>
       {CHANGELOG.length === 0 && <EmptyState>Nothing is written down yet.</EmptyState>}
       {CHANGELOG.map((entry) => (
-        <article key={entry.id} id={entry.id} className="mt-7 scroll-mt-4 border-t border-rule pt-5">
-          <h2 className="flex flex-wrap items-baseline gap-x-3">
-            <a href={`#${entry.id}`} className="font-sans text-[13px] whitespace-nowrap text-muted hover:text-ink">
-              <time dateTime={entry.date}>{day(entry.date)}</time>
-            </a>
-            {entry.title && <span className="font-serif text-lg leading-snug font-normal">{entry.title}</span>}
-          </h2>
-          <Markdown className={`mt-2 ${LIST}`}>{entry.body}</Markdown>
-        </article>
+        <ChangelogEntryView key={entry.id} entry={entry} />
       ))}
 
       <section id="roadmap" className="mt-12 scroll-mt-4 border-t border-rule pt-5">
