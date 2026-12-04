@@ -56,6 +56,7 @@ import { costBasis, withRedeems } from '@/lib/cost-basis';
 import { microToFloat } from '@/lib/money';
 import type { ReferenceJson } from '@/lib/reference-price';
 import { tradeFeeMicro } from '@/lib/fee';
+import { makerState } from './book-fade';
 import { getMaker, type MarketMaker, type MakerState } from './makers';
 import { getTradeFeeBps } from './settings';
 import { makerHasBook, presentLimitOrder } from './limit-orders';
@@ -367,6 +368,7 @@ function presentMarket(
     collateralMicro: m.collateralMicro,
     gifted: m.collateralSponsorId !== null,
     creatorFeeShareBps: m.creatorFeeShareBps,
+    ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',

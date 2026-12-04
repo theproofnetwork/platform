@@ -14,6 +14,16 @@ import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHand
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import * as limitOrders from '../limit-orders';
+import {
+  FADE_ALLOWED,
+  acceptableRule,
+  getFadeSettings,
+  listBookFade,
+  readBookFade,
+  ruleFromApi,
+  setFadeSettings,
+  setMarketFade,
+} from '../book-fade';
 import { getSettings, updateSettings } from '../settings';
 import {
   getComment,
@@ -1298,6 +1308,46 @@ export const patchAdminSettings = route(async (req) => {
   const principal = await requireAuth(req, 'admin');
   const body = await parseBody(req, S.AdminSettingsRequest);
   return respond(S.AdminSettings, await updateSettings(body, principal.account), { principal });
+});
+
+// -- the book's reversible fade (issue #219) -------------------------------------
+
+async function presentBookFade() {
+  const list = await listBookFade();
+  return { mode: list.mode, rule: list.rule, allowed: FADE_ALLOWED, items: list.items };
+}
+
+export const getAdminBookFade = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AdminBookFade, await presentBookFade(), { principal });
+});
+
+export const patchAdminBookFade = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  const body = await parseBody(req, S.BookFadeSettingsRequest);
+  if (body.rule && !acceptableRule(ruleFromApi(body.rule), (await getFadeSettings()).rule)) {
+    throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
+  }
+  await setFadeSettings({ mode: body.mode, rule: body.rule }, principal.account);
+  return respond(S.AdminBookFade, await presentBookFade(), { principal });
+});
+
+export const getAdminBookFadeMarket = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
+});
+
+export const patchAdminBookFadeMarket = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.BookFadeMarketRequest);
+  const rule = body.rule === undefined ? undefined : body.rule === null ? null : ruleFromApi(body.rule);
+  if (rule && !acceptableRule(rule, (await getFadeSettings()).rule)) {
+    throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
+  }
+  await setMarketFade(market.id, { mode: body.mode, rule }, principal.account);
+  return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
 });
 
 export const postInviteRevoke = route(async (req, params) => {

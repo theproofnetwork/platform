@@ -16,6 +16,7 @@ import { STATS_PERIODS } from '@/lib/site-stats';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { CREATOR_FEE_SHARE_BPS, TRADE_FEE_BPS } from '@/lib/fee';
+import { FADE_RULE_LIMITS } from '@/lib/book-fade';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
 import { isBlankLink, LINK_KINDS, LINK_SITES, parseProfileLink, type LinkKind } from '@/lib/profile-links';
@@ -530,6 +531,13 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
+    makerState: z
+      .lazy(() => MakerState)
+      .optional()
+      .meta({
+        description:
+          'Added 2026-12-04 (issue #219). Only on a market with a book (`maker: book`): whether the maker offers all its levels, has taken some back where real orders give depth, or has re-anchored.',
+      }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
     reference: MarketReference.nullable().optional().meta({
       description:
@@ -2464,3 +2472,266 @@ export const AdminSettings = z
   })
   .meta({ id: 'AdminSettings' });
 
+// -- the book's reversible fade (issue #219) -----------------------------------
+
+const FadeMode = z.enum(['off', 'auto']);
+const HOLD_SECONDS = { min: FADE_RULE_LIMITS.holdMs.min / 1000, max: FADE_RULE_LIMITS.holdMs.max / 1000 };
+
+export const BookFadeRule = z
+  .object({
+    bandTicks: z
+      .number()
+      .int()
+      .meta({
+        description: `How far from the reference price a level's neighbourhood reaches, in whole percent. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 10 by default.`,
+      }),
+    outPct: z
+      .number()
+      .int()
+      .meta({
+        description: `A level fades out when the real depth next to it is at least this percent of its size. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
+      }),
+    inPct: z
+      .number()
+      .int()
+      .meta({
+        description: `A faded level comes back when the real depth next to it is below this percent of its size: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
+      }),
+    holdSeconds: z
+      .number()
+      .int()
+      .meta({
+        description: `How long the real depth has to have rested next to a level before it fades. ${HOLD_SECONDS.min} to ${HOLD_SECONDS.max}; 43200 (12 hours) by default.`,
+      }),
+  })
+  .meta({
+    id: 'BookFadeRule',
+    description: 'The numbers of the fade rule an admin can set (specs/market-maker.md 7.1).',
+  });
+
+const BookFadeRulePatch = z
+  .object({
+    bandTicks: z.number().int().min(FADE_RULE_LIMITS.bandTicks.min).max(FADE_RULE_LIMITS.bandTicks.max).optional(),
+    outPct: z.number().int().min(FADE_RULE_LIMITS.outPct.min).max(FADE_RULE_LIMITS.outPct.max).optional(),
+    inPct: z.number().int().min(FADE_RULE_LIMITS.inPct.min).max(FADE_RULE_LIMITS.inPct.max).optional(),
+    holdSeconds: z.number().int().min(HOLD_SECONDS.min).max(HOLD_SECONDS.max).optional(),
+  })
+  .strict();
+
+export const BookFadeSettingsRequest = z
+  .object({
+    mode: FadeMode.optional().meta({
+      description:
+        'auto (the default): the maker’s unfilled levels fade out where real orders give depth, and come back when it goes. off: the kill switch. Nothing fades, and every level that has faded comes back at the state it left, at once.',
+    }),
+    rule: BookFadeRulePatch.optional().meta({
+      description: 'Any of the rule’s numbers; the ones left out stay. `inPct` must end below `outPct`.',
+    }),
+  })
+  .strict()
+  .refine((v) => v.mode !== undefined || v.rule !== undefined, { message: 'give a mode or a rule' })
+  .meta({ id: 'BookFadeSettingsRequest' });
+
+export const BookFadeMarketRequest = z
+  .object({
+    mode: FadeMode.nullable().optional().meta({
+      description: 'This market’s own mode, which wins over the setting; null goes back to the setting.',
+    }),
+    rule: BookFadeRulePatch.nullable().optional().meta({
+      description:
+        'This market’s own numbers (the ones given replace the setting’s for this market); null goes back to the setting’s.',
+    }),
+  })
+  .strict()
+  .refine((v) => v.mode !== undefined || v.rule !== undefined, { message: 'give a mode or a rule' })
+  .meta({ id: 'BookFadeMarketRequest' });
+
+const BookFadeState = z.enum(['whole', 'faded', 'layered']).meta({
+  description:
+    'whole: no level has faded. faded: some are out, kept on a shelf with the state they had. layered: a return would have cost too much at the old state, so the maker re-anchored at today’s price in a new layer.',
+});
+
+export const BookFadeLayer = z
+  .object({
+    id: z.number().int(),
+    anchorTicks: z
+      .number()
+      .int()
+      .meta({ description: 'The YES price in whole percent the layer was opened at; 50 for the opening book.' }),
+    b: z.number().meta({ description: 'The layer’s size parameter, in micro-units.' }),
+    positionMicro: Micro.meta({ description: 'The net YES shares the layer has sold (negative: NO).' }),
+    posted: z
+      .object({ up: z.number().int(), down: z.number().int() })
+      .meta({ description: 'Levels posted now: asks (up) and bids (down).' }),
+    faded: z.object({ up: z.number().int(), down: z.number().int() }).meta({ description: 'Levels on the shelf.' }),
+    reserveMicro: Micro.meta({ description: 'The worst loss of the layer’s posted levels.' }),
+  })
+  .meta({ id: 'BookFadeLayer' });
+
+export const BookFadePending = z
+  .object({
+    layer: z.number().int(),
+    side: z.enum(['ask', 'bid']),
+    lowTicks: z.number(),
+    highTicks: z.number(),
+    sizeMicro: Micro,
+    since: z
+      .number()
+      .meta({ description: 'When real depth was first seen next to the level, in milliseconds since the epoch.' }),
+    dueAt: z.number().meta({ description: 'When the level fades if the depth is still there: `since` plus the hold.' }),
+  })
+  .meta({ id: 'BookFadePending', description: 'A level whose fade is waiting out the hold.' });
+
+export const BookFadeLevel = z
+  .object({
+    layer: z.number().int(),
+    side: z.enum(['up', 'down']),
+    priceTicks: z.number().meta({ description: 'The YES price in percent at the middle of the level.' }),
+    sizeMicro: Micro,
+    status: z.enum(['open', 'partial', 'filled', 'faded']),
+  })
+  .meta({ id: 'BookFadeLevel' });
+
+export const BookFadeEvent = z
+  .object({
+    seq: z.number().int(),
+    at: Timestamp,
+    kind: z.enum(['out', 'in', 'reanchor', 'retire', 'restore']).meta({
+      description:
+        'out: levels faded. in: levels came back. reanchor: a new layer opened at today’s price. retire: levels that could not come back were dropped for good. restore: the kill switch brought everything back.',
+    }),
+    orderCount: z
+      .number()
+      .int()
+      .meta({ description: 'The market’s order count when it happened: the order whose transaction it was in.' }),
+    referenceTicks: z.number().nullable(),
+    levels: z.number().int().meta({ description: 'How many levels moved.' }),
+    layer: z
+      .object({ id: z.number().int(), anchorTicks: z.number().int(), b: z.number(), reserveMicro: Micro })
+      .nullable()
+      .meta({ description: 'For a re-anchor: the new layer.' }),
+    staleCostMicro: Micro.nullable().meta({
+      description: 'What the return at the old state would have cost, when it was weighed.',
+    }),
+    reserveBeforeMicro: Micro,
+    reserveAfterMicro: Micro,
+  })
+  .meta({ id: 'BookFadeEvent' });
+
+export const AdminBookFadeMarket = z
+  .object({
+    marketId: Id,
+    slug: z.string(),
+    applies: z
+      .boolean()
+      .meta({
+        description: 'Whether the market has a book at all. False for an LMSR market, and the rest is then empty.',
+      }),
+    maker: z.string(),
+    status: z.string(),
+    mode: FadeMode.meta({ description: 'What is in force: the market’s own mode, else the setting.' }),
+    modeSource: z.enum(['setting', 'market']),
+    setting: FadeMode,
+    override: z
+      .object({ mode: FadeMode.nullable(), rule: BookFadeRule.nullable() })
+      .meta({ description: 'What an admin set for this market alone.' }),
+    rule: BookFadeRule.meta({ description: 'The rule in force.' }),
+    state: BookFadeState,
+    referenceTicks: z.number().nullable().meta({
+      description:
+        'The middle of the best bid and ask in percent (real orders and the maker’s), which the band is centred on.',
+    }),
+    bandLowTicks: z.number().nullable(),
+    bandHighTicks: z.number().nullable(),
+    depth: z
+      .object({
+        bStarMicro: z.number().meta({ description: 'The depth the market is meant to have: its `b`.' }),
+        realBidBMicro: z.number(),
+        realAskBMicro: z.number(),
+        realBMicro: z
+          .number()
+          .meta({ description: '`b_real`: the real depth in the band, as a `b` (the smaller side).' }),
+        makerBMicro: z
+          .number()
+          .meta({ description: '`b_maker = max(0, b* − b_real)`: what the maker still supplies.' }),
+      })
+      .meta({ description: 'The depths of 7.1, in micro-units.' }),
+    money: z
+      .object({
+        budgetMicro: Micro.meta({ description: 'What the maker may lose in all: its collateral.' }),
+        exposureMicro: Micro.meta({ description: 'The loss the maker carries now from what it has sold.' }),
+        postedReserveMicro: Micro.meta({ description: 'The reserve its posted levels hold back on top.' }),
+        reserveMicro: Micro.meta({
+          description: 'The worst loss of everything held and posted: never above the budget.',
+        }),
+        headroomMicro: Micro.meta({ description: 'The budget less that.' }),
+      })
+      .meta({ description: 'Exposure plus posted reserve against the budget.' }),
+    thresholds: z.object({
+      outPct: z.number().int(),
+      inPct: z.number().int(),
+      holdSeconds: z.number().int(),
+      staleCostMaxPct: z.number().int().meta({
+        description:
+          'A return at the old state is allowed when it costs up to this percent of the free reserve; else the maker re-anchors.',
+      }),
+      minDepthPct: z.number().int().meta({ description: 'A new layer needs this percent of `b` at least.' }),
+      maxLayers: z.number().int(),
+    }),
+    layers: z.array(BookFadeLayer),
+    pending: z.array(BookFadePending),
+    levels: z
+      .array(BookFadeLevel)
+      .meta({ description: 'Every level of every layer, as the book offers it or has faded it.' }),
+    events: z.array(BookFadeEvent).meta({ description: 'The last 20, oldest first.' }),
+  })
+  .meta({ id: 'AdminBookFadeMarket' });
+
+export const AdminBookFadeItem = z
+  .object({
+    marketId: Id,
+    slug: z.string(),
+    status: z.string(),
+    state: BookFadeState,
+    mode: FadeMode,
+    modeSource: z.enum(['setting', 'market']),
+    layers: z.number().int(),
+    fadedLevels: z.number().int(),
+    reserveMicro: Micro,
+    headroomMicro: Micro,
+    events: z.number().int().meta({ description: 'How many fade events the market has had.' }),
+  })
+  .meta({ id: 'AdminBookFadeItem' });
+
+export const AdminBookFade = z
+  .object({
+    mode: FadeMode,
+    rule: BookFadeRule,
+    allowed: z
+      .object({
+        bandTicks: BpsRange,
+        outPct: BpsRange,
+        inPct: BpsRange,
+        holdSeconds: BpsRange,
+      })
+      .meta({ description: 'What each number of the rule may be set to.' }),
+    items: z
+      .array(AdminBookFadeItem)
+      .meta({ description: 'Book markets that have faded, the ones with the most events first; at most 200.' }),
+  })
+  .meta({ id: 'AdminBookFade' });
+
+export const MakerState = z
+  .object({
+    state: BookFadeState,
+    since: TimestampOrNull.meta({ description: 'When the state last changed; null while it never has.' }),
+    reason: z.enum(['real_depth', 'reanchored']).nullable().meta({
+      description:
+        'real_depth: levels are taken back while real orders give the depth. reanchored: a return would have cost too much at the old state, so the maker re-opened at today’s price.',
+    }),
+  })
+  .meta({
+    id: 'MakerState',
+    description:
+      'Whether a book market’s maker offers all its levels. A taken-back level shows on the public book as a level with nothing from the maker.',
+  });

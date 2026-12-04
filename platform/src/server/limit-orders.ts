@@ -29,6 +29,7 @@ import { pairsIn, redeemedBy, redeemPays, type Held } from '@/lib/redeem';
 import { realLevelsOfBook } from '@/lib/reference-price';
 import { EngineError } from './errors';
 import * as events from './events';
+import { depthSource, fadeMarket, runFade } from './book-fade';
 import { currentReference, marketColumns, orderColumns, referenceAfter, setDepthSource, tradeYes } from './reference';
 import {
   heldOf,
@@ -743,6 +744,16 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       if (fill) fill = { ...fill, balanceAfterMicro: left };
     }
   }
+  // The reversible fade of the book (#219, 7.1, `book-fade.ts`), once the real depth is what it is now: the rule runs on it
+  // under this market's lock, and the maker's stored state is written if the rule moved a level or an order moved a layer.
+  {
+    const faded = await runFade(tx, market, afterState, market.orderCount + (crossed ? 1 : 0));
+    const nextParams = faded ?? afterState.params ?? null;
+    if (nextParams !== (market.makerParams ?? null)) {
+      await tx.update(markets).set({ makerParams: nextParams }).where(eq(markets.id, market.id));
+    }
+    afterState = { ...afterState, params: nextParams };
+  }
   // The reference price the pages read (`reference.ts`), once the depth is what it is now: after a fill, stored with its
   // row and on the market; after a rest that crossed nothing, on the market alone.
   if (mineId !== null) {
@@ -768,6 +779,13 @@ async function storeCurrentReference(tx: Executor, marketId: string): Promise<vo
 
 // The reference price reads the real depth of a book market from here: one line, where the book is defined.
 setDepthSource(async (ex, id) => realLevelsOfBook(await depthByLevel(ex, id)));
+// So does the fade of the book: the real resting size at each whole percent, the others' orders (a sum, no account on it).
+depthSource.read = async (ex, id) => {
+  const view = await depthByLevel(ex, id);
+  const sizes = (levels: BookLevelView[]) =>
+    new Map(levels.filter((l) => l.othersMicro > 0n).map((l) => [l.level, l.othersMicro] as const));
+  return { ask: sizes(view.asks), bid: sizes(view.bids) };
+};
 
 /** `size` micro-shares of `outcome`, signed, as a change of what an account holds. */
 function shareOf(outcome: Outcome, size: bigint): Held {
@@ -807,6 +825,8 @@ export async function cancelLimitOrder(
       .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
       .where(eq(restingOrders.id, orderId))
       .returning();
+    // The fade runs on the book without this order, then the reference price is read from what is left.
+    await fadeMarket(market.id, {}, tx);
     await storeCurrentReference(tx, market.id);
     return presentLimitOrder(closed);
   });

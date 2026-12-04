@@ -2317,117 +2317,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.maker_shadow_fills": {
-      "name": "maker_shadow_fills",
-      "schema": "",
-      "columns": {
-        "order_id": {
-          "name": "order_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seq": {
-          "name": "seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position_micro": {
-          "name": "position_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lmsr_cost_micro": {
-          "name": "lmsr_cost_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "book_cost_micro": {
-          "name": "book_cost_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "book_hash": {
-          "name": "book_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "maker_shadow_fills_market_seq_key": {
-          "name": "maker_shadow_fills_market_seq_key",
-          "columns": [
-            {
-              "expression": "market_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "maker_shadow_fills_order_id_orders_id_fk": {
-          "name": "maker_shadow_fills_order_id_orders_id_fk",
-          "tableFrom": "maker_shadow_fills",
-          "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "maker_shadow_fills_market_id_markets_id_fk": {
-          "name": "maker_shadow_fills_market_id_markets_id_fk",
-          "tableFrom": "maker_shadow_fills",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.market_admin_events": {
       "name": "market_admin_events",
       "schema": "",
@@ -3557,6 +3446,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "resting_order_id": {
+          "name": "resting_order_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "reference_price": {
           "name": "reference_price",
           "type": "double precision",
@@ -3720,6 +3615,19 @@
             "id"
           ],
           "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "orders_resting_order_id_resting_orders_id_fk": {
+          "name": "orders_resting_order_id_resting_orders_id_fk",
+          "tableFrom": "orders",
+          "tableTo": "resting_orders",
+          "columnsFrom": [
+            "resting_order_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -4437,6 +4345,297 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.resting_orders": {
+      "name": "resting_orders",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "market_id": {
+          "name": "market_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "side": {
+          "name": "side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "limit_ticks": {
+          "name": "limit_ticks",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_micro": {
+          "name": "size_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "remaining_micro": {
+          "name": "remaining_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "escrow_micro": {
+          "name": "escrow_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "closed_for": {
+          "name": "closed_for",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "seq": {
+          "name": "seq",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "resting_orders_seq_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "via": {
+          "name": "via",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "resting_orders_open_market_idx": {
+          "name": "resting_orders_open_market_idx",
+          "columns": [
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"resting_orders\".\"status\" = 'open'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "resting_orders_open_account_idx": {
+          "name": "resting_orders_open_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "market_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"resting_orders\".\"status\" = 'open'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "resting_orders_account_created_idx": {
+          "name": "resting_orders_account_created_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "resting_orders_seq_key": {
+          "name": "resting_orders_seq_key",
+          "columns": [
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "resting_orders_account_idempotency_key": {
+          "name": "resting_orders_account_idempotency_key",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "idempotency_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "idempotency_key is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "resting_orders_market_id_markets_id_fk": {
+          "name": "resting_orders_market_id_markets_id_fk",
+          "tableFrom": "resting_orders",
+          "tableTo": "markets",
+          "columnsFrom": [
+            "market_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "resting_orders_account_id_accounts_id_fk": {
+          "name": "resting_orders_account_id_accounts_id_fk",
+          "tableFrom": "resting_orders",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "resting_orders_outcome": {
+          "name": "resting_orders_outcome",
+          "value": "\"resting_orders\".\"outcome\" in ('yes', 'no')"
+        },
+        "resting_orders_side": {
+          "name": "resting_orders_side",
+          "value": "\"resting_orders\".\"side\" in ('buy', 'sell')"
+        },
+        "resting_orders_status": {
+          "name": "resting_orders_status",
+          "value": "\"resting_orders\".\"status\" in ('open', 'filled', 'cancelled')"
+        },
+        "resting_orders_limit": {
+          "name": "resting_orders_limit",
+          "value": "\"resting_orders\".\"limit_ticks\" between 1 and 99"
+        },
+        "resting_orders_size": {
+          "name": "resting_orders_size",
+          "value": "\"resting_orders\".\"size_micro\" > 0 and \"resting_orders\".\"remaining_micro\" between 0 and \"resting_orders\".\"size_micro\""
+        },
+        "resting_orders_filled": {
+          "name": "resting_orders_filled",
+          "value": "(\"resting_orders\".\"status\" = 'filled') = (\"resting_orders\".\"remaining_micro\" = 0) or \"resting_orders\".\"status\" = 'cancelled'"
+        },
+        "resting_orders_closed": {
+          "name": "resting_orders_closed",
+          "value": "(\"resting_orders\".\"status\" = 'open') = (\"resting_orders\".\"closed_at\" is null)"
+        },
+        "resting_orders_closed_for": {
+          "name": "resting_orders_closed_for",
+          "value": "(\"resting_orders\".\"status\" = 'cancelled') = (\"resting_orders\".\"closed_for\" is not null)"
+        },
+        "resting_orders_escrow": {
+          "name": "resting_orders_escrow",
+          "value": "\"resting_orders\".\"escrow_micro\" = case when \"resting_orders\".\"status\" = 'open' and \"resting_orders\".\"side\" = 'buy' then (\"resting_orders\".\"limit_ticks\" * \"resting_orders\".\"remaining_micro\" + 99) / 100 else 0 end"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.search_dirty": {
@@ -7756,7 +7955,8 @@
         "refund",
         "transfer",
         "redeem",
-        "fee"
+        "fee",
+        "escrow"
       ]
     },
     "public.market_status": {
