@@ -5,6 +5,7 @@ import type { MarketJson } from '@/components/market-types';
 import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
+import { makerUi } from '@/lib/maker-ui';
 import { problemSourcePath } from '@/lib/source-view';
 import { TitleText } from '@/components/TitleText';
 import { plainTitle } from '@/lib/title-math';
@@ -36,6 +37,8 @@ export function ContractBody({ market }: { market: MarketJson }) {
   const { challenge, verifier } = market;
   const git = challenge.locator.git;
   const vgit = verifier.locator.git;
+  // The size parameter is the market maker's (issue #408): a type with none has no such row.
+  const { sizeLabel } = makerUi(market.maker);
   return (
     <div className="space-y-5">
       <Section title="Terms">
@@ -58,9 +61,11 @@ export function ContractBody({ market }: { market: MarketJson }) {
             <Mono>{utc(market.createdAt)}</Mono>
           </Row>
           <Row label="Collateral">{money(market.collateralMicro)}</Row>
-          <Row label="Liquidity b">
-            <Mono>{market.b}</Mono>
-          </Row>
+          {sizeLabel && (
+            <Row label={`${sizeLabel[0].toUpperCase()}${sizeLabel.slice(1)}`}>
+              <Mono>{market.b}</Mono>
+            </Row>
+          )}
         </Rows>
       </Section>
 

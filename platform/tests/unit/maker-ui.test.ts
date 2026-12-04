@@ -2,7 +2,9 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MarketJson, QuoteJson } from '@/components/market-types';
-import { LMSR_UI, makerUi, makerUiTypes, registerMakerUi, unregisterMakerUi, type MakerUi } from '@/lib/maker-ui';
+import { LMSR_UI } from '@/lib/lmsr-ui';
+import { makerUi, makerUiTypes, registerMakerUi, unregisterMakerUi, type MakerUi } from '@/lib/maker-ui';
+import { NO_DEPTH, UNPRICED } from '@/lib/price-curve';
 import { getMaker, makerTypes, registerMaker, unregisterMaker } from '@/server/makers';
 import { lmsr } from '@/server/makers/lmsr';
 
@@ -35,6 +37,9 @@ const FAKE_UI: MakerUi = {
   collateralNote: 'FAKE-NOTE: the collateral backs the book.',
   collateralDepth: false,
   sharesForStake: () => 7n,
+  curve: () => UNPRICED,
+  weight: () => 1,
+  depthModel: NO_DEPTH,
 };
 
 afterEach(() => {

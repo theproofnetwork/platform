@@ -1,16 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import {
-  betToPrice,
-  expectedGain,
-  expectedShiftDays,
-  forecast,
-  incoherent,
-  isotonic,
-  logit,
-  priceAfterSpend,
-} from '@/lib/forecast';
+import { expectedShiftDays, forecast, incoherent, isotonic } from '@/lib/forecast';
 import { costToTrade, prices } from '@/lib/lmsr';
+import { betToPrice, expectedGain, logit, priceAfterSpend } from '@/lib/lmsr-curve';
 
 const DAY = 86_400_000;
 

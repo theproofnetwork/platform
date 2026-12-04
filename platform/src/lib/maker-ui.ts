@@ -1,9 +1,14 @@
-import { sharesForCost } from '@/lib/lmsr';
+import { LMSR_UI } from '@/lib/lmsr-ui';
+import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
 
 /**
  * What a page shows for a market, by the type of its market maker (issue #408). Pure and client-safe: the market page,
  * the trade box and the create page read a market's `maker` and ask `makerUi(type)` which blocks to show, so a new
  * type changes what they show by adding a descriptor here, not by an `if` in each page.
+ *
+ * The same goes for what a page computes: where a trade takes the price (the trading widget's staged trades), how much
+ * a price counts in a problem's forecast, and what the collateral means for trading. Each is a field of the descriptor,
+ * so no page imports a maker's maths. A test lists the files that may import the LMSR's.
  *
  * The server's maker (`server/makers/`) carries the same descriptor, and a test checks that each registered type has
  * one here, because a page that doesn't know a type shows no block of its own.
@@ -30,30 +35,19 @@ export interface MakerUi {
    * page cannot estimate it: the box then offers no trade.
    */
   sharesForStake(board: readonly { sharesMicro: string }[], index: number, stakeMicro: bigint, b: number): bigint;
+  /**
+   * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
+   * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
+   */
+  curve(b: number): PriceCurve;
+  /**
+   * How much a price in a market of size `b` counts when a problem's markets are fitted together (`lib/forecast.ts`):
+   * deeper, heavier. Only the ratios between one problem's markets count, so any unit will do; `1` for all is "equal".
+   */
+  weight(b: number): number;
+  /** What the collateral means for trading: the Depth block and the create page's slider (see `depth` and `collateralDepth`). */
+  depthModel: DepthModel;
 }
-
-/** The LMSR: one curve prices every order; its depth is the collateral (`b = collateral / ln 2`). */
-export const LMSR_UI: MakerUi = {
-  label: 'Automated market maker (LMSR)',
-  how: 'One curve prices every trade: the more a trade moves the odds, the more it costs. Its depth follows from the creator’s collateral.',
-  sizeLabel: 'liquidity b',
-  depth: true,
-  priceImpact: true,
-  collateralNote:
-    'The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes back to you.',
-  collateralDepth: true,
-  sharesForStake: (board, index, stakeMicro, b) =>
-    BigInt(
-      Math.floor(
-        sharesForCost(
-          board.map((o) => Number(o.sharesMicro)),
-          index,
-          Number(stakeMicro),
-          b,
-        ),
-      ),
-    ),
-};
 
 /** What a page shows for a type it does not know (a newer server than the page): nothing of its own, and no trade. */
 const UNKNOWN_UI: MakerUi = {
@@ -66,6 +60,9 @@ const UNKNOWN_UI: MakerUi = {
     'The collateral is the market maker’s most it can lose. What it has left when the market resolves comes back to you.',
   collateralDepth: false,
   sharesForStake: () => 0n,
+  curve: () => UNPRICED,
+  weight: () => 1,
+  depthModel: NO_DEPTH,
 };
 
 const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
@@ -73,6 +70,16 @@ const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
 /** The descriptor of a maker type. A type nobody described shows no block of its own. */
 export function makerUi(type: string): MakerUi {
   return TYPES.get(type) ?? { ...UNKNOWN_UI, label: type };
+}
+
+/** The price curve of a market, by its maker type and size: what its trades are staged with. */
+export function curveOf(market: { maker: string; b: number }): PriceCurve {
+  return makerUi(market.maker).curve(market.b);
+}
+
+/** What a market's price counts for in its problem's forecast, by its maker type and size. */
+export function weightOf(market: { maker: string; b: number }): number {
+  return makerUi(market.maker).weight(market.b);
 }
 
 /** Adds a type: where a new maker's descriptor is registered (and, in a test, a fake one). */

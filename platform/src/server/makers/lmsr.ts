@@ -1,4 +1,4 @@
-import { LMSR_UI } from '@/lib/maker-ui';
+import { LMSR_UI } from '@/lib/lmsr-ui';
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { costToMicro, microToFloat } from '@/lib/money';
 import type { MakerState, MarketMaker } from './types';

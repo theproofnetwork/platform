@@ -3,7 +3,7 @@ import { Tip } from '@/components/ui';
 import { cn } from '@/components/ui/cn';
 import { money } from '@/lib/format';
 import { makerUi } from '@/lib/maker-ui';
-import { oddsText, pointsPerShare, pointsText, priceAfterBuy, SAMPLE_BUY_UNITS } from '@/lib/market-depth';
+import { oddsText, pointsText, SAMPLE_BUY_UNITS } from '@/lib/market-depth';
 
 /** The market's YES price now. */
 function yesNow(m: MarketJson): number {
@@ -16,15 +16,15 @@ function trades(m: MarketJson): boolean {
 }
 
 /**
- * What the hover says: the collateral is the market maker's most possible loss, how it fixes `b`, how far one share
- * and a small buy move the odds from where they are now, and that a larger collateral is a deeper market.
+ * What the hover says: what the collateral is for the market’s maker (`DepthModel.about`: for the LMSR its most
+ * possible loss, and how that fixes `b`), and how far a small buy moves the odds from where they are now.
  */
 export function depthHint(m: MarketJson): string {
-  const b = Math.round(m.b / 1_000_000);
-  const base = `The market maker’s collateral: the most it can lose, b · ln 2, with b = ${b}. A larger one is a deeper market, and the odds move less per trade.`;
+  const model = makerUi(m.maker).depthModel;
+  const base = model.about(m.b);
   if (!trades(m)) return base;
   const p = yesNow(m);
-  const buy = priceAfterBuy(m.collateralMicro, SAMPLE_BUY_UNITS, p);
+  const buy = model.priceAfterBuy(m.collateralMicro, SAMPLE_BUY_UNITS, p);
   return `${base} From ${oddsText(p)}, a buy of ${money(BigInt(SAMPLE_BUY_UNITS) * 1_000_000n, 0)} on Yes takes them to ${oddsText(buy)}.`;
 }
 
@@ -35,8 +35,9 @@ export function depthHint(m: MarketJson): string {
  */
 export function Depth({ market, several, className }: { market: MarketJson; several: boolean; className?: string }) {
   // Only for a maker that has a depth to show (issue #408): another type brings its own block.
-  if (!makerUi(market.maker).depth) return null;
-  const points = pointsPerShare(market.collateralMicro, yesNow(market));
+  const ui = makerUi(market.maker);
+  if (!ui.depth) return null;
+  const points = ui.depthModel.pointsPerShare(market.collateralMicro, yesNow(market));
   return (
     <section aria-labelledby="depth" className={cn('font-sans text-[13px]', className)}>
       <h2 id="depth" className="text-xs text-muted">

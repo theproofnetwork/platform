@@ -47,6 +47,7 @@ import {
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
+import { weightOf } from '@/lib/maker-ui';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
@@ -736,7 +737,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: m.b })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m) })),
     now,
   );
 

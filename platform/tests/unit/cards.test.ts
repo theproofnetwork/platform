@@ -31,6 +31,7 @@ function market(
     status,
     resolvedOutcome: null,
     yes,
+    maker: 'lmsr',
     b,
     yesDayAgo,
     volumeMicro: '1000000',
