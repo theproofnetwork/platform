@@ -160,10 +160,16 @@ describe('the progress of a run (issue #301)', () => {
     ]);
 
     const list = await take();
-    expect(statuses(await progressOf(bob.token))[0]).toBe('list:running:0/1');
+    const leasing = await progressOf(bob.token);
+    expect(statuses(leasing)[0]).toBe('list:running:0/1');
+    expect(leasing.steps[0].runningSince).toBe(list.startedAt!.toISOString());
+    expect(leasing.steps[3].dependsOn).toEqual(['build']);
 
     // The list has two items: the fan-out knows how many it runs.
-    expect(await report(db, list.id, list.leaseNo, [ran('list', [out('items', [{}, {}])])])).toBe('done');
+    expect(await report(db, list.id, list.leaseNo, [{ ...ran('list', [out('items', [{}, {}])]), ms: 1750 }])).toBe(
+      'done',
+    );
+    expect((await progressOf(bob.token)).steps[0].durationMs).toBe(1750);
     expect(statuses(await progressOf(bob.token))).toEqual([
       'list:done:1/1',
       'part:queued:0/2',
@@ -241,7 +247,7 @@ describe('the progress of a run (issue #301)', () => {
     const html = renderToStaticMarkup(
       await SubmissionPage({ params: Promise.resolve({ id: submissionId }), searchParams: Promise.resolve({}) }),
     ).replaceAll('<!-- -->', '');
-    expect(html).toContain('Its run');
+    expect(html).toContain('Step dependency graph');
     const rows = [...html.matchAll(/data-status="(\w+)"[^]*?font-mono[^>]*>(\w+)</g)].map((m) => `${m[2]}:${m[1]}`);
     expect(rows).toEqual(['list:done', 'part:queued', 'build:waiting', 'judge:waiting']);
     expect(html).toContain('waiting for a machine');
@@ -251,7 +257,7 @@ describe('the progress of a run (issue #301)', () => {
     const decided = renderToStaticMarkup(
       await SubmissionPage({ params: Promise.resolve({ id: submissionId }), searchParams: Promise.resolve({}) }),
     );
-    expect(decided).not.toContain('Its run');
+    expect(decided).not.toContain('Step dependency graph');
   });
 
   it('F-301-AC1: the progress of a list is one query, and none without a waiting submission', async () => {

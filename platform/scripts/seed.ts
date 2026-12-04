@@ -427,9 +427,30 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     .update(verifiers)
     .set({ createdAt: new Date(Date.now() - 120 * DAY) })
     .where(eq(verifiers.id, earlier.id));
+  // The Git entry point has dependent steps so a queued submission shows the graph (#380).
+  const verify = standInWithExports.entrypoints.verify;
+  const [judge] = verify.steps;
+  const manifest = {
+    ...standInWithExports,
+    entrypoints: {
+      ...standInWithExports.entrypoints,
+      verify: {
+        ...verify,
+        steps: [
+          {
+            ...judge,
+            name: 'prepare',
+            check: false,
+            outputs: [{ name: 'source', maxBytes: 1000, grows: false, json: false, tree: false }],
+          },
+          { ...judge, inputs: ['job.challenge', 'prepare.source'] },
+        ],
+      },
+    },
+  };
   // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
   const current = await createVerifier(
-    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest, slug: 'lean' },
     db,
   );
   // The earlier one is deprecated for it (issue #154): no new challenges or markets on it.

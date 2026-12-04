@@ -699,8 +699,7 @@ export const Ranking = z
             'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
-          description:
-            'Whether the account has an institution its person chose to hide (#370). Never which one.',
+          description: 'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -1009,6 +1008,20 @@ const StepProgress = z
     total: z.number().int().nullable().meta({
       description: 'How many items it has: 1, or the length of a fan-out’s list; null while that list isn’t made yet.',
     }),
+    dependsOn: z
+      .array(z.string())
+      .optional()
+      .meta({ description: 'Steps that precede this one in the execution graph.' }),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .meta({ description: 'Total execution time reported by this step’s items, in milliseconds.' }),
+    runningSince: z.iso
+      .datetime()
+      .optional()
+      .meta({ description: 'Start time of the oldest active lease for this step’s group or items.' }),
   })
   .meta({ id: 'StepProgress' });
 

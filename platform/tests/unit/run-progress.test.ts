@@ -9,9 +9,9 @@ import { currentStepText, summarize, type RunProgress, type StepRow } from '@/li
 /** A list, a fan-out over it, a fetch of the repositories the list names, and a check. */
 const ENTRY = {
   steps: [
-    { name: 'list', group: 'prep' },
-    { name: 'part', group: 'part', forEach: { list: 'list.items', max: 5 } },
-    { name: 'judge', group: 'check' },
+    { name: 'list', group: 'prep', inputs: [] },
+    { name: 'part', group: 'part', inputs: [], forEach: { list: 'list.items', max: 5, sources: 'deps' } },
+    { name: 'judge', group: 'check', inputs: ['part.out'] },
   ],
   fetches: [{ name: 'deps', list: 'list.repos', max: 4 }],
 } as unknown as Pick<Entrypoint, 'steps' | 'fetches'>;
@@ -134,14 +134,32 @@ describe('a person’s own submissions show their run’s step (#301)', () => {
     ]);
   });
 
-  it('F-301-AC3: the submission’s page lists every step with its status', () => {
-    const progress: RunProgress = {
-      steps: [...running.steps, { name: 'part', status: 'waiting', done: 0, total: null }],
-    };
-    const html = renderToStaticMarkup(createElement(RunSteps, { progress })).replaceAll('<!-- -->', '');
+  it('shows dependency edges, recorded durations and elapsed times in the submission graph', () => {
+    const progress = summarize(ENTRY, 'running', [
+      row('list', { end: ok, ms: 1750, lengths: { items: 2 } }),
+      row('deps', { end: ok }),
+      row('part-0', { end: ok, ms: 4000 }),
+      row('part-1', { job: 'leased', startedAt: '2026-12-04T15:00:00.000Z' }),
+    ]);
+    expect(progress.steps.map((step) => [step.name, step.dependsOn])).toEqual([
+      ['list', []],
+      ['deps', ['list']],
+      ['part', ['list', 'deps']],
+      ['judge', ['part']],
+    ]);
+    const now = Date.parse('2026-12-04T15:01:30.000Z');
+    const html = renderToStaticMarkup(createElement(RunSteps, { progress, now })).replaceAll('<!-- -->', '');
     const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-    expect(text).toContain('1. build done');
-    expect(text).toContain('2. judge running');
-    expect(text).toContain('3. part to come (0 of ?)');
+    expect(html.match(/<path /g)).toHaveLength(4);
+    expect(text).toContain('list done 1s');
+    expect(text).toContain('part running 1 of 2 1m 30s since lease After list, deps');
+    expect(text).toContain('judge to come After part');
+
+    const finished = summarize(ENTRY, 'done', [
+      row('list', { end: ok, lengths: { items: 2 } }),
+      row('part-0', { end: ok, ms: 600 }),
+      row('part-1', { end: ok, ms: 1200 }),
+    ]);
+    expect(finished.steps.find((step) => step.name === 'part')?.durationMs).toBe(1800);
   });
 });
