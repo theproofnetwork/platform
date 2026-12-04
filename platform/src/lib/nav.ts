@@ -13,6 +13,11 @@ export const aboutPath = '/about';
 /** The site's numbers, every one for every period (#372): the page the bar at the top and the footer link to. */
 export const statsPath = '/stats';
 
+/** What changed on the site, and what comes next (#221): the footer and the version in the header link to it. */
+export const changelogPath = '/changelog';
+/** The changelog as an Atom feed. */
+export const changelogFeedPath = '/changelog/feed.xml';
+
 /**
  * The header bar's tabs (issue #77's mockup): Markets, Portfolio, Ranking,
  * Open and Submit, and About (#366, as the footer had it alone). Portfolio only

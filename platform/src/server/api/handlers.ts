@@ -20,7 +20,6 @@ import {
   acceptableRule,
   getFadeSettings,
   listBookFade,
-  publicMakerBook,
   readBookFade,
   ruleFromApi,
   setFadeSettings,
@@ -1357,12 +1356,6 @@ export const patchAdminBookFadeMarket = route(async (req, params) => {
   }
   await setMarketFade(market.id, { mode: body.mode, rule }, principal.account);
   return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
-});
-
-export const getMarketMakerBook = route(async (req, params) => {
-  const principal = await authenticate(req);
-  const market = await marketOr404(ref(params));
-  return respond(S.PublicMakerBook, await publicMakerBook(market.id), { principal });
 });
 
 export const postInviteRevoke = route(async (req, params) => {

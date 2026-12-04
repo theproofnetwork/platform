@@ -509,6 +509,13 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
+    makerState: z
+      .lazy(() => MakerState)
+      .optional()
+      .meta({
+        description:
+          'Added 2026-12-04 (issue #219). Only on a market with a book (`maker: book`): whether the maker offers all its levels, has taken some back where real orders give depth, or has re-anchored.',
+      }),
     outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
     volumeMicro: Micro,
     orderCount: z.number().int(),
@@ -2706,27 +2713,17 @@ export const AdminBookFade = z
   })
   .meta({ id: 'AdminBookFade' });
 
-export const PublicMakerBook = z
+export const MakerState = z
   .object({
-    marketId: Id,
-    maker: z.string(),
-    mode: FadeMode,
     state: BookFadeState,
-    layers: z.number().int(),
-    levels: z
-      .array(
-        z.object({
-          side: z.enum(['ask', 'bid']),
-          priceTicks: z.number().meta({ description: 'The YES price in percent at the middle of the level.' }),
-          sizeMicro: Micro,
-          status: z.enum(['open', 'partial', 'filled', 'faded']).meta({
-            description: 'faded: not offered now; the maker takes the level back when the real orders next to it go.',
-          }),
-        }),
-      )
-      .meta({
-        description:
-          'The maker’s levels: the asks and bids it posts, those it has faded and those already filled. No account is on them.',
-      }),
+    since: TimestampOrNull.meta({ description: 'When the state last changed; null while it never has.' }),
+    reason: z.enum(['real_depth', 'reanchored']).nullable().meta({
+      description:
+        'real_depth: levels are taken back while real orders give the depth. reanchored: a return would have cost too much at the old state, so the maker re-opened at today’s price.',
+    }),
   })
-  .meta({ id: 'PublicMakerBook' });
+  .meta({
+    id: 'MakerState',
+    description:
+      'Whether a book market’s maker offers all its levels. A taken-back level shows on the public book as a level with nothing from the maker.',
+  });

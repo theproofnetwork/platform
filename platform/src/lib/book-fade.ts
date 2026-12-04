@@ -115,6 +115,8 @@ export interface FadeState {
   readonly rested: Readonly<Record<string, number>>;
   /** How many events there have been (the next one is `seq + 1`); the audit rows are numbered by it. */
   readonly seq: number;
+  /** When the last event happened, in milliseconds since the epoch; absent before the first. */
+  readonly at?: number | null;
   /** An admin's override for this market, `null` for the setting. */
   readonly mode: FadeMode | null;
   /** An admin's override of the rule for this market. */
