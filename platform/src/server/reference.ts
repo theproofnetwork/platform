@@ -14,10 +14,11 @@ import { getMaker, type MakerState } from './makers';
  *
  * From `depthByLevel` of the limit orders (`claude/219-limit-orders`): the real resting size at each price level of a
  * market, in YES terms. It is not in this branch, so the way in is this interface and a registry: {@link setDepthSource}
- * gives it one, and with none every market has no real depth, which is every market today. The limit orders' module
- * registers its function once, where it is defined (one line), as it resolves its own import cycles; tests register a
- * fake. Only a maker with levels of its own (`MarketMaker.standing`) is asked: a market priced by a curve has no orders
- * to rest, and its depth is never read, so the LMSR pays no query for it.
+ * gives it one, and with none every market has no real depth, which is every market today. When the limit orders land,
+ * one line wires them, where their module is defined (it resolves its own import cycles):
+ * `setDepthSource(async (ex, id) => realLevelsOfBook(await depthByLevel(ex, id)))`; tests register a fake. Only a maker
+ * with levels of its own (`MarketMaker.standing`) is asked: a market priced by a curve has no orders to rest, and its
+ * depth is never read, so the LMSR pays no query for it.
  *
  * ## What it writes, and when
  *
