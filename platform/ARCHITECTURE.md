@@ -339,6 +339,17 @@ GitHub and ORCID, a link back for websites and Mastodon; none is built yet) and 
 is text, its list lives in code. A changed value clears `verified_at` in the same statement. Links are public and
 shown as "not verified"; nothing fetches them. Removing an account's links is one function, `clearProfileLinks`.
 
+### The changelog and the roadmap are Markdown files in the build (#221)
+
+`/changelog` shows `CHANGELOG.md` (entries, newest first) and, as its `#roadmap` section, `ROADMAP.md`; `/roadmap`
+redirects there, and `/changelog/feed.xml` is the same entries as an Atom feed. Both files sit in `platform/` and are
+imported as text at build time (`import text from '../../CHANGELOG.md?raw'`, `lib/changelog-source.ts`), not read from
+disk: a Worker has no file system. Vite reads `?raw` by itself (the Workers build, Vitest); `next.config.ts` has the
+Turbopack rule for `next dev`. A person writes the wording, so a change to it is a pull request and a deploy, like the
+legal pages; nothing is generated from commits. A section is `## YYYY-MM-DD` and an optional title, then a list
+(`lib/changelog.ts`); a test reads the file and fails on a section the page would leave out. An entry's id is its date,
+counted from the oldest of that day, so a feed reader's ids do not change when an entry is added on top.
+
 ## Currency and ledger
 
 The currency is a crypto token we mint ourselves, called QED here, with no real value at first.

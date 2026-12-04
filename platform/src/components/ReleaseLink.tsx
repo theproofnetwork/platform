@@ -1,3 +1,5 @@
+import Link from 'next/link';
+import { changelogPath } from '@/lib/nav';
 import type { Release } from '@/lib/release';
 
 /** The GitHub mark (Octicons `mark-github`, MIT): lucide-react has no brand icons. */
@@ -11,20 +13,26 @@ function GithubMark({ className }: { className?: string }) {
 
 /**
  * The header's link to the source on GitHub, left of the sign-in: the mark and the version that is live
- * (`lib/release.ts`). On a phone the mark alone, with the version in its tooltip. With no version known, the mark
+ * (`lib/release.ts`). The mark leads to the release on GitHub, the version to the changelog (#221, #337 step 6), which
+ * says what is in it. On a phone the mark alone, with the version in its tooltip. With no version known, the mark
  * alone, linking to the repository.
  */
 export function ReleaseLink({ release }: { release: Release }) {
   const text = release.label ? `Source on GitHub, version ${release.label}` : 'Source on GitHub';
   return (
-    <a
-      href={release.href}
-      title={text}
-      aria-label={text}
-      className="flex items-center gap-1.5 text-ink/55 hover:text-ink"
-    >
-      <GithubMark className="size-[18px] shrink-0" />
-      {release.label && <span className="font-mono text-xs whitespace-nowrap max-sm:hidden">{release.label}</span>}
-    </a>
+    <div className="flex items-center gap-1.5">
+      <a href={release.href} title={text} aria-label={text} className="flex items-center text-ink/55 hover:text-ink">
+        <GithubMark className="size-[18px] shrink-0" />
+      </a>
+      {release.label && (
+        <Link
+          href={changelogPath}
+          title={`What changed in ${release.label}`}
+          className="font-mono text-xs whitespace-nowrap text-ink/55 hover:text-ink max-sm:hidden"
+        >
+          {release.label}
+        </Link>
+      )}
+    </div>
   );
 }
