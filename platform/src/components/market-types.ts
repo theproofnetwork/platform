@@ -58,6 +58,14 @@ export interface MarketJson {
   dueAt: string;
   /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
   maker: string;
+  /** Whether it takes limit orders and has a depth to show: its maker is a book (#219). The API always sends it. */
+  hasBook?: boolean;
+  /** A book maker's state: all its levels, some taken back, or re-anchored (#219). Only on a market with a book. */
+  makerState?: {
+    state: 'whole' | 'faded' | 'layered';
+    since: string | null;
+    reason: 'real_depth' | 'reanchored' | null;
+  };
   b: number;
   collateralMicro: string;
   gifted: boolean;

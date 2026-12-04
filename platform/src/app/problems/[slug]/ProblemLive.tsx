@@ -68,6 +68,9 @@ import { CONTRACTS_EMAIL } from './MarketContract';
 import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
+import { BookAdmin } from './BookAdmin';
+import { BookDepth } from './BookDepth';
+import { marketHasBook } from '@/lib/book-view';
 import { Prize } from './Prize';
 import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
@@ -461,6 +464,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 ahead={ahead}
                 onAhead={setAhead}
               />
+              {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
               {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
               <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
                 <div className="min-w-60 flex-1">
@@ -519,6 +523,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+              {viewer.isAdmin && <BookAdmin market={picked ?? market} />}
               <div className="flex justify-end">
                 <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
                   <Link href={createHref} title="Open a new market on this problem, with a new due date">
@@ -574,9 +579,15 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </>
             }
           />
+          {tradeMarket && marketHasBook(tradeMarket) && (
+            <div className="mt-8">
+              <BookDepth market={tradeMarket} tick={problem} />
+            </div>
+          )}
           <div className="mt-8">
             {tradingWidget}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+            {viewer.isAdmin && <BookAdmin market={picked ?? market} />}
           </div>
         </>
       ) : (
