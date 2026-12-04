@@ -135,6 +135,44 @@ every order, and the pot is paid out with it.
     void no fee survives. The property tests run every market maker there is at fees of 0, 1% and 5%, and at shares of 0
     and 50%.
 
+## The money fuzz (#219)
+
+The pieces of the book market (the maker, limit orders, the fee, the redeem, a reversible fade) are tested one by one.
+`tests/integration/fuzz/` tests them together, because money is what must never break. It is a model-based property
+test (fast-check, `fc.commands`) on a real database: a few traders and markets (every registered maker, so the book as
+soon as it is registered; the test-only hyperbolic maker; fees from 0 to 5%; a creator's share) and random sequences of
+what people and admins do, at the edges: one micro-share, a cost that rounds to nothing, the price a book ends at (99%
+and 1%, one micro-share either side), exactly the whole of what the maker takes or of a position, buying the other side
+(a redeem), a slippage limit, a retry with its key and the same key for another size, resolve YES and NO, void with and
+without a shortfall, pause, a changed fee or share, a ban, a new market, and two operations started together
+(`Promise.all` on separate connections: two orders on one market, an order and the resolution, a retry racing itself).
+
+After every step:
+
+- the database equals the model written in `fuzz/model.ts`: balances, positions, share counts, fee pots, status, and `b`
+  (invariant 4), and what each order costs equals what the maker prices for the state the model has;
+- rules 1 to 5 and 8 hold, read from the database alone, each assertion naming its rule, and `npm run money:check`
+  finds nothing: the balances and the ledger add up to the grants (invariant 11), no balance, position or share count
+  is below 0, an open maker holds its pool and its pot and the pool covers the larger outcome, an ended market holds
+  nothing; for the LMSR and the book the price shown is the LMSR's curve and the pool is at least its cost;
+- an operation that was refused or did nothing left every table as it was (a fingerprint before and after);
+- two operations started together equal one of the two serial runs.
+
+At the end every market is resolved or voided and the same checks run again, so a payout is checked against the model.
+
+CI runs a list of fixed seeds and a few runs on a seed drawn then; the seed, and the shrunk list of commands on a
+failure, are printed. For a long run, or to run a failure again:
+
+    npm run fuzz:book -- --seed=<n> --runs=5000 [--commands=<n>] [--path=<fast-check's path>]
+
+**When a feature of the market lands**, add it to `FEATURES` in `fuzz/features.ts`: how to tell the build has it (a table,
+a function the engine exports), then its `wiring`: the tables it writes, what it holds in a maker's account besides the
+pool and the pot (the escrow of a resting buy, which rule 4 must be told), and its commands. A command is an
+`Ev` in `fuzz/events.ts` (`run` calls the engine, `apply` says what the model should hold after it, so that a pair can be
+tried in either order) and a class in `fuzz/commands.ts`. Until a feature that is in the build is wired,
+`F-219-fuzz-coverage` fails and names it; one that is not in the build is skipped, and the run prints which. A failing
+run is a finding: reproduce it with the seed and write the smallest failing case as a test, do not weaken a rule.
+
 ## Not yet
 
 Named here so that the rule has a place for them (#363):
