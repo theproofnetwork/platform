@@ -119,6 +119,9 @@ async function authenticateToken(token: string | null, bucket: RateBucket): Prom
   }
   const [account] = await getDb().select().from(accounts).where(eq(accounts.userId, verified.userId));
   if (!account) throw new ApiError(401, 'unauthorized', 'token has no account');
+  // Asked to be deleted (#360): its keys are ended when it asks, this is the door that stays shut meanwhile.
+  if (account.deletionRequestedAt || account.deletedAt)
+    throw new ApiError(401, 'unauthorized', 'invalid or revoked token');
 
   const rateLimit = await limit(account.id, verified.scopes, bucket);
   return { account, method: 'token', scopes: verified.scopes, credentialId: verified.id, rateLimit };
@@ -145,6 +148,9 @@ async function authenticateSession(req: Request, bucket: RateBucket): Promise<Pr
   if (!session || !usable(session.user)) return null;
   assertSameOrigin(req);
   const account = await ensureAccountForUser(session.user);
+  // Asked to be deleted (#360): disabled until signing in again cancels it. No such session is left after the
+  // request; this covers one made between, and the cookie's minute.
+  if (account.deletionRequestedAt || account.deletedAt) return null;
   const scopes = sessionScopes(account);
   const rateLimit = await limit(account.id, scopes, bucket);
   return { account, method: 'session', scopes, credentialId: session.session.id, rateLimit };
@@ -183,15 +189,19 @@ export function requireScope(principal: Principal, scope: TokenScope): void {
 /**
  * For endpoints that must never be reachable with a bearer token: minting a
  * token with a token would let a leaked token outlive its revocation. Each
- * of them writes, so a banned account is refused, as by `requireAuth`.
+ * of them writes, so a banned account is refused, as by `requireAuth`, unless `allowBanned` says it is one a banned
+ * person must still be able to make: deleting their own account (#360).
  */
-export async function requireSession(req: Request): Promise<Principal> {
+export async function requireSession(
+  req: Request,
+  { allowBanned = false }: { allowBanned?: boolean } = {},
+): Promise<Principal> {
   if (bearer(req) !== undefined) {
     throw new ApiError(403, 'session_required', 'this endpoint accepts a signed-in session only, never an API token');
   }
   const principal = await authenticate(req);
   if (!principal) throw new ApiError(401, 'unauthorized', 'sign in required');
-  requireNotBanned(principal.account);
+  if (!allowBanned) requireNotBanned(principal.account);
   return principal;
 }
 
@@ -219,6 +229,8 @@ const viewerForCookie = cache(async (cookie: string): Promise<Viewer | null> => 
   const session = await getAuth().api.getSession({ headers: new Headers({ cookie }) });
   if (!session || !usable(session.user)) return null;
   const account = await ensureAccountForUser(session.user);
+  // Disabled while a deletion waits (#360); the signed copy in the cookie lasts a minute, this does not.
+  if (account.deletionRequestedAt || account.deletedAt) return null;
   return {
     account,
     email: session.user.email,

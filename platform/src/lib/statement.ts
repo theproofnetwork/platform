@@ -127,6 +127,11 @@ export interface Statement extends Excerpt {
   commit: string;
   /** How many lines the repository has at the commit, or, from an old fetch node, the module file (#77, #78). */
   totalLines: number;
+  /**
+   * What `totalLines` counts (#385): `repository`, every text file at the commit, or `module`, the one file, from a
+   * challenge whose snapshot gave no count. The page says which; absent is `module`.
+   */
+  linesOf?: 'repository' | 'module';
   /** When qedmarket's copy the file comes from was taken (ISO; the challenge's creation, #148). */
   copiedAt: string;
   /** The copy's bundle sha256; null for a challenge from before snapshots. */

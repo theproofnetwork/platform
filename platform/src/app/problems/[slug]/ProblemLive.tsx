@@ -61,6 +61,7 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
@@ -511,6 +512,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   onTimeline={() => setTimeline(true)}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
+                  shareImage={{
+                    path: `/problems/${problem.number}/image`,
+                    fileName: `qedmarket-${shortId(problem.number)}`,
+                  }}
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
@@ -619,6 +624,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         version={version}
         // In the pro layout the trades are a tab beside the charts instead (#211).
         activity={pro ? undefined : activity}
+        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
+        holders={<Holders market={market} several={several} />}
       />
     </>
   );

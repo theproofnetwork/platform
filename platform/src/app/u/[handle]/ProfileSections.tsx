@@ -29,6 +29,11 @@ export function ProfileWho({ profile }: { profile: ProfileView }) {
           </Badge>
         )}
       </h1>
+      {profile.deleted && (
+        <p className="mx-auto mb-2 max-w-md text-[15px] text-muted">
+          This account was deleted. What it published stays, without a name.
+        </p>
+      )}
       <div className="font-mono text-[13px] text-muted">
         @{profile.handle} · joined {day(profile.createdAt)}
         {proofs > 0 && ` · ${proofs.toLocaleString('en')} proof${proofs === 1 ? '' : 's'} submitted`}
