@@ -54,6 +54,26 @@ export interface RealLevel {
   ask: number;
 }
 
+/**
+ * The real levels of a book view as the limit orders give it (`depthByLevel`: asks and bids by whole percent, each with
+ * the maker's shares, other accounts' resting shares and the viewer's own): the resting orders' share of it, others' and
+ * the viewer's together, never the maker's, which the rule has from the maker. `level` is the YES price in whole percent.
+ */
+export function realLevelsOfBook(view: {
+  asks: readonly { level: number; othersMicro: bigint; ownMicro: bigint }[];
+  bids: readonly { level: number; othersMicro: bigint; ownMicro: bigint }[];
+}): RealLevel[] {
+  const at = new Map<number, RealLevel>();
+  const level = (percent: number): RealLevel => {
+    let row = at.get(percent);
+    if (!row) at.set(percent, (row = { price: percent / 100, bid: 0, ask: 0 }));
+    return row;
+  };
+  for (const a of view.asks) level(a.level).ask += Number(a.othersMicro + a.ownMicro);
+  for (const b of view.bids) level(b.level).bid += Number(b.othersMicro + b.ownMicro);
+  return [...at.values()].filter((l) => l.bid > 0 || l.ask > 0);
+}
+
 /** What the maker offers in its current state, in YES terms (`MarketMaker.standing`, `server/makers/types.ts`). */
 export interface MakerQuote {
   /** The maker's price: the curve's, what a page shows without real orders. */

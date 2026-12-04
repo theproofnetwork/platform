@@ -5,6 +5,7 @@ import {
   NEAR_BAND,
   REFERENCE_CUTOFF,
   realDepthNear,
+  realLevelsOfBook,
   referencePrice,
   shownYes,
   type MakerQuote,
@@ -248,6 +249,24 @@ describe('F-219-refprice-depth: the real depth as a b, and the weight of a marke
     // The depths add (spec 7.1), and nothing is read as a weight but a finite, non-negative number.
     expect(depthWeight(3e8, 1e8)).toBe(4e8);
     expect(depthWeight(Number.NaN, -5)).toBe(1);
+  });
+
+  it('the limit orders’ book view gives the real levels: the resting shares of others and of the viewer, never the maker’s', () => {
+    const levels = realLevelsOfBook({
+      asks: [
+        { level: 52, othersMicro: 7n, ownMicro: 3n },
+        { level: 53, othersMicro: 0n, ownMicro: 0n },
+      ],
+      bids: [
+        { level: 51, othersMicro: 4n, ownMicro: 0n },
+        { level: 52, othersMicro: 0n, ownMicro: 2n },
+      ],
+    });
+    expect(levels).toEqual([
+      { price: 0.52, bid: 2, ask: 10 },
+      { price: 0.51, bid: 4, ask: 0 },
+    ]);
+    expect(realLevelsOfBook({ asks: [], bids: [] })).toEqual([]);
   });
 
   it('shownYes is the reference price when a market has one, else the maker’s', () => {
