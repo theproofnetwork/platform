@@ -5,15 +5,15 @@ import { agentPrompt } from '@/lib/agent-prompt';
 import { AgentPromptField } from './AgentPromptField';
 import { Note } from './ui';
 
-/** The prompt; signed in, with a new one-time code. */
-async function buildPrompt(signedIn: boolean): Promise<string> {
+/** The prompt; signed in, with a new one-time code. `task` is what the agent does once signed in (#367). */
+async function buildPrompt(signedIn: boolean, task?: string): Promise<string> {
   let code: string | undefined;
   if (signedIn) {
     const res = await fetch('/api/v1/me/agent-code', { method: 'POST' });
     if (!res.ok) throw new Error('agent-code');
     ({ code } = (await res.json()) as { code: string });
   }
-  return agentPrompt(window.location.origin, code);
+  return agentPrompt(window.location.origin, code, task);
 }
 
 /**
@@ -34,8 +34,8 @@ const COPY_WAIT_MS = 4000;
  * copied since with a single-use sign-in code, to be pasted somewhere it doesn't belong (#78's review). The prompt
  * itself still comes, for the dialog to show.
  */
-export function prepareAgentPrompt(signedIn: boolean): PreparedPrompt {
-  const prompt = buildPrompt(signedIn);
+export function prepareAgentPrompt(signedIn: boolean, task?: string): PreparedPrompt {
+  const prompt = buildPrompt(signedIn, task);
   let cancel = () => {};
   const stopped = new Promise<never>((_, reject) => {
     const timer = setTimeout(() => reject(new Error('copy-timeout')), COPY_WAIT_MS);
@@ -82,14 +82,17 @@ export function prepareAgentPrompt(signedIn: boolean): PreparedPrompt {
 export function OnboardAgent({
   signedIn,
   source,
+  task,
   onCopied,
   prepared,
   className,
 }: {
   signedIn: boolean;
   prepared?: PreparedPrompt;
-  /** `[onboard your agent]` straight to the prompt ('agent_link'), or the end of the tour ('tour'). */
-  source: 'tour' | 'agent_link';
+  /** `[onboard your agent]` straight to the prompt ('agent_link'), the end of the tour ('tour'), or a problem's page ('problem'). */
+  source: 'tour' | 'agent_link' | 'problem';
+  /** What the agent is to do once it is signed in (`agentProblemTask`). */
+  task?: string;
   onCopied?: () => void;
   className?: string;
 }) {
@@ -100,9 +103,9 @@ export function OnboardAgent({
 
   useEffect(() => {
     if (pending.current) return;
-    pending.current = prepared?.prompt ?? buildPrompt(signedIn);
+    pending.current = prepared?.prompt ?? buildPrompt(signedIn, task);
     pending.current.then(setPrompt, () => setFailed(true));
-  }, [signedIn, prepared]);
+  }, [signedIn, prepared, task]);
 
   if (failed) return <Note ok={false}>Could not make the prompt. Try again in a moment.</Note>;
   return (

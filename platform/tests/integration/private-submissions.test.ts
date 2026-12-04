@@ -378,7 +378,9 @@ describe('the profile (issue #144)', () => {
       await ProfilePage({ params: Promise.resolve({ handle: 'bob' }), searchParams: Promise.resolve({}) }),
     ).replaceAll('<!-- -->', '');
     const n = visibleIds(reader).length;
-    expect(html).toContain(`${n} proof${n === 1 ? '' : 's'} submitted`);
+    // Said once there is one to say (#389): no "0 proofs submitted" for a reader who may see none.
+    if (n === 0) expect(html).not.toMatch(/proofs? submitted/);
+    else expect(html).toContain(`${n} proof${n === 1 ? '' : 's'} submitted`);
   });
 
   it.each(READERS)('issue #144: a profile never counts hidden submissions for the %s', async (reader) => {

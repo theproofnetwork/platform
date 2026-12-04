@@ -6,7 +6,8 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { challenges } from '@/db/schema';
 import { createMarket, resolve } from '@/server/engine';
-import { homeQuery, mainListFilter } from '@/server/home-list';
+import { homeQuery, mainListFilter, tagFacetFilter } from '@/server/home-list';
+import { homeTagOptions } from '@/server/home-tags';
 import { listMarkets } from '@/server/views';
 import { api, personWithToken } from './api-client';
 import { closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
@@ -131,5 +132,178 @@ describe('the home page’s filters with several values (#336)', () => {
     expect(await homeList({ tag: ['number theory', 'millennium problem'], status: ['resolved', 'closed'] })).toEqual(
       [],
     );
+  });
+});
+
+/**
+ * The Tag list of the bar once tags are chosen (#336): only the tags that can still be chosen with them, each counted
+ * under the list's own filter. Six problems, with their tags:
+ *   riemann   millennium problem, number theory, analysis   open
+ *   pnp       millennium problem, complexity                open
+ *   collatz   number theory, dynamics                       open
+ *   goldbach  number theory, analysis                       resolved
+ *   twins     number theory, primes                         open, and a second market on it, resolved
+ *   shapes    geometry                                      open
+ */
+async function facetField() {
+  const base = await field();
+  const { alice } = base;
+  const lean = await makeVerifier();
+  const tag = (id: string, tags: string[]) =>
+    api('PUT', `/problems/${id}/tags`, { token: alice.token, body: { tags } });
+  await tag(base.riemann.problemId, ['millennium problem', 'number theory', 'analysis']);
+  await tag(base.pnp.problemId, ['millennium problem', 'complexity']);
+  await tag(base.collatz.problemId, ['number theory', 'dynamics']);
+  const goldbach = await market(alice.account.id, lean.id, 'Goldbach conjecture');
+  await tag(goldbach.problemId, ['number theory', 'analysis']);
+  await resolve(goldbach.marketId, 'yes', null, db);
+  const twins = await market(alice.account.id, lean.id, 'Twin prime conjecture');
+  await tag(twins.problemId, ['number theory', 'primes']);
+  const bounded = await makeChallenge('twin-primes-bounded', lean.id);
+  const second = await createMarket(
+    {
+      problemId: twins.problemId,
+      challengeId: bounded.id,
+      creatorId: alice.account.id,
+      dueAt: new Date(Date.now() + 40 * DAY),
+    },
+    db,
+  );
+  await resolve(second.marketId, 'no', null, db);
+  const shapes = await market(alice.account.id, lean.id, 'Packing circles');
+  await tag(shapes.problemId, ['geometry']);
+  return base;
+}
+
+/** The Tag list as the bar gets it, each as `tag: count` (no count: `-`), in the order shown. */
+async function tagList(sp: Record<string, string | string[]>) {
+  return (await homeTagOptions(homeQuery(sp), 500)).map((o) => `${o.value}: ${o.hint ?? '-'}`);
+}
+
+describe('the Tag list once tags are chosen (#336)', () => {
+  it('F-336-FACETS: with no tag chosen it lists every tag in use with the number of problems that have it, as before', async () => {
+    await facetField();
+    // Whatever the status and the words: the one count of all problems.
+    const all = [
+      'number theory: 4',
+      'analysis: 2',
+      'millennium problem: 2',
+      'complexity: 1',
+      'dynamics: 1',
+      'geometry: 1',
+      'primes: 1',
+    ];
+    expect(await tagList({})).toEqual(all);
+    expect(await tagList({ status: 'resolved' })).toEqual(all);
+    expect(await tagList({ q: 'riemann' })).toEqual(all);
+    expect(tagFacetFilter(homeQuery({}))).toBeNull();
+  });
+
+  it('F-336-FACETS: with a tag chosen, only the tags of its problems are listed, each with the problems left by adding it', async () => {
+    await facetField();
+    // Open, the page's own status: goldbach is resolved and left out; twins counts once, for its two markets.
+    expect(await tagList({ tag: 'number theory' })).toEqual([
+      'number theory: 3',
+      'analysis: 1',
+      'dynamics: 1',
+      'millennium problem: 1',
+      'primes: 1',
+    ]);
+    // Geometry and complexity have no number theory problem: not offered.
+    expect(await tagList({ tag: 'geometry' })).toEqual(['geometry: 1']);
+    // Chosen together: the tags of the problems that have both.
+    expect(await tagList({ tag: ['number theory', 'millennium problem'] })).toEqual([
+      'analysis: 1',
+      'millennium problem: 1',
+      'number theory: 1',
+    ]);
+  });
+
+  it('F-336-FACETS: each count is what the list shows after clicking the tag, and a tag not offered leaves nothing', async () => {
+    await facetField();
+    const cases: Record<string, string | string[]>[] = [
+      { tag: 'number theory' },
+      { tag: 'number theory', status: 'all' },
+      { tag: 'number theory', status: ['open', 'resolved'] },
+      { tag: 'analysis', q: 'riemann OR goldbach' },
+      { tag: ['number theory', 'analysis'], status: 'resolved' },
+    ];
+    for (const sp of cases) {
+      const chosen = [sp.tag].flat();
+      const offered = await homeTagOptions(homeQuery(sp), 500);
+      for (const o of offered) {
+        const clicked = await homeList({ ...sp, tag: [...new Set([...chosen, o.value])] });
+        expect(clicked, `${o.value} under ${JSON.stringify(sp)}`).toHaveLength(Number(o.hint));
+      }
+      for (const other of ['complexity', 'geometry', 'primes', 'dynamics', 'millennium problem', 'analysis'])
+        if (!offered.some((o) => o.value === other))
+          expect(await homeList({ ...sp, tag: [...chosen, other] }), `${other} under ${JSON.stringify(sp)}`).toEqual(
+            [],
+          );
+    }
+  });
+
+  it('F-336-FACETS: the status and the words narrow the counts as they narrow the list', async () => {
+    await facetField();
+    // Resolved: goldbach, and twins by its second market.
+    expect(await tagList({ tag: 'number theory', status: 'resolved' })).toEqual([
+      'number theory: 2',
+      'analysis: 1',
+      'primes: 1',
+    ]);
+    expect(await tagList({ tag: 'number theory', status: ['open', 'resolved'] })).toEqual([
+      'number theory: 4',
+      'analysis: 2',
+      'dynamics: 1',
+      'millennium problem: 1',
+      'primes: 1',
+    ]);
+    // Words are the list's words: the challenges' titles and descriptions.
+    expect(await tagList({ tag: 'number theory', status: 'all', q: 'riemann' })).toEqual([
+      'analysis: 1',
+      'millennium problem: 1',
+      'number theory: 1',
+    ]);
+    expect(await tagList({ tag: 'number theory', q: 'no such words' })).toEqual(['number theory: 0']);
+    // So does the rest of the search syntax.
+    expect(await tagList({ tag: 'number theory', status: 'all', q: '-tag:analysis' })).toEqual([
+      'number theory: 2',
+      'dynamics: 1',
+      'primes: 1',
+    ]);
+  });
+
+  it('F-336-FACETS: a chosen tag stays, with 0, when no problem is left or nobody has it', async () => {
+    await facetField();
+    // No problem has both: each stays, so it can be taken off again.
+    expect(await tagList({ tag: ['geometry', 'number theory'] })).toEqual(['geometry: 0', 'number theory: 0']);
+    // An old link names a tag nobody has.
+    expect(await tagList({ tag: 'no such tag' })).toEqual(['no such tag: 0']);
+    expect(await tagList({ tag: ['number theory', 'no such tag'] })).toEqual(['number theory: 0', 'no such tag: 0']);
+  });
+
+  it('F-336-FACETS: "any of them" leaves the list as it was: every tag with its count over all problems', async () => {
+    await facetField();
+    const all = await tagList({});
+    expect(await tagList({ tag: ['number theory', 'millennium problem'], match: 'any' })).toEqual(all);
+    expect(await tagList({ tag: ['number theory', 'millennium problem'], match: 'any', status: 'resolved' })).toEqual(
+      all,
+    );
+    // A tag nobody has stays chosen, as it always did, with no count.
+    expect(await tagList({ tag: ['number theory', 'no such tag'], match: 'any' })).toEqual(['no such tag: -', ...all]);
+    expect(tagFacetFilter(homeQuery({ tag: ['a', 'b'], match: 'any' }))).toBeNull();
+  });
+
+  it('F-336-FACETS: the list and the Tag list read one filter', async () => {
+    await facetField();
+    const cases: Record<string, string | string[]>[] = [
+      { tag: 'number theory' },
+      { tag: 'number theory', status: ['open', 'resolved'], q: 'riemann' },
+    ];
+    for (const sp of cases) {
+      const h = homeQuery(sp);
+      const { filter } = await mainListFilter(h, undefined, false, new Headers());
+      expect(tagFacetFilter(h)).toEqual({ status: filter.status, q: filter.q });
+    }
   });
 });

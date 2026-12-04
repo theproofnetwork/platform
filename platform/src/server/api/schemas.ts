@@ -15,6 +15,7 @@ import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
+import { isBlankLink, LINK_KINDS, LINK_SITES, parseProfileLink, type LinkKind } from '@/lib/profile-links';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { STEP_STATUSES } from '@/lib/run-progress';
 import { RunResult } from '@/lib/runner';
@@ -1246,6 +1247,29 @@ const EntryAuthor = z.object({
   banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
   url: PageUrl,
 });
+export const ProfileLink = z
+  .object({
+    kind: z.enum(LINK_KINDS),
+    value: z.string().meta({
+      description:
+        'What the person entered, checked and normalised: a handle or id (`octocat`, `0000-0002-1825-0097`, `alice@mastodon.social`), for `website` its `https://` address.',
+    }),
+    url: z.string().meta({
+      description:
+        'Where the link goes. Built from `value` by the platform, so it is on the site of its `kind` (for `mastodon`, on the server named in `value`); for `website`, `value` itself.',
+    }),
+    verifiedAt: TimestampOrNull.meta({
+      description:
+        'When the link was proved to be the person’s own. `null` for every link for now: nothing is verified yet, so show these as the person’s word.',
+    }),
+  })
+  .meta({ id: 'ProfileLink' });
+
+const ProfileLinks = z.array(ProfileLink).meta({
+  description:
+    'Links to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn and a website, at most one per site, in that order. The person’s own words, public, and **not verified** (`verifiedAt` is `null`).',
+});
+
 export const Profile = z
   .object({
     id: Id,
@@ -1260,6 +1284,7 @@ export const Profile = z
         'The submissions you may see: those that passed, or all of them on your own profile or for an admin.',
     }),
     createdAt: Timestamp,
+    links: ProfileLinks,
   })
   .meta({
     id: 'Profile',
@@ -1479,6 +1504,10 @@ export const Me = z
     banned: z.boolean().meta({
       description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
     }),
+    links: ProfileLinks.meta({
+      description:
+        'Your links, as others see them on your profile (`PATCH /me` with `links` changes them). Not verified.',
+    }),
   })
   .meta({ id: 'Me' });
 
@@ -1542,6 +1571,22 @@ export const AccountBan = z
     description: 'An account’s ban, for admins. All but `handle` and `banned` are `null` when it is not banned.',
   });
 
+/** One site's field of `UpdateMeRequest.links`: its text checked by the function the settings page uses too. */
+const linkField = (kind: LinkKind) =>
+  z
+    .string()
+    .nullable()
+    .superRefine((value, ctx) => {
+      if (value === null || isBlankLink(value)) return;
+      const parsed = parseProfileLink(kind, value);
+      if (!parsed.ok) ctx.addIssue({ code: 'custom', message: parsed.problem });
+    })
+    .optional()
+    .meta({
+      description: `${LINK_SITES[kind].label}: ${LINK_SITES[kind].hint} \`null\` or an empty text removes it; leave it out to keep it.`,
+      example: LINK_SITES[kind].placeholder,
+    });
+
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
@@ -1558,6 +1603,22 @@ export const UpdateMeRequest = z
       .meta({
         description:
           'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+      }),
+    links: z
+      .object({
+        github: linkField('github'),
+        orcid: linkField('orcid'),
+        x: linkField('x'),
+        bluesky: linkField('bluesky'),
+        mastodon: linkField('mastodon'),
+        linkedin: linkField('linkedin'),
+        website: linkField('website'),
+      })
+      .strict()
+      .optional()
+      .meta({
+        description:
+          'Your links on your public profile (#371), by site. Each takes the handle or id, never an address (except `website`, which is a full `https://` address), and the link is built from it. They are public and shown as not verified. The sites you leave out keep what they have.',
       }),
   })
   .strict()

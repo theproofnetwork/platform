@@ -306,8 +306,15 @@
     {
       "idx": 43,
       "version": "7",
-      "when": 1796389318621,
-      "tag": "0043_redeem_pairs",
+      "when": 1796336382328,
+      "tag": "0043_account_links",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796398733739,
+      "tag": "0044_redeem_pairs",
       "breakpoints": true
     }
   ]
