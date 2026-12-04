@@ -48,10 +48,11 @@ function vitest(args: string[]): number {
 }
 
 function main(): number {
-  // The branch point, so that what `main` gained since is not counted as this branch's change.
-  const mainRef = ['origin/main', 'main'].find(
-    (ref) => spawnSync('git', ['rev-parse', '--verify', '-q', ref]).status === 0,
-  );
+  // The branch point, so that what `main` gained since is not counted as this branch's change. `npm run test:quick -- <ref>`
+  // compares with another ref.
+  const exists = (ref: string) => spawnSync('git', ['rev-parse', '--verify', '-q', ref]).status === 0;
+  if (process.argv[2] && !exists(process.argv[2])) throw new Error(`${process.argv[2]} is not a ref here`);
+  const mainRef = [process.argv[2], 'origin/main', 'main'].find((ref) => ref && exists(ref));
   if (!mainRef) throw new Error('neither origin/main nor main exists here; run `git fetch origin`');
   const base = git(['merge-base', mainRef, 'HEAD'])[0];
   const changed = [
