@@ -146,6 +146,7 @@ describe('banning accounts (issue #80)', () => {
       api('POST', `/problems/${market.problemId}/comments`, { token: t, body: { body: 'spam', parentId: comment.id } }),
       api('PUT', `/comments/${comment.id}/reaction`, { token: t, body: { emoji: '👍' } }),
       api('DELETE', `/comments/${comment.id}/reaction`, { token: t }),
+      api('POST', `/comments/${comment.id}/vote`, { token: t, body: { value: 1 } }),
       api('PUT', `/problems/${market.problemId}/follow`, { token: t }),
       api('DELETE', `/problems/${market.problemId}/follow`, { token: t }),
       api('PUT', `/problems/${market.problemId}/tags`, { token: t, body: { tags: ['spam'] } }),

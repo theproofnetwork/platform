@@ -25,10 +25,11 @@ import { indexSearchDocuments } from '@/server/search-index';
  */
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
+  comments as commentRows,
   invites,
   marketMails,
   markets,
@@ -58,7 +59,7 @@ import { setProfileLinks } from '@/server/profile-links';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { setDeprecated } from '@/server/verifier-deprecation';
-import { postComment, react, removeComment } from '@/server/comments';
+import { postComment, react, removeComment, vote } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
@@ -329,7 +330,7 @@ async function reset() {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.run_fetches, verify.runs, verify.usage_entries, verify.wallets, verify.fetch_usage,
       verify.nodes, verify.archives, verify.images, verify.cloud_spend,
-      events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
+      events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_votes, comment_mentions, comments, verification_evidence, submissions,
       ledger_entries, transfers, positions, orders, outcomes, markets, problems, challenges, verifiers, accounts,
       invites, apikey, session, account, verification, "user"
     restart identity cascade
@@ -854,6 +855,35 @@ async function seedComments(all: SeededMarket[], traders: Account[]) {
         await postComment({ problemId, accountId: pick(traders).id, body: pick(REPLIES), parentId: top.id }, db);
         count++;
       }
+    }
+  }
+  return count;
+}
+
+/**
+ * Votes on comments (#365), through `vote` as the API takes them, without a random draw (so it can come last, after
+ * the random steps): most comments are liked by one to four traders, every fifth is split two against two, and every
+ * thirteenth is voted down by seven, far enough (below -5) to start folded on the problem's page. Never on a
+ * removed comment, or the author's own.
+ */
+async function seedVotes(traders: Account[]) {
+  const rows = await db
+    .select({ id: commentRows.id, accountId: commentRows.accountId })
+    .from(commentRows)
+    .where(isNull(commentRows.removedAt))
+    .orderBy(asc(commentRows.createdAt), asc(commentRows.id));
+  let count = 0;
+  for (const [i, c] of rows.entries()) {
+    const others = traders.filter((t) => t.id !== c.accountId);
+    // Round the table from a different trader each time, so the votes spread.
+    const ring = [...others.slice(i % others.length), ...others.slice(0, i % others.length)];
+    const folded = i % 13 === 5;
+    const split = !folded && i % 5 === 2;
+    const downs = folded ? 7 : split ? 2 : 0;
+    const ups = folded ? 0 : split ? 2 : 1 + (i % 4);
+    for (const [j, voter] of ring.slice(0, ups + downs).entries()) {
+      await vote({ commentId: c.id, accountId: voter.id, value: j < downs ? -1 : 1 }, db);
+      count++;
     }
   }
   return count;
@@ -1769,6 +1799,7 @@ async function main() {
   const variety = await seedVariety(verifier, dev.admin, people, traders);
   await markImagesCopied();
   await seedBan(open, dev.admin, dev.dev);
+  const votes = await seedVotes(traders);
   await seedInvites(dev.admin);
   await seedBackend();
   // Past due when seeded: the verdicts above may already have settled them; this catches the rest.
@@ -1805,7 +1836,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

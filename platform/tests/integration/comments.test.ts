@@ -121,7 +121,9 @@ describe('replies', () => {
     for (let i = 0; i < 5; i++) replies.push(await post(alice.token, market.problemId, `reply ${i}`, top.id));
     const deep = await post(alice.token, market.problemId, 'reply to reply 0', replies[0].id);
 
-    const list = await api('GET', `/problems/${market.problemId}/comments`);
+    // Oldest first, asked for: since #365 (#197) the discussion's sort orders the replies too, and the default
+    // sort is newest first, which previews the newest three.
+    const list = await api('GET', `/problems/${market.problemId}/comments?sort=old`);
     expect(list.body.total).toBe(7);
     expect(list.body.comments.map((c: { id: string }) => c.id)).toEqual([top.id]);
     expect(list.body.comments[0].replyCount).toBe(5);
