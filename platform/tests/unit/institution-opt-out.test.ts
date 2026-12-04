@@ -11,8 +11,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePath
 
 /** Issue #370: the switch, what hiding looks like, and what the privacy page says. */
 describe('hiding one’s institution (#370)', () => {
-  it('F-370-AC4: a hidden institution is redacted on the ranking, "Hidden by its owner", never its name', () => {
-    expect(INSTITUTION_HIDDEN_TEXT).toBe('Hidden by its owner');
+  it('F-370-AC4: a hidden institution is redacted on the ranking, "This person hides their institution", never its name', () => {
+    expect(INSTITUTION_HIDDEN_TEXT).toBe('This person hides their institution');
     const row = {
       rank: 1,
       listed: true,
@@ -35,7 +35,7 @@ describe('hiding one’s institution (#370)', () => {
       );
     const hidden = render(row);
     expect(hidden).toContain('data-institution-hidden');
-    expect(hidden).toContain('aria-label="Institution hidden. Hidden by its owner"');
+    expect(hidden).toContain('aria-label="Institution hidden. This person hides their institution"');
     expect(render({ ...row, institutionHidden: false })).not.toContain('data-institution-hidden');
     expect(render({ ...row, institution: 'ETH Zurich', institutionHidden: false })).toContain('>ETH Zurich</a>');
   });
