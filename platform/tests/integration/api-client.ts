@@ -18,6 +18,7 @@ type Handler = (req: Request, ctx: { params: Promise<Record<string, string>> }) 
 
 const ROUTES = [
   'version',
+  'stats',
   'openapi.json',
   'verifiers',
   'verifiers/[id]',
@@ -49,6 +50,7 @@ const ROUTES = [
   'comments/[id]/replies',
   'comments/[id]/thread',
   'comments/[id]/reaction',
+  'comments/[id]/vote',
   'accounts',
   'accounts/[handle]',
   'accounts/[handle]/comments',

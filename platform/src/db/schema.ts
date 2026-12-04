@@ -14,6 +14,7 @@ import {
   pgEnum,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -99,6 +100,8 @@ export const accounts = pgTable(
      * `qedmarket`, which seeds many markets. Set by an operator in the database.
      */
     maxOpenRuns: integer('max_open_runs').default(10),
+    /** Unused market sponsorships, including the signup gift (issue #381). */
+    freeMarketCreations: integer('free_market_creations').notNull().default(1),
     balanceMicro: money('balance_micro')
       .notNull()
       .default(sql`0`),
@@ -148,6 +151,7 @@ export const accounts = pgTable(
       .where(sql`is_platform`),
     check('accounts_ban_has_reason', sql`(${t.bannedAt} is null) = (${t.banReason} is null)`),
     check('accounts_max_open_runs_not_negative', sql`${t.maxOpenRuns} >= 0`),
+    check('accounts_free_market_creations_not_negative', sql`${t.freeMarketCreations} >= 0`),
     check('accounts_deleted_was_requested', sql`${t.deletedAt} is null or ${t.deletionRequestedAt} is not null`),
   ],
 );
@@ -596,8 +600,10 @@ export const markets = pgTable(
     dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
     status: marketStatus('status').notNull().default('open'),
     b: doublePrecision('b').notNull(),
-    /** What the creator paid in: the market maker's maximum loss. Back to the creator, less payouts, at resolution. */
+    /** The market maker's maximum loss. What remains at resolution goes back to whoever funded it. */
     collateralMicro: money('collateral_micro').notNull(),
+    /** The treasury for a gifted market. Null means the creator paid. */
+    collateralSponsorId: uuid('collateral_sponsor_id').references(() => accounts.id),
     /** This market's maker: the account holding its collateral and its takings. */
     makerAccountId: uuid('maker_account_id')
       .notNull()
@@ -647,6 +653,9 @@ export const markets = pgTable(
     index('markets_created_idx').on(t.createdAt, t.id),
     // A user's page lists the markets they created.
     index('markets_created_by_idx').on(t.createdBy),
+    index('markets_collateral_sponsor_idx')
+      .on(t.collateralSponsorId)
+      .where(sql`${t.collateralSponsorId} is not null`),
     check('markets_pause_has_reason', sql`(${t.pausedAt} is null) = (${t.pauseReason} is null)`),
     check('markets_pause_has_cause', sql`(${t.pausedAt} is null) = (${t.pausedFor} is null)`),
     check('markets_paused_for', sql`${t.pausedFor} in ('admin', 'verifier', 'challenge')`),
@@ -760,6 +769,8 @@ export const pendingMarkets = pgTable(
     problemId: uuid('problem_id').references(() => problems.id),
     dueAt: timestamp('due_at', { withTimezone: true, mode: 'date' }).notNull(),
     slug: text('slug'),
+    /** The creator agreed to open this market only with a sponsorship. */
+    requireGift: boolean('require_gift').notNull().default(false),
     status: pendingMarketStatus('status').notNull().default('checking'),
     /** Once opened. */
     marketId: uuid('market_id').references(() => markets.id),
@@ -1227,6 +1238,11 @@ export const comments = pgTable(
     removedAt: timestamp('removed_at', { withTimezone: true, mode: 'date' }),
     removedBy: uuid('removed_by').references(() => accounts.id, { onDelete: 'set null' }),
     removedReason: text('removed_reason'),
+    /**
+     * Up votes minus down votes (#365): a count kept here and changed in the same transaction as the vote
+     * (`vote`), so a list never counts rows. Never recomputed: a banned or deleted account's votes still count.
+     */
+    score: integer('score').notNull().default(0),
   },
   (t) => [
     index('comments_problem_created_idx').on(t.problemId, t.createdAt),
@@ -1281,6 +1297,31 @@ export const commentReactions = pgTable(
   (t) => [
     primaryKey({ columns: [t.commentId, t.accountId] }),
     index('comment_reactions_account_id_idx').on(t.accountId),
+  ],
+);
+
+/**
+ * Up and down votes on comments (#365), as on Reddit: at most one per account and comment, +1 or -1, changeable
+ * and removable (a removed vote is no row). `comments.score` is their sum, kept by `vote` in
+ * `server/comments.ts`, the only writer. Not market state, and nothing here is money. The vote of an account
+ * that is banned or later deleted stays in `comments.score`, which is never recomputed.
+ */
+export const commentVotes = pgTable(
+  'comment_votes',
+  {
+    commentId: uuid('comment_id')
+      .notNull()
+      .references(() => comments.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    value: smallint('value').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.accountId] }),
+    index('comment_votes_account_id_idx').on(t.accountId),
+    check('comment_votes_value', sql`${t.value} in (-1, 1)`),
   ],
 );
 
