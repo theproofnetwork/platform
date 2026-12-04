@@ -20,7 +20,7 @@ Claims about papers and products name a source that was opened; anything else is
    seller for a prover to buy from. Keep the ladder's tails, add a reference-price rule, switch only above a measured
    depth (section 7).
 6. Order: #363 step 1, #218, the fee, the ladder as a pure module with the bridge as a property test, shadow mode, limit
-   orders, withdrawal; #363 step 2 is where the matcher belongs (section 9).
+   orders, a reversible fade (7.1); #363 step 2 is where the matcher belongs (section 9).
 7. Price impact (computed, `b = 144.27`): from 50%, 10 units move YES to 53.35% and 100 units to 75.00% (the hand numbers are right);
    one share moves 0.173 points. #386 breaks two assumptions: equal weights in `forecast.ts`, and no collateral column on
    `pending_markets` (section 10).
@@ -148,8 +148,9 @@ fill, as `costToMicro` does), so splitting a buy can only cost up to one micro-u
   side first needs the other to be unwound. A ladder must therefore be one object with one reserve of at most
   `b·ln 2`, not 98 independent orders, which would escrow about twice that.
 - **Withdrawing an unfilled rung** can only lower the worst case: it removes a future sale, and the loss difference
-  to the LMSR at the same traded volume is `−Σ s_k(1−a_k)` over the removed rungs. The creator gets back
-  the difference between the old reserve and the new one. Matched shares are real shares and stay where they are.
+  to the LMSR at the same traded volume is `−Σ s_k(1−a_k)` over the removed rungs. The creator would get back
+  the difference between the old reserve and the new one; 7.1 does not pay it out early, so a fade-in needs no new money.
+  Matched shares are real shares and stay where they are.
 - **Withdrawing a bid** (a filled rung's buy-back) keeps the short position and frees no cash; it only takes away
   an exit for sellers. Treat bids as not withdrawable except together with the ask side.
 - **The cliff.** Withdrawing all rungs at once leaves a market with a price only if real orders exist. Section 7 gives
@@ -192,7 +193,8 @@ void refunds escrow and reverses fills with the fee included.
   order (a minimum would make a split order cost more; the LMSR's path independence says it should not). The pot sits in
   the maker account. At resolution: the creator's realised loss `max(0, K − what comes back)` is refunded first, the rest goes
   to the treasury (which #195 says is short). The creator can never gain from its own fees: the refund is at most
-  the loss and at most the fees paid in, so washing against itself ends at or below zero.
+  the loss and at most the fees paid in, so washing against itself ends at or below zero. In one formula (decided in #408): the creator receives
+  `min(K, remainder + pot)` from the maker side, and the excess goes to the treasury.
 - **Fee form.** Two options. (A) `δ` of the cash. (B) `f · min(a, 1−a) · shares`, with `a` the fill's average price.
   (B) is what Polymarket's exchange documents ("`baseRate * min(price, 1-price) * outcomeShareCount`", symmetric across
   complementary outcomes [12]); Kalshi is reported to use `0.07·C·P·(1−P)`, symmetric too (not verified). (B) equals
@@ -284,6 +286,38 @@ independent of price).
   tails never. Real orders can sit inside the ladder's spread, so they win by price priority without any switch; the
   ladder is only hit by what they cannot fill.
 
+### 7.1 Fading the ladder out and in, and back (reversible)
+
+The collateral buys a target depth `b* = K / ln 2` (chosen at creation, #386). Real resting orders count toward it; the
+maker supplies only the rest. All numbers below are computed for `K = 100`, `b = 144.27`, with a plain-node script.
+
+- **Rule.** `b_maker = max(0, b* − b_real)`, where `b_real` is the real depth within a band around the mid, converted to
+  the `b` that gives the same price move per share (`p(1−p)/b`). It is the minimum-subsidy way to keep the depth at or
+  above `b*`: real depth costs the creator nothing and the subsidy grows with `b_maker` (water-filling).
+- **Depths add.** The inf-convolution of LMSRs with `b1` and `b2` is the LMSR with `b1 + b2` (checked on 2,000 random
+  positions, largest difference 1e-5). A fade changes one number; it is not a new curve.
+- **Out.** Withdraw the unfilled rungs in the band; filled rungs keep their bids (3.4). The price stays continuous. The
+  collateral stays locked until resolve: no refund on withdrawal, so a later fade-in needs no new money (this replaces
+  the early refund in 3.4 and the first draft of step 10).
+- **In, at the old state.** If real orders moved the price while the maker was out, the stale rungs are taken by
+  arbitrageurs until the maker's price meets the book's. The cost is `b·KL(p_book ‖ p_maker)`, the same formula as an
+  informed trader's reward (7): book at 60 / 70 / 80 / 90% against a maker at 50% costs 2.9 / 11.9 / 27.8 / 53.1.
+- **In, by re-anchoring.** A fresh layer at the reference price `p` with unspent reserve `R` has depth
+  `b' = R / ln(1/min(p, 1−p))` and a worst-case loss of exactly `R` (the loss bound of an LMSR that starts at `p`;
+  checked by brute force). With `R = K`, its price move per share against the original 50% market is 1.27 / 1.46 / 1.49 /
+  1.20 / 0.82 / 0.26 times at 60 / 70 / 80 / 90 / 95 / 99%. After a long one-way move `R` is small (15.2 at 90% for a
+  maker that took the whole move): a fresh layer then has about 5% of the depth, and re-entering at the old state is
+  much cheaper. Which of the two to use is a threshold on `b·KL` against `R` (open: the value).
+- **Budget.** At all times: the worst-case exposure of everything the maker holds plus the reserve of the rungs it
+  has posted is at most `K`. Each re-anchor is sized from `R = K − exposure`, so the bound is by construction.
+- **Timing.** Fade out only on depth that has rested for a time `T` (a resting order can be cancelled, so only its
+  persistence counts) and only on escrowed orders; fade in at once when real depth drops. With a switching cost
+  `b·KL`, a band between the two thresholds is the usual optimal shape (not proved here).
+- **The maker cannot run out of liquidity by trading.** At resolve it keeps exactly `b·ln(1/p_w)`, `p_w` the final price
+  of the winner: 100 / 41.5 / 15.2 / 1.45 / 0.14 at 50 / 75 / 90 / 99 / 99.9%, zero only in the limit. Its depth is `b`,
+  fixed; it quotes any size both ways, and its cash `C(q)` covers buying back every share it sold (in the ladder every
+  filled rung is a bid). The fee pot is no help here: at the measured median volume it holds about 0.02.
+
 ## 8. Options for the way from the LMSR to an order book
 
 | Option | Needs | Risks | Money invariants |
@@ -326,12 +360,15 @@ Each step can be an issue; the test is the first thing written.
    on fills per order. Tests: random sequences conserve the money model; the book is never crossed; with no user
    orders it equals step 7. Ideally after #363 step 2.
 9. **Reference price and the history columns** (7), `forecast.ts` weights by depth.
-10. **Withdrawal and the graduation rule:** reserve refunds, tails stay, hysteresis. Tests: the reserve formula against
-    brute force; no withdrawal raises the worst case; a withdrawn market still resolves and voids with balances conserved.
+10. **The reversible fade (7.1), last, and only once the book shows resting depth** (measure after 8 and 9): the band rule,
+    unfilled rungs only, no early refund, re-entry at the old state or by re-anchoring, tails stay. Tests: exposure plus
+    posted reserve is at most `K` over random sequences with fades; depths add; the `b·KL` cost of a stale re-entry
+    against brute force; a re-anchored layer's worst loss equals `R`; a faded market still resolves and voids with
+    balances conserved.
 11. **#363 step 2: one writer per market** (a Durable Object per market is the natural home of the matcher, since
     `lockMarket` already means one writer per market). Not a blocker for 1 to 7; it should come before step 8 gets busy.
 
-Order of dependencies: #363-1 → (#218, fee) → ladder (5–7) → limit orders (8) → reference price (9) → withdrawal (10);
+Order of dependencies: #363-1 → (#218, fee) → ladder (5–7) → limit orders (8) → reference price (9) → reversible fade (10);
 #363-2 helps from 8 on. #218 comes before the fee because with a spread, closing a pair by selling both sides pays it
 twice (`δ·Δ` for a pair worth exactly `Δ`), and a book needs the redeem.
 
