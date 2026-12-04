@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { cache, Suspense } from 'react';
+import { InstitutionMark, MARK_SIZE } from '@/components/InstitutionMark';
 import { ShareDialog } from '@/components/ShareDialog';
 import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { EmptyState, SectionHeading, Table, TableBody, Td, Th } from '@/components/ui';
@@ -80,7 +81,10 @@ export default async function InstitutionPage({ params }: Props) {
   return (
     <main>
       <div className="mt-2 text-center">
-        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">{name}</h1>
+        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">
+          <InstitutionMark name={name} size={MARK_SIZE.heading} className="mr-2.5" />
+          {name}
+        </h1>
         <p className="mb-4 text-[15px] text-subtle">
           {found.traders === 1 ? '1 trader' : `${found.traders} traders`} on qedmarket.{' '}
           <Link href={institutionsPath} className="underline">

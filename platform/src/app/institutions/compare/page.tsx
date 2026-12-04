@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Fragment, Suspense } from 'react';
+import { InstitutionMark } from '@/components/InstitutionMark';
 import { TableSkeleton } from '@/components/Skeleton';
 import { Button, EmptyState, NativeSelect, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
 import { compactMoney } from '@/lib/format';
@@ -87,6 +88,7 @@ async function Comparison({ names }: { names: string[] }) {
                 <Th className="w-40">&nbsp;</Th>
                 {columns.map((c) => (
                   <Th key={c.row.name} numeric className="pl-5 whitespace-normal">
+                    <InstitutionMark name={c.row.name} className="mr-1.5" />
                     <Link href={institutionPath(c.row.name)} className="hover:underline">
                       {c.row.name}
                     </Link>

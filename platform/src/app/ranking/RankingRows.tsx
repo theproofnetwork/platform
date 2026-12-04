@@ -1,6 +1,7 @@
 'use client';
 
 import { AccountTick } from '@/components/AccountHandle';
+import { InstitutionMark } from '@/components/InstitutionMark';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/ui';
@@ -150,9 +151,12 @@ export function RankingTable({
                   {withInstitution && (
                     <Td className="pl-4 font-sans text-[13px] text-muted">
                       {r.institution ? (
-                        <Link href={institutionPath(r.institution)} className="hover:underline">
-                          {r.institution}
-                        </Link>
+                        <>
+                          <InstitutionMark name={r.institution} className="mr-1.5" />
+                          <Link href={institutionPath(r.institution)} className="hover:underline">
+                            {r.institution}
+                          </Link>
+                        </>
                       ) : (
                         r.institutionHidden && (
                           <Tip content={INSTITUTION_HIDDEN_TEXT}>
