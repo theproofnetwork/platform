@@ -41,6 +41,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     dueAt: t(100),
     b: 100,
     collateralMicro: '0',
+    gifted: false,
     outcomes: [],
     volumeMicro: '0',
     orderCount: 0,

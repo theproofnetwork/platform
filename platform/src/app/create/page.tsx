@@ -8,7 +8,7 @@ import { CHECK_CHALLENGE } from '@/lib/contract';
 import { pickOrder, type CreateVerifier, type PendingMarketJson } from '@/lib/create-market';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { marketCollateralMicro, maxMarketCollateralMicro } from '@/server/engine';
+import { marketCollateralMicro, marketGiftAvailable, maxMarketCollateralMicro } from '@/server/engine';
 import { pendingMarketsOf, presentPendingMarket } from '@/server/pending-markets';
 import { findProblem, findVerifier, listVerifiers, presentProblem } from '@/server/views';
 import { CreateIntro, CreateLive, type AnotherTarget, type CreateInitial } from './CreateLive';
@@ -60,6 +60,7 @@ export default async function CreatePage({ searchParams }: Props) {
 async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>> }) {
   const viewer = await viewerFromHeaders(await headers());
   const account = viewer?.account ?? null;
+  const giftAvailable = account !== null && (await marketGiftAvailable(account));
 
   // A deprecated verifier takes no new challenges or markets (issue #154): it isn't offered.
   const listed = (await listVerifiers()).items;
@@ -119,6 +120,7 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
     another,
     collateralMicro: marketCollateralMicro().toString(),
     maxCollateralMicro: maxMarketCollateralMicro().toString(),
+    giftAvailable,
     viewer: {
       signedIn: account !== null,
       balanceMicro: account ? account.balanceMicro.toString() : null,

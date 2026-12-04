@@ -20,6 +20,7 @@ import {
   balanceOf,
   closePool,
   db,
+  givenGiftTreasury,
   makeChallenge,
   makeMarket,
   makeTrader,
@@ -381,6 +382,48 @@ describe('F-386: a market that waits for a check keeps the chosen collateral', (
     });
     expect(await db.select().from(markets)).toEqual([]);
     expect(await balanceOf(alice.account.id)).toBe(150n * UNIT);
+  });
+});
+
+describe('F-386 and #381: a free creation covers the usual collateral only', () => {
+  it('a larger collateral is paid by the creator, who keeps the free creation; the usual one is the treasury’s', async () => {
+    const creator = await makeTrader('creator');
+    const treasuryId = await givenGiftTreasury(4n);
+    const usual = marketCollateralMicro();
+    const before = await totalBalance();
+    const more = 200n * UNIT;
+    const paid = await open(creator.id, more);
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
+    expect(await balanceOf(treasuryId)).toBe(4n * usual);
+    const [market] = await db.select().from(markets).where(eq(markets.id, paid.marketId));
+    expect(market.collateralSponsorId).toBeNull();
+    const [account] = await db.select().from(accounts).where(eq(accounts.id, creator.id));
+    expect(account.freeMarketCreations).toBe(1);
+
+    // Asking for a gift with more than the usual collateral is refused before anything moves.
+    made += 1;
+    const challenge = await makeChallenge(`depth-${made}`);
+    await expect(
+      createMarket(
+        {
+          challengeId: challenge.id,
+          creatorId: creator.id,
+          dueAt: inDays(30),
+          collateralMicro: more,
+          requireGift: true,
+        },
+        db,
+      ),
+    ).rejects.toMatchObject({ code: 'market_gift_unavailable' });
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
+
+    // The usual collateral is the gift: the treasury pays, the creator keeps their balance and spends the creation.
+    const gifted = await open(creator.id);
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
+    expect(await balanceOf(treasuryId)).toBe(3n * usual);
+    const [giftedMarket] = await db.select().from(markets).where(eq(markets.id, gifted.marketId));
+    expect(giftedMarket.collateralSponsorId).toBe(treasuryId);
+    expect(await totalBalance()).toBe(before);
   });
 });
 

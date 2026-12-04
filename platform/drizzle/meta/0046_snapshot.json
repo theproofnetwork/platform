@@ -1,5 +1,5 @@
 {
-  "id": "34f00c52-67c1-40a3-b4f5-76d8de9a5d5c",
+  "id": "8a1b6fe0-12da-4d74-8ccf-e37dac325b0b",
   "prevId": "6111c9ba-e116-406c-9a70-f4e6147ac149",
   "version": "7",
   "dialect": "postgresql",
@@ -287,6 +287,13 @@
           "notNull": false,
           "default": 10
         },
+        "free_market_creations": {
+          "name": "free_market_creations",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "balance_micro": {
           "name": "balance_micro",
           "type": "bigint",
@@ -451,6 +458,10 @@
         "accounts_max_open_runs_not_negative": {
           "name": "accounts_max_open_runs_not_negative",
           "value": "\"accounts\".\"max_open_runs\" >= 0"
+        },
+        "accounts_free_market_creations_not_negative": {
+          "name": "accounts_free_market_creations_not_negative",
+          "value": "\"accounts\".\"free_market_creations\" >= 0"
         },
         "accounts_deleted_was_requested": {
           "name": "accounts_deleted_was_requested",
@@ -2706,6 +2717,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "collateral_sponsor_id": {
+          "name": "collateral_sponsor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "maker_account_id": {
           "name": "maker_account_id",
           "type": "uuid",
@@ -2932,6 +2949,22 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "markets_collateral_sponsor_idx": {
+          "name": "markets_collateral_sponsor_idx",
+          "columns": [
+            {
+              "expression": "collateral_sponsor_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"markets\".\"collateral_sponsor_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2967,6 +3000,19 @@
           "tableTo": "verifiers",
           "columnsFrom": [
             "verifier_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "markets_collateral_sponsor_id_accounts_id_fk": {
+          "name": "markets_collateral_sponsor_id_accounts_id_fk",
+          "tableFrom": "markets",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "collateral_sponsor_id"
           ],
           "columnsTo": [
             "id"
@@ -3398,11 +3444,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "collateral_micro": {
-          "name": "collateral_micro",
-          "type": "bigint",
+        "require_gift": {
+          "name": "require_gift",
+          "type": "boolean",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": false
         },
         "status": {
           "name": "status",

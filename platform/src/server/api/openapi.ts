@@ -248,7 +248,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Open a market',
       description:
-        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the collateral, which sets `b` (`b = collateral / ln 2`, so a larger one is a deeper market): by default and at least `marketCollateralMicro`, or `collateralMicro` up to `maxMarketCollateralMicro` (both in `GET /verifiers`). You put all of it at risk and get back what the maker did not lose. It is listed under `problem`, by default the problem of the challenge’s other markets. If the verifier must first check the challenge and has not yet passed it, the answer is `202` with a pending market: it opens by itself once the check passes (you pay the collateral then), or fails with the reason. Follow it with `GET /pending-markets/{id}`; you are also mailed. Asking again for the same one while it is checked returns the same pending market.',
+        'A `solved_by` market on an existing or inline challenge with a due date. The collateral sets `b` (`b = collateral / ln 2`, so a larger one is a deeper market): by default and at least `marketCollateralMicro`, or `collateralMicro` up to `maxMarketCollateralMicro` (both in `GET /verifiers`). The creator puts all of it at risk and gets back what the maker did not lose. Opening uses an available free creation before charging the creator; a free creation covers `marketCollateralMicro` only, so with more the creator pays all of it and keeps the creation. Set `requireGift: true` to refuse a paid opening. The market is listed under `problem`, by default the problem of the challenge’s other markets. If a challenge check is needed, the answer is `202` with a pending market. The gift or charge is applied when the market opens after a passing check. Follow it with `GET /pending-markets/{id}`. The creator is also mailed after it opens or fails.',
       scope: 'trade',
       request: body(S.CreateMarketRequest),
       ok: { status: 201, schema: S.Market, description: 'The market.' },
@@ -261,7 +261,7 @@ export function buildRegistry(): OpenAPIRegistry {
         400: 'validation_error: the request did not match the schema. invalid_due_date. invalid_collateral: `collateralMicro` is below `marketCollateralMicro` or above `maxMarketCollateralMicro`.',
         403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
-        409: 'insufficient_balance (also when `collateralMicro` is more than you hold), market_exists or slug_taken.',
+        409: 'insufficient_balance (also when `collateralMicro` is more than you hold), market_exists, market_gift_unavailable or slug_taken.',
         422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; verifier_deprecated: the verifier is deprecated, so it takes no new challenges or markets (use its `successorId`); or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },
@@ -346,7 +346,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Void a market',
       description:
-        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and the creator gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and whoever funded the market gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
       scope: 'admin',
       request: { params: idParam, ...body(S.VoidRequest) },
       ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },

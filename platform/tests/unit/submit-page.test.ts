@@ -46,6 +46,7 @@ const market: MarketJson = {
   dueAt: '2099-01-31T23:59:59.000Z',
   b: 144269504,
   collateralMicro: '100000000',
+  gifted: false,
   outcomes: [],
   volumeMicro: '0',
   orderCount: 0,

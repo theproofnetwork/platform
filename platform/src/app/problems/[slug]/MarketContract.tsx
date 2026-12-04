@@ -62,7 +62,10 @@ export function ContractBody({ market }: { market: MarketJson }) {
           <Row label="Created">
             <Mono>{utc(market.createdAt)}</Mono>
           </Row>
-          <Row label="Collateral">{money(market.collateralMicro)}</Row>
+          <Row label="Collateral">
+            {money(market.collateralMicro)}
+            {market.gifted && ' (funded by the platform)'}
+          </Row>
           <Row label="Liquidity b">
             <Mono>{market.b}</Mono>
           </Row>

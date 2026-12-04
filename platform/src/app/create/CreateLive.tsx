@@ -76,6 +76,7 @@ export interface CreateInitial {
   collateralMicro: string;
   /** The most one may be (`maxMarketCollateralMicro`, issue #386). */
   maxCollateralMicro: string;
+  giftAvailable: boolean;
   viewer: { signedIn: boolean; balanceMicro: string | null };
   pending: PendingMarketJson[];
 }
@@ -86,9 +87,9 @@ export interface CreateInitial {
  * market, a `202` to its pending page.
  */
 export function CreateLive({ initial }: { initial: CreateInitial }) {
-  const { another, viewer } = initial;
+  const { another, viewer, giftAvailable } = initial;
   const minMicro = BigInt(initial.collateralMicro);
-  const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < minMicro;
+  const short = !giftAvailable && viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < minMicro;
   // The collateral to put in (issue #386): from the usual one up to the most, and never more than the balance.
   const [chosen, setChosen] = useState(minMicro);
   const balance = viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro);
@@ -100,6 +101,8 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
     valueMicro: chosen > maxMicro ? maxMicro : chosen,
     onChange: setChosen,
   };
+  // A free creation (#381) covers the usual collateral only: with more chosen, the creator pays all of it.
+  const gifted = giftAvailable && depth.valueMicro === minMicro;
   // What was typed before signing in, for the form (#140's review): back in it, to open or not.
   const keptNew = useDraft(viewer.signedIn && !another ? createKey : null, (d) => createDraft(d, initial.verifiers));
   const keptAnother = useDraft(viewer.signedIn && another ? anotherKey(another.problem.id) : null, (d) =>
@@ -127,6 +130,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             disabled={short}
             signedOut={!viewer.signedIn}
             depth={depth}
+            requireGift={gifted}
           />
         ) : (
           <NewForm
@@ -136,9 +140,16 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             disabled={short}
             signedOut={!viewer.signedIn}
             depth={depth}
+            requireGift={gifted}
           />
         )}
-        <Cost collateralMicro={depth.valueMicro.toString()} balanceMicro={viewer.balanceMicro} short={short} />
+        <Cost
+          collateralMicro={depth.valueMicro.toString()}
+          balanceMicro={viewer.balanceMicro}
+          short={short}
+          giftAvailable={gifted}
+          giftSkipped={giftAvailable && !gifted}
+        />
       </div>
 
       {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
@@ -151,15 +162,27 @@ function Cost({
   collateralMicro,
   balanceMicro,
   short,
+  giftAvailable,
+  giftSkipped = false,
 }: {
   collateralMicro: string;
   balanceMicro: string | null;
   short: boolean;
+  giftAvailable: boolean;
+  /** A free creation is there but covers the usual collateral only, and more is chosen: the creator pays all of it. */
+  giftSkipped?: boolean;
 }) {
   return (
     <Panel title="What it costs" className="self-start">
-      <KeyValue label="Collateral">
-        <b>{money(collateralMicro)}</b>
+      <KeyValue label="Your collateral cost">
+        {giftAvailable ? (
+          <span className="flex items-center gap-2">
+            <s className="text-muted decoration-down">{money(collateralMicro)}</s>
+            <b className="text-down">Free</b>
+          </span>
+        ) : (
+          <b>{money(collateralMicro)}</b>
+        )}
       </KeyValue>
       {balanceMicro !== null && (
         <KeyValue label="Your balance" className="mt-1">
@@ -168,20 +191,21 @@ function Cost({
       )}
       {short && <Note ok={false}>Your balance is below the collateral.</Note>}
       <Fine>
-        The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less
-        per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes
-        back to you.
+        {giftAvailable
+          ? 'You have a free market creation. The platform covers the collateral and receives what remains when the market resolves.'
+          : `The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes back to you.${giftSkipped ? ' A free creation covers the usual collateral only, so with more you pay all of it and keep the creation.' : ''}`}
       </Fine>
       <Fine>
-        If the verifier first checks the statement, the market is pending until it passes, and you pay only when it
-        opens. The check itself counts against your verification quota.
+        If the verifier checks the statement first, the market opens once it passes. The check counts toward your
+        verification quota.{' '}
+        {giftAvailable ? 'You use the gift when the market opens.' : 'You pay when the market opens.'}
       </Fine>
     </Panel>
   );
 }
 
 /** Posts the request and goes where the answer says; returns a message when it was refused. */
-function useCreate() {
+function useCreate(requireGift: boolean) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -197,7 +221,7 @@ function useCreate() {
       const res = await fetch('/api/v1/markets', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(built.body),
+        body: JSON.stringify({ ...built.body, requireGift }),
       });
       const body = await res.json().catch(() => null);
       if (res.status === 201) {
@@ -214,7 +238,7 @@ function useCreate() {
       const code: string | undefined = body?.error?.code ?? (res.status === 401 ? 'unauthorized' : undefined);
       track('market_refused', { reason: code ?? String(res.status) });
       setNote({ ok: false, text: (code && CREATE_MESSAGES[code]) || body?.error?.message || 'Something went wrong.' });
-      if (res.status === 401) router.refresh();
+      if (res.status === 401 || code === 'market_gift_unavailable') router.refresh();
     } catch {
       setNote({ ok: false, text: 'The request failed. Check your connection and try again.' });
     }
@@ -282,12 +306,14 @@ export function NewForm({
   verifiers,
   disabled: short,
   signedOut,
+  requireGift = false,
   kept = null,
   depth,
 }: {
   verifiers: CreateVerifier[];
   disabled: boolean;
   signedOut: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `createDraft`. */
   kept?: CreateDraft | null;
   /** The collateral to choose (issue #386); without it the market takes the usual one. */
@@ -307,7 +333,7 @@ export function NewForm({
   const [due, setDue] = useDefaultDue(kept?.due || null);
   // No custom URL any more (#171): the slug is always made from the statement and the due date.
   const slug = '';
-  const { busy, note, send } = useCreate();
+  const { busy, note, send } = useCreate(requireGift);
   const disabled = !verifier || busy || short;
   const source = marketSource(repo);
   const commit = editedCommit ?? source.commit ?? '';
@@ -526,6 +552,7 @@ export function AnotherForm({
   targets,
   disabled: short,
   signedOut,
+  requireGift = false,
   kept = null,
   depth,
 }: {
@@ -533,6 +560,7 @@ export function AnotherForm({
   targets: AnotherTarget[];
   disabled: boolean;
   signedOut: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `anotherDraft`. */
   kept?: { challengeId: string; due: string; slug: string } | null;
   /** The collateral to choose (issue #386); without it the market takes the usual one. */
@@ -546,7 +574,7 @@ export function AnotherForm({
   const [due, setDue] = useDefaultDue(kept?.due || null, target?.dues);
   // No custom URL any more (#171): the slug is always made from the statement and the due date.
   const slug = '';
-  const { busy, note, send } = useCreate();
+  const { busy, note, send } = useCreate(requireGift);
   // Said before the button, not after it is refused (issue #388): a market is already due at exactly that time.
   const taken = target !== undefined && due !== '' && dueIsTaken(due, target.dues);
   const disabled = !target?.ready || busy || short;
