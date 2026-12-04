@@ -5,29 +5,40 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * `npm run test:quick` (#364): the unit tests, and of the integration tests only the files that import something this
- * branch changed (`vitest --changed`, which follows the imports). A one-line change then does not wait for the whole
- * suite, which takes 12 minutes on a Windows machine. It is a first signal. `main` and the full CI run still run every
- * file, and so should you before you ask for a merge.
+ * `npm run test:quick` (#364): the unit tests, and of the integration tests only the files that this branch can have
+ * changed the result of. A one-line change then does not wait for the whole suite, which takes 12 minutes on a Windows
+ * machine. It is a first signal. `main` and CI run every file, and so should you before you ask for a merge.
  *
- * `vitest --changed` follows imports. It cannot follow a test that reads a file (a migration, `config/`, the JSON
- * Schemas in `contract/`), so a change to such a file is named, and the integration files are then not enough.
+ * Which integration files: those that import something changed (`vitest --changed` follows the imports), and those
+ * that name a changed file's path, because they read it as text (a guard on a source file, a migration).
+ *
+ * What it cannot see is named at the end: a change to a file that no test imports or names, such as the JSON Schemas in
+ * `contract/` or `config/`, can still break a test that finds the file some other way.
  */
 
-/** Where the code and its tests are, relative to the repository root. */
+/** Changes `vitest --changed` follows into the tests: the code and the tests, but not the setup that every test loads. */
 const FOLLOWED = /^platform\/(src|tests)\/.+\.(ts|tsx)$/;
+const SETUP = 'platform/tests/setup-env.ts';
 
 /**
  * The changed files (paths from the repository root) that `vitest --changed` cannot connect to the tests that
- * depend on them: everything but the TypeScript under `platform/src` and `platform/tests`.
+ * depend on them: everything but the TypeScript under `platform/src` and `platform/tests`, and the setup file.
  */
 export function unfollowed(changed: string[]): string[] {
-  return changed.filter((file) => !FOLLOWED.test(file));
+  return changed.filter((file) => file === SETUP || !FOLLOWED.test(file));
 }
 
-function git(args: string[]): string[] {
+/** The paths, relative to `platform/`, that a test may spell out to read the file as text. */
+export function readablePaths(changed: string[]): string[] {
+  return changed
+    .filter((file) => file.startsWith('platform/'))
+    .map((file) => file.slice('platform/'.length))
+    .filter((file) => /^(src|drizzle|config)\//.test(file));
+}
+
+function git(args: string[], okStatus = 0): string[] {
   const run = spawnSync('git', args, { encoding: 'utf8' });
-  if (run.status !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr.trim()}`);
+  if (run.status !== okStatus && run.status !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr.trim()}`);
   return run.stdout.split('\n').filter(Boolean);
 }
 
@@ -62,6 +73,14 @@ function main(): number {
   } else {
     console.log('test:quick: integration tests that import a changed file');
     failed = vitest(['tests/integration', `--changed=${base}`, '--passWithNoTests']) !== 0 || failed;
+    // `git grep` answers 1 for no match.
+    const readers = new Set(
+      readablePaths(changed).flatMap((path) => git(['grep', '-l', '-F', '-e', path, '--', 'tests/integration'], 1)),
+    );
+    if (readers.size > 0) {
+      console.log(`test:quick: integration tests that name a changed file: ${[...readers].join(', ')}`);
+      failed = vitest([...readers]) !== 0 || failed;
+    }
   }
 
   const outside = unfollowed(changed);

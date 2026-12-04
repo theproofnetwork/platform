@@ -8,10 +8,13 @@ import type { Reporter, TestModule } from 'vitest/node';
  * Not part of `vitest.config.mts`, so the local runs are as they were. CI asks for it on the command line:
  * `vitest run --reporter=default --reporter=./tests/timing-reporter.ts`.
  *
- * - `TEST_TIMINGS_TITLE`: the heading of the summary (for example "Integration tests, shard 2/3").
- * - `GITHUB_STEP_SUMMARY`: where the Markdown goes in CI. Without it, the table is printed to the console.
- * - `TEST_TIMINGS_JSON`: a path; the same numbers as JSON, to compare two runs (Windows against CI) or to balance shards.
+ * - `TEST_TIMINGS_TITLE`: the heading of the summary (for example "Integration tests, shard 2 of 4").
+ * - `GITHUB_STEP_SUMMARY`: where the Markdown goes in CI. The slowest files are also printed to the log.
+ * - `TEST_TIMINGS_JSON`: a path; the same numbers as JSON, to compare two runs (Windows against CI).
  * - `TEST_TIMINGS_TOP`: how many files the first table lists (default 10). The second table lists all of them.
+ *
+ * For integration files the summary also has the seconds in the format of `shard-weights.json`, which deals the files
+ * out to the shards (`deal-shards.ts`): copy the weights of all shards over it now and then.
  */
 type Row = {
   file: string;
@@ -63,12 +66,19 @@ export default class TimingReporter implements Reporter {
     const sum = (pick: (r: Row) => number) => rows.reduce((acc, r) => acc + pick(r), 0);
     const top = Number(process.env.TEST_TIMINGS_TOP ?? 10);
     const title = process.env.TEST_TIMINGS_TITLE ?? 'Test timings';
+    const overview =
+      `${rows.length} files, ${sum((r) => r.tests)} tests. Sum over the files: ${seconds(sum((r) => r.total))} s, ` +
+      `of which tests ${seconds(sum((r) => r.run))} s, loading ${seconds(sum((r) => r.load))} s, ` +
+      `setup ${seconds(sum((r) => r.setup))} s. Files that run side by side add up to more than the wall time.`;
+
+    const integration = rows
+      .filter((r) => r.file.startsWith('tests/integration/'))
+      .sort((a, b) => (a.file < b.file ? -1 : 1));
+    const weights = Object.fromEntries(integration.map((r) => [r.file, Math.max(1, Math.round(r.total / 1000))]));
     const md = [
       `### ${title}`,
       '',
-      `${rows.length} files, ${sum((r) => r.tests)} tests. Sum over the files: ${seconds(sum((r) => r.total))} s, ` +
-        `of which tests ${seconds(sum((r) => r.run))} s, loading ${seconds(sum((r) => r.load))} s, ` +
-        `setup ${seconds(sum((r) => r.setup))} s. Files that run side by side add up to more than the wall time.`,
+      overview,
       '',
       `The ${Math.min(top, rows.length)} slowest files:`,
       '',
@@ -80,10 +90,28 @@ export default class TimingReporter implements Reporter {
       '',
       '</details>',
       '',
+      ...(integration.length > 0
+        ? [
+            '<details><summary>Seconds per integration file, as in shard-weights.json</summary>',
+            '',
+            '```json',
+            JSON.stringify(weights, null, 2),
+            '```',
+            '',
+            '</details>',
+            '',
+          ]
+        : []),
     ].join('\n');
 
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${md}\n`);
-    else console.log(`\n${md}`);
+    // The job summary is not in the API or the log, so the slowest files are in the log too.
+    console.log(`\n${title}: ${overview}\nThe ${Math.min(top, rows.length)} slowest files:`);
+    for (const r of rows.slice(0, top)) {
+      console.log(
+        `  ${seconds(r.total).padStart(5)} s  ${r.file}  (tests ${seconds(r.run)}, load ${seconds(r.load)}, setup ${seconds(r.setup)})`,
+      );
+    }
     if (process.env.TEST_TIMINGS_JSON) writeFileSync(process.env.TEST_TIMINGS_JSON, JSON.stringify(rows, null, 1));
   }
 }
