@@ -35,7 +35,6 @@ export const API_ERROR_CODES = [
   // limit orders (issue #219)
   'limit_orders_unsupported',
   'self_cross',
-  'too_many_orders',
   'order_not_open',
   'too_many_fills',
   // from the HTTP layer
@@ -153,7 +152,6 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   admin_cannot_trade: 403,
   limit_orders_unsupported: 409,
   self_cross: 409,
-  too_many_orders: 409,
   order_not_open: 409,
   too_many_fills: 409,
 };

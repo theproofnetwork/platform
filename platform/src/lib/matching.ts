@@ -39,8 +39,8 @@
  *
  * ## Limits
  *
- * An order meets at most {@link MAX_FILLS_PER_ORDER} resting orders, so that the accounts it locks stay few; the rest
- * is not filled (and, for a limit order, not rested, as it still crosses). An order never trades with its own
+ * An order meets at most {@link MAX_FILLS_PER_ORDER} resting orders, a technical guard on one transaction; an order that
+ * would meet more is refused whole (`too_many_fills`), never cut short, and has nothing written. An order never trades with its own
  * account: reaching one of its own orders is an error ({@link SelfCrossError}), not a skip, so that nobody can walk
  * past its own order to trade at a worse one.
  */
@@ -49,12 +49,8 @@
 export const TICKS_PER_CREDIT = 100;
 export const MIN_TICKS = 1;
 export const MAX_TICKS = 99;
-/** The least a resting order may hold (1 share). A taker may take less. */
-export const MIN_ORDER_MICRO = 1_000_000n;
-/** How many resting orders an account may have open in one market. */
-export const MAX_OPEN_ORDERS = 20;
-/** How many resting orders one incoming order may meet: the accounts a transaction locks stay few (spec, section 4). */
-export const MAX_FILLS_PER_ORDER = 50;
+/** How many resting orders one incoming order may meet: a guard on the size of one transaction, not a limit on orders. */
+export const MAX_FILLS_PER_ORDER = 1000;
 
 export type Outcome = 'yes' | 'no';
 export type Action = 'buy' | 'sell';

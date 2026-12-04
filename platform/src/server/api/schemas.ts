@@ -1045,7 +1045,7 @@ export const LimitOrderRequest = z
     side: z.enum(['buy', 'sell']),
     sharesMicro: TradeSize.meta({
       description:
-        'How many shares, positive for a sale too: at least 1 share (`1000000`). At most 2^53 − 1. A sale needs the shares free: held, and not in another open sale.',
+        'How many shares, positive for a sale too: any positive number, as for a market order (at most 2^53 − 1 micro-shares, what the market maker can price exactly). A sale needs the shares free: held, and not in another open sale.',
     }),
     limitLevel: LimitLevel,
     idempotencyKey: IdempotencyKey.optional().meta({
@@ -1071,9 +1071,9 @@ export const LimitOrder = z
         'The cash held for an open buy, in the market maker’s account: `limitLevel` hundredths of a `$𝕚` for each share left, rounded up. `"0"` for a sale (its shares stay yours, not for sale elsewhere) and for an order that is no longer open.',
     }),
     status: z.enum(['open', 'filled', 'cancelled']),
-    closedFor: z.enum(['user', 'resolved', 'voided', 'fill_cap']).nullable().meta({
+    closedFor: z.enum(['user', 'resolved', 'voided']).nullable().meta({
       description:
-        'Once `cancelled`: `user` (you cancelled it), `resolved` or `voided` (the market ended; the escrow came back), `fill_cap` (it crossed more than 50 resting orders at once: those were filled, the rest was dropped). `null` otherwise.',
+        'Once `cancelled`: `user` (you cancelled it), `resolved` or `voided` (the market ended; the escrow came back). `null` otherwise.',
     }),
     createdAt: Timestamp,
     closedAt: TimestampOrNull,
@@ -1087,8 +1087,7 @@ export const LimitOrder = z
 export const LimitOrderResult = z
   .object({
     order: LimitOrder.meta({
-      description:
-        'As it is after placing: `open` (all or part of it rests), `filled` (all of it crossed), or `cancelled` with `closedFor: "fill_cap"`.',
+      description: 'As it is after placing: `open` (all or part of it rests), `filled` (all of it crossed).',
     }),
     fill: Fill.nullable().meta({
       description:

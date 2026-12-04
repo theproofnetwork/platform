@@ -754,7 +754,7 @@ export const restingOrders = pgTable(
       .notNull()
       .default('open'),
     /** Why a cancelled order was cancelled: by its owner, by the market ending, or its rest dropped at the fill cap. */
-    closedFor: text('closed_for', { enum: ['user', 'resolved', 'voided', 'fill_cap'] }),
+    closedFor: text('closed_for', { enum: ['user', 'resolved', 'voided'] }),
     /** Time priority: assigned as it is written, under the market's lock, so a lower number is older. */
     seq: bigint('seq', { mode: 'bigint' }).generatedAlwaysAsIdentity().notNull(),
     idempotencyKey: text('idempotency_key'),

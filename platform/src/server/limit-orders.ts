@@ -13,8 +13,6 @@ import {
 import { tradeFeeMicro } from '@/lib/fee';
 import {
   MAX_FILLS_PER_ORDER,
-  MAX_OPEN_ORDERS,
-  MIN_ORDER_MICRO,
   SelfCrossError,
   cashAt,
   isValidTicks,
@@ -48,7 +46,7 @@ import {
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { getMaker } from './makers';
 import { participate, takenPartAt } from './participants';
-import { lockedSharesOf, matchView, openCountOf, openOrdersOf } from './resting-orders';
+import { lockedSharesOf, matchView, openOrdersOf } from './resting-orders';
 import { getTradeFeeBps } from './settings';
 
 /**
@@ -85,7 +83,7 @@ export interface LimitOrderView {
   escrowMicro: bigint;
   status: 'open' | 'filled' | 'cancelled';
   /** Why a cancelled order is: its owner, the market ending, or the fill cap. */
-  closedFor: 'user' | 'resolved' | 'voided' | 'fill_cap' | null;
+  closedFor: 'user' | 'resolved' | 'voided' | null;
   createdAt: Date;
   closedAt: Date | null;
 }
@@ -166,14 +164,11 @@ function replayOf(prev: RestingRow, input: LimitOrderInput): PlacedLimitOrder {
 }
 
 async function runLimitOrder(input: LimitOrderInput, database: Db): Promise<PlacedLimitOrder> {
-  if (input.sharesMicro < MIN_ORDER_MICRO || input.sharesMicro > MAX_TRADE_MICRO) {
-    throw new EngineError(
-      'invalid_size',
-      `a limit order is from ${MIN_ORDER_MICRO} to ${MAX_TRADE_MICRO} micro-shares`,
-      {
-        sharesMicro: input.sharesMicro.toString(),
-      },
-    );
+  // Any positive size, as for a market order: the bound is the one the makers can price exactly.
+  if (input.sharesMicro < 1n || input.sharesMicro > MAX_TRADE_MICRO) {
+    throw new EngineError('invalid_size', `an order is from 1 to ${MAX_TRADE_MICRO} micro-shares`, {
+      sharesMicro: input.sharesMicro.toString(),
+    });
   }
   if (!isValidTicks(input.limitLevel)) {
     throw new EngineError('invalid_size', 'a limit level is a whole percent from 1 to 99');
@@ -451,14 +446,18 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   const walk = walkBook(board, open, accountId, order);
   const { plan } = walk;
   if (rest === null) requireWhole(walk, order);
-  // What of a limit order is left rests, unless it stopped at the fill cap, which drops the rest (`closed_for`).
-  const restMicro = rest !== null && plan.stopped !== 'cap' ? plan.remainingMicro : 0n;
-  const droppedMicro = rest !== null && plan.stopped === 'cap' ? plan.remainingMicro : 0n;
-  if (restMicro > 0n && (await openCountOf(tx, market.id, accountId)) >= MAX_OPEN_ORDERS) {
-    throw new EngineError('too_many_orders', `at most ${MAX_OPEN_ORDERS} open orders in a market: cancel one first`, {
-      maxOpen: MAX_OPEN_ORDERS,
-    });
+  // The guard on one transaction: an order that would meet more is refused whole, never cut short (no rest on a crossing book).
+  if (plan.stopped === 'cap') {
+    throw new EngineError(
+      'too_many_fills',
+      `this order would meet more than ${MAX_FILLS_PER_ORDER} resting orders: place it in smaller parts`,
+      {
+        maxFills: MAX_FILLS_PER_ORDER,
+      },
+    );
   }
+  // What of a limit order is left rests.
+  const restMicro = rest !== null ? plan.remainingMicro : 0n;
   const crossed = plan.filledMicro > 0n;
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (crossed && walk.costMicro === 0n) {
@@ -698,7 +697,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
 
   let rested: RestingRow | null = null;
   if (rest !== null) {
-    const status = restMicro > 0n ? 'open' : droppedMicro > 0n ? 'cancelled' : 'filled';
+    const status = restMicro > 0n ? 'open' : 'filled';
     [rested] = await tx
       .insert(restingOrders)
       .values({
@@ -708,10 +707,10 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
         side: order.action,
         limitTicks: order.limitTicks!,
         sizeMicro: order.sizeMicro,
-        remainingMicro: restMicro + droppedMicro,
+        remainingMicro: restMicro,
         escrowMicro,
         status,
-        closedFor: status === 'cancelled' ? 'fill_cap' : null,
+        closedFor: null,
         closedAt: status === 'open' ? null : sql`clock_timestamp()`,
         idempotencyKey: rest.idempotencyKey,
         via: input.via,

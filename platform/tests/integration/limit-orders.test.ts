@@ -293,12 +293,16 @@ describe('limit orders on a market with a book (issue #219)', () => {
     expect(tape.items.length).toBe(rows.filter((o) => o.restingOrderId === null).length);
   });
 
-  it('F-219-limit-caps: at most 20 open orders an account and market, and at least 1 share each', async () => {
-    const { m, cash } = await openBook();
-    for (let level = 1; level <= 20; level += 1) await limit(cash.id, m, 'yes', 'buy', M, level);
-    await expect(limit(cash.id, m, 'yes', 'buy', M, 21)).rejects.toMatchObject({ code: 'too_many_orders' });
-    await expect(limit(cash.id, m, 'yes', 'buy', M / 2n, 21)).rejects.toMatchObject({ code: 'invalid_size' });
+  it('F-219-limit-no-caps: any number of open orders, any positive size, and only a size of nothing is refused', async () => {
+    const { m, cash, holder } = await openBook();
+    for (let i = 0; i < 45; i += 1) await limit(cash.id, m, 'yes', 'buy', M, 1 + (i % 40));
+    const tiny = await limit(cash.id, m, 'yes', 'buy', 1n, 41);
+    expect(tiny.order.status).toBe('open');
     await sound();
+    // The one micro-share is met like any other order, as part of a taker that costs something.
+    await limit(holder.id, m, 'yes', 'sell', 3n * M, 41);
+    await sound();
+    await expect(limit(cash.id, m, 'yes', 'buy', 0n, 21)).rejects.toMatchObject({ code: 'invalid_size' });
   });
 
   it('F-219-limit-pause: a paused market takes no new order, and still lets an owner cancel', async () => {

@@ -335,9 +335,8 @@ the open orders and the maker's levels, in whole percent. Every other market (th
 property tests); `server/limit-orders.ts` carries them out and `server/resting-orders.ts` reads and closes the orders.
 
 - **One path.** A market order and a limit order are the same walk (`bookTrade`): the open orders and the levels, price
-  order, the oldest first at equal prices, a resting order before a level at its price, at most 50 fills. What crosses
-  fills at once at the resting order's price, and the rest of a limit order rests (at most 20 open orders an account and
-  market, at least 1 share). `quote` and `trade` use it for a market with a book, and the same code fills both.
+  order, the oldest first at equal prices, a resting order before a level at its price, at most 1000 fills (a guard on one transaction: an order that would meet more is refused whole). What crosses
+  fills at once at the resting order's price, and the rest of a limit order rests (no limit on the number or the size of open orders). `quote` and `trade` use it for a market with a book, and the same code fills both.
 - **Fills.** A buy meets a sale as a transfer of shares and cash. Two buys of opposite outcomes make a pair (the pool grows
   by 1 a pair), two sales of opposite outcomes hand a pair back. Every account a fill touches then has its free pairs
   closed, and each resting owner gets a row of `orders` of its own (`resting_order_id`) that the tape, the price history

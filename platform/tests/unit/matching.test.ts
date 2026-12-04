@@ -271,14 +271,20 @@ describe('F-219-limit-fills: the cap, the lots and the account itself', () => {
 
   it('F-219-limit-cap: an order meets at most MAX_FILLS_PER_ORDER resting orders and says it stopped', () => {
     const plan = planOrder(
-      { accountId: 't', outcome: 'yes', action: 'buy', sizeMicro: 80n * UNIT, limitTicks: null },
-      asks(60),
+      {
+        accountId: 't',
+        outcome: 'yes',
+        action: 'buy',
+        sizeMicro: BigInt(MAX_FILLS_PER_ORDER + 30) * UNIT,
+        limitTicks: null,
+      },
+      asks(MAX_FILLS_PER_ORDER + 30),
       [],
     );
     expect(plan.fills).toBe(MAX_FILLS_PER_ORDER);
     expect(plan.stopped).toBe('cap');
     expect(plan.filledMicro).toBe(BigInt(MAX_FILLS_PER_ORDER) * UNIT);
-    expect(plan.remainingMicro).toBe(80n * UNIT - plan.filledMicro);
+    expect(plan.remainingMicro).toBe(30n * UNIT);
     // The cap is only what was asked: fewer fills at a lower cap, none when the order fits.
     const small = planOrder(
       { accountId: 't', outcome: 'yes', action: 'buy', sizeMicro: 80n * UNIT, limitTicks: null },
@@ -297,11 +303,17 @@ describe('F-219-limit-fills: the cap, the lots and the account itself', () => {
   });
 
   it('F-219-limit-cap: the maker takes what the resting orders left once the cap is reached only when nothing better is left', () => {
-    // Fifty-one orders at 60 and a level at 70: past the cap the next best is still an order, so it stops there.
+    // One more order than the cap at 60 and a level at 70: past the cap the next best is still an order, so it stops there.
     const level: MakerLevel = { sizeMicro: 100n * UNIT, priceNum: 70n, priceDen: 100n };
     const plan = planOrder(
-      { accountId: 't', outcome: 'yes', action: 'buy', sizeMicro: 80n * UNIT, limitTicks: null },
-      asks(51),
+      {
+        accountId: 't',
+        outcome: 'yes',
+        action: 'buy',
+        sizeMicro: BigInt(MAX_FILLS_PER_ORDER + 30) * UNIT,
+        limitTicks: null,
+      },
+      asks(MAX_FILLS_PER_ORDER + 1),
       [level],
     );
     expect(plan.stopped).toBe('cap');

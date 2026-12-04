@@ -29,7 +29,6 @@ export type EngineErrorCode =
   | 'admin_cannot_trade'
   | 'limit_orders_unsupported'
   | 'self_cross'
-  | 'too_many_orders'
   | 'order_not_open'
   | 'too_many_fills';
 

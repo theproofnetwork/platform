@@ -38,21 +38,6 @@ export async function openOrdersOf(ex: Executor, marketId: string): Promise<Rest
     .orderBy(asc(restingOrders.seq));
 }
 
-/** How many orders an account has open in a market. */
-export async function openCountOf(ex: Executor, marketId: string, accountId: string): Promise<number> {
-  const [row] = await ex
-    .select({ n: sql<number>`count(*)::int` })
-    .from(restingOrders)
-    .where(
-      and(
-        eq(restingOrders.marketId, marketId),
-        eq(restingOrders.accountId, accountId),
-        eq(restingOrders.status, 'open'),
-      ),
-    );
-  return row?.n ?? 0;
-}
-
 /** The accounts with an order open in a market, in id order: to lock before the orders are closed. */
 export async function ownersOfOpen(ex: Executor, marketId: string): Promise<string[]> {
   const rows = await ex

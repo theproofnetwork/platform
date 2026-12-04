@@ -27,8 +27,10 @@ const op = fc.record({
   kind: fc.constantFrom('market', 'limit', 'limit', 'cancel'),
   side: fc.constantFrom('yes', 'no'),
   action: fc.constantFrom('buy', 'sell'),
-  shares: fc.integer({ min: 1, max: 30 }),
-  level: fc.integer({ min: 40, max: 60 }),
+  shares: fc.oneof(fc.integer({ min: 1, max: 30 }), fc.constant(0)),
+  // Whole shares, or a small part of one: any positive size rests.
+  part: fc.integer({ min: 1, max: 999_999 }),
+  level: fc.integer({ min: 1, max: 99 }),
 });
 
 describe('money with limit orders (issue #219)', () => {
@@ -36,7 +38,7 @@ describe('money with limit orders (issue #219)', () => {
     let n = 0;
     await fc.assert(
       fc.asyncProperty(
-        fc.array(op, { minLength: 5, maxLength: 25 }),
+        fc.array(op, { minLength: 5, maxLength: 60 }),
         fc.constantFrom('yes', 'void'),
         async (ops, end) => {
           await resetDatabase();
@@ -51,7 +53,7 @@ describe('money with limit orders (issue #219)', () => {
             const id = people[o.who].id;
             try {
               if (o.kind === 'market') {
-                const size = BigInt(o.shares) * M;
+                const size = BigInt(o.shares) * M + BigInt(o.part);
                 await trade(id, m.marketId, outcome(o.side), o.action === 'buy' ? size : -size, MAX, null, db);
               } else if (o.kind === 'limit') {
                 await placeLimitOrder(
@@ -60,7 +62,7 @@ describe('money with limit orders (issue #219)', () => {
                     marketId: m.marketId,
                     outcome: o.side as 'yes' | 'no',
                     side: o.action as 'buy' | 'sell',
-                    sharesMicro: BigInt(o.shares) * M,
+                    sharesMicro: BigInt(o.shares) * M + BigInt(o.part),
                     limitLevel: o.level,
                     idempotencyKey: null,
                     via: null,
