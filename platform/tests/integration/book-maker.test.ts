@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, markets, orders, outcomes, settings } from '@/db/schema';
 import { buildBook, boundaryPositions, reach } from '@/lib/book';
-import { decodeBook, encodeBook } from '@/lib/book-params';
+import { decodeBook, encodeBook, encodeRecipe } from '@/lib/book-params';
 import { makerValueMicro, previewVoid, quote, resolve, trade, voidMarket } from '@/server/engine';
 import { EngineError } from '@/server/errors';
 import { checkMoney } from '@/server/money-check';
@@ -116,17 +116,14 @@ describe('the book as a market maker (issue #219)', () => {
     expect(await makerBalance(second)).toBe(row.collateralMicro);
     expect(await makerValueMicro(second.marketId)).toBe(row.collateralMicro);
 
-    // The levels are stored, whole, as integers: 490 a side for 0.1% steps to 99%, with the cap of levels for one
-    // order, and they are the ones `buildBook` makes.
-    const stored = JSON.parse(row.makerParams!) as { v: number; max: number; up: string[][]; down: string[][] };
-    expect(stored.v).toBe(1);
-    expect(stored.max).toBe(250);
-    expect(stored.up).toHaveLength(490);
-    expect(stored.down).toHaveLength(490);
-    for (const [size, cost] of [...stored.up, ...stored.down]) {
-      expect(size).toMatch(/^\d+$/);
-      expect(cost).toMatch(/^\d+$/);
-    }
+    // What is stored with the market is the recipe of its levels, a few numbers; the levels are 490 a side for 0.1%
+    // steps to 99% and the cap of levels for one order, and they are the ones `buildBook` makes, as stored whole before.
+    expect(row.makerParams).toBe(encodeRecipe());
+    expect(row.makerParams!.length).toBeLessThan(100);
+    expect(decodeBook(row.makerParams!, row.b)).toEqual(decodeBook(encodeBook(buildBook(row.b)), row.b));
+    expect(decodeBook(row.makerParams!, row.b).up).toHaveLength(490);
+    expect(decodeBook(row.makerParams!, row.b).down).toHaveLength(490);
+    expect(decodeBook(row.makerParams!, row.b).maxLevels).toBe(250);
     const book = decodeBook(row.makerParams!, row.b);
     const built = buildBook(row.b);
     expect(book).toEqual(built);
@@ -144,7 +141,8 @@ describe('the book as a market maker (issue #219)', () => {
     // the trader, the maker and the market's share counts, on both sides of the opening. The opening is boundary 490
     // of 980, and an order takes at most 250 levels: the picks are from 250 below it to 250 above it.
     const probe = await marketOf('book', 'probe');
-    const boundaries = boundaryPositions(decodeBook((await marketRow(probe.m.marketId)).makerParams!, 1));
+    const probeRow = await marketRow(probe.m.marketId);
+    const boundaries = boundaryPositions(decodeBook(probeRow.makerParams!, probeRow.b));
     const picks = [240, 241, 300, 450, 489, 491, 492, 520, 600, 739, 740];
     for (const index of picks) {
       const at = boundaries[index];
@@ -495,12 +493,13 @@ describe('the book as a market maker (issue #219)', () => {
 
     // The levels are what is priced from: one level's cost raised by 1 micro-unit raises the order's cost with it.
     const row = await marketRow(m.marketId);
-    const stored = JSON.parse(row.makerParams!) as { v: number; up: string[][]; down: string[][] };
+    // (A market opened with its levels written out is read as they are, whole.)
+    const stored = decodeBook(row.makerParams!, row.b);
     const first = stored.up[0];
-    stored.up[0] = [first[0], (BigInt(first[1]) + 1n).toString()];
+    const raised = { ...stored, up: [{ size: first.size, cost: first.cost + 1n }, ...stored.up.slice(1)] };
     await db
       .update(markets)
-      .set({ makerParams: JSON.stringify(stored) })
+      .set({ makerParams: encodeBook(raised) })
       .where(eq(markets.id, m.marketId));
     const moved = await quote(m.marketId, m.yes, 10n * M, db, alice.id);
     expect(moved.costMicro).toBe(same.costMicro + 1n);

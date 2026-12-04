@@ -1,7 +1,7 @@
 import { levelsOf } from '@/lib/book-levels';
 import { bForCollateral, buildBook, maxLossMicro, orderRoom, reach, type Book } from '@/lib/book';
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
-import { decodeBook, encodeBook } from '@/lib/book-params';
+import { decodeBook, encodeRecipe } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { EngineError } from '../errors';
@@ -113,7 +113,7 @@ export const book: MarketMaker = {
   open(collateralMicro) {
     // `b` as for the LMSR (`b·ln 2` within the collateral), and the levels from it, once, as integers.
     const b = bForCollateral(collateralMicro);
-    return { b, params: encodeBook(buildBook(b)) };
+    return { b, params: encodeRecipe() };
   },
   stateOf: (b, sharesMicro, params) => ({ b, q: sharesMicro.map(microToFloat), params: params ?? null }),
 

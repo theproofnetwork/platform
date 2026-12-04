@@ -2,7 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { bForCollateral, boundaryPositions, buildBook, orderRoom, reach } from '@/lib/book';
 import { orderCostMicro } from '@/lib/book-order';
-import { decodeBook, encodeBook } from '@/lib/book-params';
+import { decodeBook, encodeBook, encodeRecipe } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { EngineError } from '@/server/errors';
 import { getMaker, makerTypes } from '@/server/makers';
@@ -76,7 +76,9 @@ describe('the book maker (issue #219)', () => {
   it('F-219-book-maker-opens: it opens with the LMSR’s size for the collateral and the levels of that size, and no state is bigger than the collateral', () => {
     const opened = bookMaker.open(K);
     expect(opened.b).toBe(bForCollateral(K));
-    expect(opened.params).toBe(encodeBook(buildBook(opened.b)));
+    expect(opened.params).toBe(encodeRecipe());
+    // The recipe builds the levels that were stored whole before: the same integers, and the same cap.
+    expect(decodeBook(opened.params!, opened.b)).toEqual(decodeBook(encodeBook(buildBook(opened.b)), opened.b));
     const state = bookMaker.stateOf(opened.b, [0n, 0n], opened.params);
     expect(bookMaker.poolMicro(state)).toBe(K);
     expect(bookMaker.maxLossMicro(opened.b) <= K).toBe(true);

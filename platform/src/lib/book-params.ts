@@ -1,4 +1,4 @@
-import type { Book, Level } from '@/lib/book';
+import { BOOK_DEFAULTS, buildBook, type Book, type Level } from '@/lib/book';
 
 /**
  * A book as text, for `markets.maker_params` (issue #219): the levels are computed once, when a market opens, and
@@ -6,17 +6,41 @@ import type { Book, Level } from '@/lib/book';
  * never from floats computed again, which a change of runtime or of `lib/book.ts` could move by a micro-unit. Pure
  * and client-safe.
  *
- * The form is JSON with decimal strings (a level's size and cost are `bigint`) and the cap of levels for one order as a
+ * Two forms are read. The one written now (version 2) is the recipe, a few small numbers: `{"v":2,"step":0.001,"top":0.99,"max":250}`,
+ * from which the levels are built again with `buildBook` when they are needed (a market is read by every list and
+ * page, so what is stored with it stays small, about 40 bytes). The older one (version 1) is the levels themselves, written
+ * out, about 20 kB: markets opened with it keep being priced from exactly those integers.
+ *
+ * The form of version 1 is JSON with decimal strings (a level's size and cost are `bigint`) and the cap of levels for one order as a
  * number: `{"v":1,"max":250,"up":[["577155","291463"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the
  * book never changes (AGENTS.md invariant 4). The default book has 490 levels on each side, about 20 kB of text: it is
  * read with its market, not with each order, and an order writes none of it (the state of a book is `d` and `cash`).
  */
 
 const VERSION = 1;
+const RECIPE_VERSION = 2;
 /** More than any book this platform builds (490 levels a side): a stored text beyond it is not one of ours. */
 const MAX_LEVELS = 1_000;
 
-/** The stored form of a book's levels. */
+/** What a book is built from: the step between level boundaries, the last boundary above 50%, and the cap of levels for one order. */
+export interface BookRecipe {
+  step: number;
+  top: number;
+  max: number;
+}
+
+export const DEFAULT_RECIPE: BookRecipe = {
+  step: BOOK_DEFAULTS.step,
+  top: BOOK_DEFAULTS.top,
+  max: BOOK_DEFAULTS.maxLevels,
+};
+
+/** The stored form of a book's recipe (version 2), what `open` stores. */
+export function encodeRecipe(recipe: BookRecipe = DEFAULT_RECIPE): string {
+  return JSON.stringify({ v: RECIPE_VERSION, step: recipe.step, top: recipe.top, max: recipe.max });
+}
+
+/** The stored form of a book's levels (version 1, written out). */
 export function encodeBook(book: Book): string {
   const side = (levels: readonly Level[]) => levels.map((r) => [r.size.toString(), r.cost.toString()]);
   const max = book.maxLevels === undefined ? {} : { max: book.maxLevels };
@@ -53,6 +77,14 @@ export function decodeBook(text: string, b: number): Book {
     parsed = JSON.parse(text);
   } catch {
     throw new RangeError('book: the stored levels are not JSON');
+  }
+  if (parsed && typeof parsed === 'object' && (parsed as { v?: unknown }).v === RECIPE_VERSION) {
+    const { step, top, max } = parsed as { step?: unknown; top?: unknown; max?: unknown };
+    if (typeof step !== 'number' || typeof top !== 'number' || typeof max !== 'number') {
+      throw new RangeError('book: the stored recipe is not a step, a top and a cap');
+    }
+    // `buildBook` refuses a step, a top or a cap that is out of range, and a `b` too small for the step.
+    return buildBook(b, { step, top, maxLevels: max });
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as { v?: unknown }).v !== VERSION) {
     throw new RangeError('book: the stored levels are of a version this server does not know');
