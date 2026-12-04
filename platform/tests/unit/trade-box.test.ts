@@ -51,8 +51,10 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
       versions: {},
     },
     dueAt: '2027-01-31T23:59:59.000Z',
+    maker: 'lmsr',
     b: 144269504,
     collateralMicro: '100000000',
+    creatorFeeShareBps: 0,
     outcomes: [
       { id: 'y', label: 'yes', sharesMicro: '0', price: 0.63 },
       { id: 'n', label: 'no', sharesMicro: '0', price: 0.37 },

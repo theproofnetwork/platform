@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { cost } from '@/lib/lmsr';
-import { formatMicro, microToFloat } from '@/lib/money';
+import { formatMicro } from '@/lib/money';
 import { TREASURY_HANDLE } from './engine';
 import { reconcileBalances, type Db, type Executor, type LedgerReason } from './ledger';
+import { getMaker, isMakerType } from './makers';
 
 /**
  * The check behind `npm run money:check` (issue #363, `MONEY.md`): sum the ledger, compare it with what the accounts
@@ -107,13 +107,17 @@ async function readStores(ex: Executor): Promise<Store[]> {
   });
 }
 
-/** What a market's maker holds against what its holders may claim; see `MONEY.md`. */
+/**
+ * What a market's maker holds against what its holders may claim; see `MONEY.md`. Its account holds the pool for its
+ * state, which its maker type says (`makers/`), and the market's fee pot (issue #408), counted apart.
+ */
 async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
   const markets = await rows(
     ex,
     sql`
-      select m.id, m.slug, m.status, m.b, k.balance_micro as maker,
-        (select count(*) from orders o where o.market_id = m.id)::int as orders
+      select m.id, m.slug, m.status, m.b, m.maker as maker_type, m.fee_pot_micro as pot, k.balance_micro as maker,
+        (select count(*) from orders o where o.market_id = m.id)::int as orders,
+        (select coalesce(sum(o.fee_micro), 0) from orders o where o.market_id = m.id) as fees
       from markets m join accounts k on k.id = m.maker_account_id`,
   );
   const outcomes = await rows(
@@ -143,10 +147,20 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
     if (m.status !== 'open') {
       // Resolved or voided: the pool paid everything out and the holders' claims were cleared.
       if (maker !== 0n) bad.push(`${slug}: is ${asText(m.status)} but its maker still holds ${maker} micro-units`);
+      if (asBig(m.pot) !== 0n) bad.push(`${slug}: is ${asText(m.status)} but its fee pot still holds ${asBig(m.pot)}`);
       if (board.some((o) => Number(o.open_positions) !== 0))
         bad.push(`${slug}: is ${asText(m.status)} but a position is open`);
       continue;
     }
+    const makerType = asText(m.maker_type);
+    if (!isMakerType(makerType)) {
+      bad.push(`${slug}: its market maker "${makerType}" is not one this server has`);
+      continue;
+    }
+    // The fee pot is every fee its orders paid, and is in the maker's account on top of the pool.
+    const pot = asBig(m.pot);
+    if (pot !== asBig(m.fees)) bad.push(`${slug}: its fee pot is ${pot}, its orders paid ${asBig(m.fees)} in fees`);
+    const pool = maker - pot;
     const shares = board.map((o) => asBig(o.shares));
     // The claims on the pool are the holders' shares: they must add up to the market's share vector, and none is short.
     board.forEach((o, i) => {
@@ -157,13 +171,19 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
     });
     // The pool covers the best case for a holder: every share of the winning outcome pays 1.
     const claim = shares[0] > shares[1] ? shares[0] : shares[1];
-    if (maker < claim) bad.push(`${slug}: its maker holds ${maker}, less than the ${claim} a resolution could pay`);
-    // The pool is C(q), plus the rounding of each order (always in its favour) and of the collateral.
-    const value = cost(shares.map(microToFloat), Number(m.b));
-    const slack = Number(maker) - value;
+    if (pool < claim) {
+      bad.push(`${slug}: its maker holds ${pool} for its pool, less than the ${claim} a resolution could pay`);
+    }
+    // The pool is the maker's value for the state (C(q) for the LMSR), plus the rounding of each order (always in its
+    // favour) and of the collateral.
+    const impl = getMaker(makerType);
+    const value = impl.valueMicro(impl.stateOf(Number(m.b), shares));
+    const slack = Number(pool) - value;
     const orders = Number(m.orders);
     if (slack < -FLOAT_SLACK_MICRO || slack > orders + 1 + FLOAT_SLACK_MICRO) {
-      bad.push(`${slug}: its maker holds ${maker}, ${slack.toFixed(3)} from C(q) after ${orders} orders`);
+      bad.push(
+        `${slug}: its maker holds ${pool} for its pool, ${slack.toFixed(3)} from its value after ${orders} orders`,
+      );
     }
   }
   if (bad.length > 0)
@@ -195,6 +215,31 @@ async function checkRedeems(ex: Executor, problems: string[]): Promise<void> {
       `${wrong.length} orders closed a number of pairs that is not what their redeem ledger rows paid, for example ${wrong
         .slice(0, EXAMPLES)
         .map((r) => `${asText(r.id)}: closed ${asBig(r.redeemed)}, paid ${asBig(r.paid)}`)
+        .join('; ')}${more(wrong.length)}`,
+    );
+  }
+}
+
+/**
+ * Each order's `fee_micro` is what its `fee` ledger rows took from the account (#408), and the maker received: written
+ * together with the order or not at all, so a pot that grew without a fee paid, or a fee without its pot, shows.
+ */
+async function checkFees(ex: Executor, problems: string[]): Promise<void> {
+  const wrong = await rows(
+    ex,
+    sql`
+      select o.id, o.fee_micro as fee,
+        coalesce(-sum(l.delta_micro) filter (where l.account_id = o.account_id), 0) as paid
+      from orders o left join ledger_entries l on l.order_id = o.id and l.reason = 'fee'
+      group by o.id, o.fee_micro, o.account_id
+      having o.fee_micro <> coalesce(-sum(l.delta_micro) filter (where l.account_id = o.account_id), 0)
+      order by o.id`,
+  );
+  if (wrong.length > 0) {
+    problems.push(
+      `${wrong.length} orders with a fee that is not what their fee ledger rows took, for example ${wrong
+        .slice(0, EXAMPLES)
+        .map((r) => `${asText(r.id)}: fee ${asBig(r.fee)}, paid ${asBig(r.paid)}`)
         .join('; ')}${more(wrong.length)}`,
     );
   }
@@ -272,6 +317,7 @@ async function readReport(ex: Executor): Promise<MoneyReport> {
 
   await checkMarkets(ex, problems);
   await checkRedeems(ex, problems);
+  await checkFees(ex, problems);
   return {
     sourcesMicro,
     sinksMicro,

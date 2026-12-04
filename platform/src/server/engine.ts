@@ -13,17 +13,19 @@ import {
   positions,
   submissions,
 } from '@/db/schema';
-import { cost, costToTrade, prices } from '@/lib/lmsr';
+import { creatorPayout, tradeFeeMicro } from '@/lib/fee';
 import { MAX_MARKET_COLLATERAL_MICRO } from '@/lib/market-depth';
-import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
+import { unitsToMicro } from '@/lib/money';
 import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
+import { getMaker, type MakerState, type MarketMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
+import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
 import { requireCurrent } from './verifier-deprecation';
 
 /**
@@ -35,21 +37,28 @@ import { requireCurrent } from './verifier-deprecation';
  * ## How the money moves, and why it is conserved
  *
  * Every market has its own **maker account** (`markets.maker_account_id`), and
- * the maker's balance is always `C(q)`, the cost function's current value:
+ * the maker's balance is always the pool its **market maker** needs for the
+ * market's state (`makers/`, `markets.maker`, issue #408: the engine asks
+ * `getMaker(market.maker)` and knows nothing of which it got), plus the fee pot.
+ * For the LMSR the pool is `C(q)`, the cost function's current value:
  *
  *   - at creation the creator pays the collateral `C(0) = b·ln 2` into the
  *     maker (specs/platform.md), the default or what they chose (issue #386);
  *   - every trade moves its cost between the trader and the maker;
+ *   - a trade's fee, a setting (`lib/fee.ts`, issue #408), moves from the trader to
+ *     the maker too, into the market's fee pot, which the maker's price and state
+ *     never see; a redeem and a settlement pay no fee;
  *   - a YES and a NO share held together are redeemed for 1 credit a pair, in the
  *     order that made the pair (issue #218): the maker pays it and its shares fall
  *     by (1, 1), and `C(q − (1, 1)) = C(q) − 1`, so its balance falls by exactly
  *     what it paid and the price does not move;
  *   - at resolution the maker pays 1 credit per winning share, which is at
- *     most `C(q)`, and what is left goes back to the creator;
+ *     most `C(q)`, and what is left goes back to the creator, with what the fee
+ *     pot owes it (`creatorPayout`); the rest of the pot goes to the treasury;
  *   - when an admin voids a market (`voidMarket`), every order is reversed:
- *     the maker refunds what each account put in net and the creator's
- *     collateral, takes back realised gains, and the treasury covers what
- *     can't be taken back.
+ *     the maker refunds what each account put in net, fees included, and the
+ *     creator's collateral, takes back realised gains, and the treasury covers
+ *     what can't be taken back. No fee survives.
  *
  * `b` is fixed at creation and never changes. Every movement is a balanced
  * pair of ledger rows, so the sum of all balances is exactly what was granted
@@ -80,6 +89,11 @@ export interface Quote {
   sharesMicro: bigint;
   /** Priced for the whole size, slippage included; not `shares × price`. Positive is paid, negative received. */
   costMicro: bigint;
+  /**
+   * The fee on the cash of the trade (issue #408), at the setting now: paid on top of `costMicro` for a buy, taken out
+   * of the proceeds for a sell. 0 while the fee is 0. Never part of the market maker's cost or price.
+   */
+  feeMicro: bigint;
   priceBefore: number;
   priceAfter: number;
   /**
@@ -91,8 +105,8 @@ export interface Quote {
   redeemPayoutMicro: bigint;
 }
 
-/** A trade as priced by the cost function alone, before what the account holds is known. */
-type Priced = Omit<Quote, 'redeemedPairsMicro' | 'redeemPayoutMicro'>;
+/** A trade as priced by the market maker alone, before the fee and what the account holds are known. */
+type Priced = Omit<Quote, 'feeMicro' | 'redeemedPairsMicro' | 'redeemPayoutMicro'>;
 
 export interface Fill extends Quote {
   orderId: string;
@@ -111,11 +125,11 @@ export type OrderVia = 'web' | 'api' | null;
 // ---------------------------------------------------------------------------
 
 interface Board {
-  /** Share quantities as floats, indexed by `ordinal`. */
-  q: number[];
   /** Outcome rows in `ordinal` order. */
   rows: schema.Outcome[];
-  b: number;
+  /** The market's maker (`markets.maker`) and what it prices from now. */
+  maker: MarketMaker;
+  state: MakerState;
 }
 
 async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
@@ -127,12 +141,15 @@ async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
   rows.forEach((row, i) => {
     if (row.ordinal !== i) throw new EngineError('invalid_market', `market ${market.id} has a gap in its ordinals`);
   });
-  return { rows, b: market.b, q: rows.map((r) => microToFloat(r.sharesMicro)) };
-}
-
-/** The YES price, for sorting. */
-function headline(q: number[], b: number): number {
-  return prices(q, b)[0];
+  const maker = getMaker(market.maker);
+  return {
+    rows,
+    maker,
+    state: maker.stateOf(
+      market.b,
+      rows.map((r) => r.sharesMicro),
+    ),
+  };
 }
 
 async function lockMarket(tx: Executor, marketId: string): Promise<schema.Market> {
@@ -158,12 +175,14 @@ async function lockAccount(tx: Executor, accountId: string): Promise<schema.Acco
  * The account can pay `costMicro`, with what the same order redeems (issue #218) paying it back: buying the side
  * opposite to one's holding is the sale of that holding, which needs no cash.
  */
-function requireBalance(account: schema.Account, costMicro: bigint, redeemMicro = 0n): void {
+function requireBalance(account: schema.Account, costMicro: bigint, redeemMicro = 0n, feeMicro = 0n): void {
   if (account.balanceMicro + redeemMicro < costMicro) {
     throw new EngineError('insufficient_balance', 'not enough money', {
+      // What it needs: the cost with the fee on it, when there is one (issue #408).
       costMicro: costMicro.toString(),
       balanceMicro: account.balanceMicro.toString(),
       ...(redeemMicro > 0n ? { redeemMicro: redeemMicro.toString() } : {}),
+      ...(feeMicro > 0n ? { feeMicro: feeMicro.toString() } : {}),
     });
   }
 }
@@ -219,20 +238,6 @@ export function chosenCollateralMicro(asked?: bigint | null): bigint {
   return collateral;
 }
 
-/**
- * `b` for a collateral: `C(0, b) = b·ln 2`, so `b = K / ln 2`. The opening cost is rounded once, in the house's
- * favour (up), and for about a tenth of the amounts that comes out one micro-unit over `K`; `b` then goes down by
- * a float step or two, so that the creator pays exactly the collateral they chose and the maker's balance still
- * covers `C(0)` (issue #386).
- */
-export function liquidityForCollateral(collateralMicro: bigint): number {
-  let b = microToFloat(collateralMicro) / Math.LN2;
-  for (let step = 0; step < 8 && costToMicro(cost([0, 0], b)) > collateralMicro; step += 1) {
-    b *= 1 - Number.EPSILON;
-  }
-  return b;
-}
-
 export interface CreateMarketInput {
   /** The problem it goes under; by default its challenge's (`problemForChallenge`). */
   problemId?: string;
@@ -248,12 +253,18 @@ export interface CreateMarketInput {
    * `marketCollateralMicro()`; at most `MAX_MARKET_COLLATERAL_MICRO`, and never more than the creator holds.
    */
   collateralMicro?: bigint;
+  /**
+   * The type of market maker (`makers/`), by default the setting `default_market_maker` (issue #408). Not something a
+   * creator picks: no API asks for it. For the seed and the tests.
+   */
+  maker?: string;
   now?: Date;
 }
 
 /**
  * Open a market on (challenge, verifier, due date), funded by its creator's
- * collateral. `b` follows from the collateral and never changes.
+ * collateral. The market maker of the type the settings give (issue #408) sizes it
+ * from the collateral, and what it needs never changes (for the LMSR, `b`).
  */
 export async function createMarket(input: CreateMarketInput, database: Db = getDb()) {
   const now = input.now ?? new Date();
@@ -261,9 +272,12 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     throw new EngineError('invalid_due_date', 'the due date must be in the future');
   }
 
-  // C(0, b) = b·ln 2: the collateral fixes b, and the creator pays exactly the collateral.
+  // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
-  const b = liquidityForCollateral(collateralMicro);
+  const makerType = input.maker ?? (await getDefaultMarketMaker(database));
+  const { b } = getMaker(makerType).open(collateralMicro);
+  // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
+  const creatorFeeShareBps = await getCreatorFeeShareBps(database);
 
   const [challenge] = await database.select().from(challenges).where(eq(challenges.id, input.challengeId));
   if (!challenge) throw new EngineError('not_found', `no challenge ${input.challengeId}`);
@@ -290,6 +304,8 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
         slug,
         b,
         collateralMicro,
+        makerType,
+        creatorFeeShareBps,
       });
       events.log('market.created', { accountId: input.creatorId, marketId: created.marketId });
       return created;
@@ -336,6 +352,8 @@ async function insertMarket(
     slug: string;
     b: number;
     collateralMicro: bigint;
+    makerType: string;
+    creatorFeeShareBps: number;
   },
 ) {
   return database.transaction(async (tx) => {
@@ -347,7 +365,7 @@ async function insertMarket(
       .values({ handle: `market:${input.slug}`, displayName: `Maker of ${input.slug}`, isHouse: true })
       .returning();
 
-    const opening = [0, 0];
+    const marketMaker = getMaker(input.makerType);
     const [market] = await tx
       .insert(markets)
       .values({
@@ -360,8 +378,10 @@ async function insertMarket(
         b: input.b,
         collateralMicro: input.collateralMicro,
         makerAccountId: maker.id,
+        maker: marketMaker.type,
+        creatorFeeShareBps: input.creatorFeeShareBps,
         createdBy: creator.id,
-        headline: headline(opening, input.b),
+        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n])),
       })
       .returning();
 
@@ -392,15 +412,12 @@ const MAX_TRADE_MICRO = BigInt(Number.MAX_SAFE_INTEGER);
 
 function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: string): Priced {
   if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
-  // The LMSR runs on numbers: a size past 2^53 can't be priced exactly (issue #48).
+  // The market makers price in numbers: a size past 2^53 can't be priced exactly (issue #48).
   if (sharesMicro > MAX_TRADE_MICRO || sharesMicro < -MAX_TRADE_MICRO) {
     throw new EngineError('invalid_size', `a trade is at most ${MAX_TRADE_MICRO} micro-shares`);
   }
-  const delta = microToFloat(sharesMicro);
-  const after = board.q.slice();
-  after[index] += delta;
-  // Rounded exactly once, here, on the way to the database.
-  const costMicro = costToMicro(costToTrade(board.q, index, delta, board.b));
+  // The maker rounds the cost once, on the way to the database, in the market's favour (issue #408).
+  const { costMicro, priceBefore, priceAfter } = board.maker.quote(board.state, index, sharesMicro);
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (costMicro === 0n) {
     throw new EngineError('invalid_size', 'too small a trade: it would cost 0 $𝕚', {
@@ -413,8 +430,8 @@ function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: 
     outcomeLabel: board.rows[index].label,
     sharesMicro,
     costMicro,
-    priceBefore: prices(board.q, board.b)[index],
-    priceAfter: prices(after, board.b)[index],
+    priceBefore,
+    priceAfter,
   };
 }
 
@@ -443,6 +460,8 @@ export async function quote(
   const board = await readBoard(database, market);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
+  // The fee at the setting now: the same rule and the same number the order below charges (issue #408).
+  const feeMicro = tradeFeeMicro(sharesMicro, priced.costMicro, await getTradeFeeBps(database));
   let pairsMicro = 0n;
   if (accountId) {
     const rows = await database
@@ -462,7 +481,7 @@ export async function quote(
     requireHeld(held[side], sharesMicro);
     pairsMicro = redeemedBy(held, side, sharesMicro);
   }
-  return { ...priced, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
+  return { ...priced, feeMicro, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
 }
 
 /** No naked shorts: an unbacked short takes proceeds now and owes later. */
@@ -586,7 +605,12 @@ async function runTrade(
     const board = await readBoard(tx, market);
     const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);
+    // The fee is on the cash leg and never in the maker's price (issue #408): read under the lock, as the cost is, so
+    // that the order pays the fee its quote said unless the setting changed in between.
+    const feeMicro = tradeFeeMicro(sharesMicro, priced.costMicro, await getTradeFeeBps(tx));
 
+    // The limit is for the trade alone, as the redeem is paid on top of it: the fee is on top of it too, and is never
+    // more than the setting's share of the cost, so a limit set from a quote with a little room covers it.
     if (priced.costMicro > maxCostMicro) {
       throw new EngineError('slippage_exceeded', 'price moved past the limit', {
         costMicro: priced.costMicro.toString(),
@@ -608,7 +632,8 @@ async function runTrade(
     // The pairs the account holds once this is filled are redeemed, at 1 each, in this transaction (issue #218).
     const pairsMicro = redeemedBy(held, side, sharesMicro);
     const payoutMicro = redeemPays(pairsMicro);
-    requireBalance(account, priced.costMicro, payoutMicro);
+    // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds them).
+    requireBalance(account, priced.costMicro + feeMicro, payoutMicro, feeMicro);
 
     await tx
       .update(outcomes)
@@ -623,6 +648,7 @@ async function runTrade(
         outcomeId,
         sharesMicro,
         costMicro: priced.costMicro,
+        feeMicro,
         redeemedMicro: pairsMicro,
         priceBefore: priced.priceBefore,
         priceAfter: priced.priceAfter,
@@ -631,22 +657,28 @@ async function runTrade(
       })
       .returning();
 
-    const after = board.q.slice();
-    after[index] += microToFloat(sharesMicro);
+    const afterState = board.maker.apply(board.state, index, sharesMicro);
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;
     await tx
       .update(markets)
       .set({
         volumeMicro: sql`${markets.volumeMicro} + ${tradedMicro}`,
+        feePotMicro: sql`${markets.feePotMicro} + ${feeMicro}`,
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
-        headline: headline(after, board.b),
+        headline: board.maker.yesPrice(afterState),
       })
       .where(eq(markets.id, marketId));
     await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
 
     let balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });
+    if (feeMicro > 0n) {
+      // The fee goes from the trader to the maker's account, into the market's pot (`fee_pot_micro`, counted apart from the
+      // pool, which the maker's price and state never see): one pair of rows, so the books still add up.
+      balanceAfterMicro = await credit(tx, accountId, -feeMicro, 'fee', { orderId: order.id, marketId });
+      await credit(tx, market.makerAccountId, feeMicro, 'fee', { orderId: order.id, marketId });
+    }
 
     const [position] = await tx
       .insert(positions)
@@ -678,6 +710,7 @@ async function runTrade(
 
     return {
       ...priced,
+      feeMicro,
       redeemedPairsMicro: pairsMicro,
       redeemPayoutMicro: payoutMicro,
       orderId: order.id,
@@ -713,6 +746,7 @@ export async function findFillByIdempotencyKey(
     outcomeLabel: existing.label,
     sharesMicro: order.sharesMicro,
     costMicro: order.costMicro,
+    feeMicro: order.feeMicro,
     priceBefore: order.priceBefore,
     priceAfter: order.priceAfter,
     redeemedPairsMicro: order.redeemedMicro,
@@ -765,6 +799,11 @@ export async function resolveIf(
   decide: (tx: Executor, market: schema.Market) => Promise<Resolution | null>,
   database: Db = getDb(),
 ): Promise<boolean> {
+  // What the creator doesn't get of the fee pot goes to the treasury (issue #408). Only a market with fees in it needs
+  // the treasury, so it is made, if it isn't there, before the lock, as `voidMarket` does, to be locked in id order
+  // with the other accounts. A fee that comes in between this look and the lock is the rare case, handled below.
+  const [peek] = await database.select({ pot: markets.feePotMicro }).from(markets).where(eq(markets.id, marketId));
+  let treasury = peek && peek.pot > 0n ? await treasuryAccount(database) : null;
   const resolved = await database.transaction(async (tx) => {
     const market = await lockMarket(tx, marketId);
     // Checked under the lock: a pause or void that committed first wins.
@@ -772,6 +811,7 @@ export async function resolveIf(
     const decided = await decide(tx, market);
     if (!decided) return false;
     const { verdict, submissionId } = decided;
+    if (market.feePotMicro > 0n && !treasury) treasury = await treasuryAccount(tx);
 
     const board = await readBoard(tx, market);
     const winner = board.rows.find((r) => r.label === verdict);
@@ -787,7 +827,12 @@ export async function resolveIf(
     // Every account this pays or debits, locked up front in id order: paid one by one, the creator came last
     // whatever its id, and a transfer between two of them deadlocked against it (review of #97).
     const winners = held.filter((p) => p.outcomeId === winner.id && p.sharesMicro > 0n).map((p) => p.accountId);
-    await lockAccounts(tx, [...winners, market.makerAccountId, market.createdBy]);
+    await lockAccounts(tx, [
+      ...winners,
+      market.makerAccountId,
+      market.createdBy,
+      ...(market.feePotMicro > 0n && treasury ? [treasury.id] : []),
+    ]);
     for (const position of held) {
       if (position.outcomeId === winner.id && position.sharesMicro > 0n) {
         await credit(tx, position.accountId, position.sharesMicro, 'settlement', { marketId });
@@ -798,16 +843,34 @@ export async function resolveIf(
     // Who held it, for the mail after the commit (issue #94): from here on its positions are zero.
     const holders = held.filter((p) => p.sharesMicro > 0n).map((p) => p.accountId);
 
-    // What the market maker has left goes back to the creator (specs/platform.md).
+    // What the market maker has left goes back to the creator (specs/platform.md), and out of the fee pot (issue #408)
+    // what repays the creator's loss and its share of the rest; the rest of the pot goes to the treasury. The pot is in
+    // the maker's balance but not in what the maker had to hold for the market, which the winners were paid from.
     const [maker] = await tx.select().from(accounts).where(eq(accounts.id, market.makerAccountId));
-    if (maker.balanceMicro > 0n) {
-      await credit(tx, market.makerAccountId, -maker.balanceMicro, 'settlement', { marketId });
-      await credit(tx, market.createdBy, maker.balanceMicro, 'settlement', { marketId });
+    const potMicro = market.feePotMicro;
+    const remainderMicro = maker.balanceMicro - potMicro;
+    if (remainderMicro < 0n) {
+      throw new EngineError('invalid_market', `market ${marketId}: its maker holds less than its fee pot`);
+    }
+    const payout = creatorPayout(market.collateralMicro, remainderMicro, potMicro, market.creatorFeeShareBps);
+    if (remainderMicro > 0n) {
+      await credit(tx, market.makerAccountId, -remainderMicro, 'settlement', { marketId });
+      await credit(tx, market.createdBy, remainderMicro, 'settlement', { marketId });
+    }
+    const fromPotMicro = payout.repaidMicro + payout.shareMicro;
+    if (fromPotMicro > 0n) {
+      await credit(tx, market.makerAccountId, -fromPotMicro, 'fee', { marketId });
+      await credit(tx, market.createdBy, fromPotMicro, 'fee', { marketId });
+    }
+    if (payout.treasuryMicro > 0n) {
+      await credit(tx, market.makerAccountId, -payout.treasuryMicro, 'fee', { marketId });
+      await credit(tx, treasury!.id, payout.treasuryMicro, 'fee', { marketId });
     }
 
     await tx
       .update(markets)
       .set({
+        feePotMicro: 0n,
         status: 'resolved',
         resolvedOutcomeId: winner.id,
         resolvedSubmissionId: verdict === 'yes' ? submissionId : null,
@@ -823,12 +886,15 @@ export async function resolveIf(
   return resolved;
 }
 
-/** `C(q)` for a market, in micro-units. While it is open, the maker's balance equals it. */
+/**
+ * What a market's maker has to hold for its state (for the LMSR `C(q)`), in micro-units. While the market is open, the
+ * maker's balance is this plus the rounding of its orders plus the fee pot.
+ */
 export async function makerValueMicro(marketId: string, database: Db = getDb()): Promise<bigint> {
   const [market] = await database.select().from(markets).where(eq(markets.id, marketId));
   if (!market) throw new EngineError('not_found', `no market ${marketId}`);
   const board = await readBoard(database, market);
-  return costToMicro(cost(board.q, board.b));
+  return board.maker.poolMicro(board.state);
 }
 
 // ---------------------------------------------------------------------------
@@ -975,7 +1041,8 @@ export async function treasuryAccount(database: Executor = getDb()): Promise<sch
  * What a void moves, account by account. A void reverses every order of the
  * market (M1ngXU's review of #132): each account's stake is what it paid in
  * net, the cost of its buys minus the proceeds of its sells and minus what its
- * redeems paid it (issue #218), and for the creator also the collateral.
+ * redeems paid it (issue #218), plus the fees it paid (issue #408), and for the
+ * creator also the collateral.
  *
  *  - a positive stake is paid back in full (`refunds`; the creator's is in
  *    `creatorMicro`);
@@ -998,8 +1065,9 @@ export interface VoidPlan {
 
 async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Promise<VoidPlan> {
   // A redeem paid the account out of the pool already, so it is not paid back again: the pool holds the collateral
-  // and each account's net, redeems included.
-  const net = sql<string>`sum(${orders.costMicro} - ${orders.redeemedMicro})`;
+  // and each account's net, redeems included. Its fees are in the maker's account too (the market's fee pot), and the
+  // account gets them back with its cost: no fee survives a void, and the creator is paid nothing from the pot (#408).
+  const net = sql<string>`sum(${orders.costMicro} + ${orders.feeMicro} - ${orders.redeemedMicro})`;
   const nets = await ex
     .select({ accountId: orders.accountId, netMicro: net })
     .from(orders)
@@ -1131,6 +1199,8 @@ export async function voidMarket(
       const [row] = await tx
         .update(markets)
         .set({
+          // The refunds above paid the fees back out of the maker's account: nothing is left in the pot.
+          feePotMicro: 0n,
           status: 'voided',
           voidedAt: new Date(),
           voidedBy: actorId,

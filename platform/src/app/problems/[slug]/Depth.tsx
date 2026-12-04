@@ -2,6 +2,7 @@ import type { MarketJson } from '@/components/market-types';
 import { Tip } from '@/components/ui';
 import { cn } from '@/components/ui/cn';
 import { money } from '@/lib/format';
+import { makerUi } from '@/lib/maker-ui';
 import { oddsText, pointsPerShare, pointsText, priceAfterBuy, SAMPLE_BUY_UNITS } from '@/lib/market-depth';
 
 /** The market's YES price now. */
@@ -33,6 +34,8 @@ export function depthHint(m: MarketJson): string {
  * the next to close.
  */
 export function Depth({ market, several, className }: { market: MarketJson; several: boolean; className?: string }) {
+  // Only for a maker that has a depth to show (issue #408): another type brings its own block.
+  if (!makerUi(market.maker).depth) return null;
   const points = pointsPerShare(market.collateralMicro, yesNow(market));
   return (
     <section aria-labelledby="depth" className={cn('font-sans text-[13px]', className)}>

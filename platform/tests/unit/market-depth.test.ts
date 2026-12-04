@@ -106,6 +106,7 @@ const choice = (units: number, over: Partial<{ min: number; max: number }> = {})
   minMicro: BigInt(over.min ?? 100) * UNIT,
   maxMicro: BigInt(over.max ?? 500) * UNIT,
   valueMicro: BigInt(units) * UNIT,
+  maker: 'lmsr',
   onChange: () => {},
 });
 
@@ -228,6 +229,8 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
     dueAt: '2027-01-31T23:59:59.000Z',
     b: 144269504,
     collateralMicro: '100000000',
+    maker: 'lmsr',
+    creatorFeeShareBps: 0,
     outcomes: [
       { id: 'y', label: 'yes', sharesMicro: '0', price: 0.5 },
       { id: 'n', label: 'no', sharesMicro: '0', price: 0.5 },

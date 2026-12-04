@@ -69,6 +69,7 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
+import { updateSettings } from '@/server/settings';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -579,6 +580,55 @@ async function seedTrades(open: SeededMarket[], traders: Account[]) {
         // Out of credits, for instance: skip it, as a real trader would.
       }
     }
+  }
+  return count;
+}
+
+/**
+ * The trade fee and the creator's share of it (issue #408): set as an admin does, so that the change is in the event log,
+ * a market opened under them (it keeps the share), and a few trades in it, so the fee is on its orders and in its pot and
+ * the trade box quotes it. A step of its own, after the others, so every market before it is what it was without fees.
+ * No random draws.
+ */
+async function seedFees(
+  challenges: Awaited<ReturnType<typeof seedChallenges>>,
+  verifier: Verifier,
+  admin: Account,
+  traders: Account[],
+) {
+  await updateSettings({ tradeFeeBps: 100, creatorFeeShareBps: 2500 }, admin, db);
+  const { challenge } = challenges.get('collatz')!;
+  const created = await createMarket(
+    {
+      challengeId: challenge.id,
+      verifierId: verifier.id,
+      creatorId: traders[0].id,
+      dueAt: new Date(Date.now() + 400 * DAY),
+      collateralMicro: unitsToMicro(200),
+    },
+    db,
+  );
+  const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, created.marketId));
+  const yes = rows.find((o) => o.label === 'yes')!.id;
+  const no = rows.find((o) => o.label === 'no')!.id;
+  const plan: Array<[outcomeId: string, units: number]> = [
+    [yes, 20],
+    [no, 8],
+    [yes, 35],
+    [yes, -10],
+  ];
+  let count = 0;
+  for (const [i, [outcomeId, units]] of plan.entries()) {
+    await trade(
+      traders[1 + (i % 3)].id,
+      created.marketId,
+      outcomeId,
+      unitsToMicro(units),
+      unitsToMicro(1000),
+      null,
+      db,
+    );
+    count++;
   }
   return count;
 }
@@ -1686,6 +1736,7 @@ async function main() {
   const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
+  const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
@@ -1701,7 +1752,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}

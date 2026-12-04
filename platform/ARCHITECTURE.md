@@ -140,6 +140,29 @@ and the limits, `app/create/CollateralField.tsx` the control, `app/problems/[slu
   deeper market. Before, the weights were equal because the collateral was.
 - **A form kept before sign-in does not keep the slider**: it comes back at the usual collateral, the smaller risk.
 
+### The market maker is a property of a market, and a trade has a fee (issue #408)
+
+Every market has a market maker, `markets.maker` (text, `lmsr` for all that existed), chosen when it opens from the setting
+`default_market_maker` and never changed. The engine does not know which maker it has: it asks `getMaker(market.maker)`
+(`server/makers/`, one file for each type behind `MarketMaker` in `types.ts`) for what an order costs (rounded once, in the
+market's favour), the prices around it, the state after it, and what the maker's account must hold for the state. The LMSR
+(`makers/lmsr.ts`) is the first; `tests/integration/maker-parity.test.ts` holds numbers taken before it was moved behind
+the interface, so a change of behaviour shows. What the pages show for a type is a descriptor in `lib/maker-ui.ts`
+(`makerUi(type)`: the market page's depth block and details, the trade box's price line and stake-to-shares estimate, the
+create page's collateral text); a test checks that each registered maker has one. A new maker is a file in `makers/`, one
+entry in the registry and one descriptor, and every property test of the money model runs for it (`makerTypes()`).
+
+The settings an admin changes without a deploy are rows of the `settings` table (`server/settings.ts`: the keys, their
+validation and their defaults; a missing or invalid row is the default), set with `PATCH /api/v1/admin/settings` (admin
+scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`,
+`trade_fee_bps` (0 to 500) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
+dashboard has a page for them.
+
+The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), never in a maker's price or state, so a maker
+needs nothing to support it: the engine adds it to the order and writes it as a pair of `fee` ledger rows into the market's
+pot, `markets.fee_pot_micro`, which sits in the maker's account beside its pool. `creatorPayout` is the one function that
+says who gets the pot when a market resolves; a void gives every fee back.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

@@ -43,7 +43,9 @@ import {
   type CreateVerifier,
   type PendingMarketJson,
 } from '@/lib/create-market';
+import { feeText } from '@/lib/fee';
 import { clock, day, money } from '@/lib/format';
+import { makerUi } from '@/lib/maker-ui';
 import { pendingMarketPath, verifierPath } from '@/lib/paths';
 import type { FieldInput } from '@/lib/submissions';
 import { useDraft } from '@/components/useDraft';
@@ -76,6 +78,10 @@ export interface CreateInitial {
   collateralMicro: string;
   /** The most one may be (`maxMarketCollateralMicro`, issue #386). */
   maxCollateralMicro: string;
+  /** The market maker a market opened now gets, and the fee and the creator's share of it, as set now (#408). */
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
   viewer: { signedIn: boolean; balanceMicro: string | null };
   pending: PendingMarketJson[];
 }
@@ -98,6 +104,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
     minMicro,
     maxMicro,
     valueMicro: chosen > maxMicro ? maxMicro : chosen,
+    maker: initial.maker,
     onChange: setChosen,
   };
   // What was typed before signing in, for the form (#140's review): back in it, to open or not.
@@ -138,7 +145,14 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             depth={depth}
           />
         )}
-        <Cost collateralMicro={depth.valueMicro.toString()} balanceMicro={viewer.balanceMicro} short={short} />
+        <Cost
+          collateralMicro={depth.valueMicro.toString()}
+          balanceMicro={viewer.balanceMicro}
+          short={short}
+          maker={initial.maker}
+          tradeFeeBps={initial.tradeFeeBps}
+          creatorFeeShareBps={initial.creatorFeeShareBps}
+        />
       </div>
 
       {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
@@ -147,15 +161,22 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
 }
 
 /** What opening costs, and what comes back. */
-function Cost({
+export function Cost({
   collateralMicro,
   balanceMicro,
   short,
+  maker,
+  tradeFeeBps,
+  creatorFeeShareBps,
 }: {
   collateralMicro: string;
   balanceMicro: string | null;
   short: boolean;
+  maker: string;
+  tradeFeeBps: number;
+  creatorFeeShareBps: number;
 }) {
+  const ui = makerUi(maker);
   return (
     <Panel title="What it costs" className="self-start">
       <KeyValue label="Collateral">
@@ -167,11 +188,18 @@ function Cost({
         </KeyValue>
       )}
       {short && <Note ok={false}>Your balance is below the collateral.</Note>}
-      <Fine>
-        The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less
-        per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes
-        back to you.
-      </Fine>
+      <KeyValue label="Market maker" className="mt-1">
+        <span>{ui.label}</span>
+      </KeyValue>
+      <Fine>{ui.collateralNote}</Fine>
+      {tradeFeeBps > 0 && (
+        <Fine>
+          Every trade pays a fee of {feeText(tradeFeeBps)}, kept in the market. When it resolves, the fees first repay
+          what you lost, up to your collateral
+          {creatorFeeShareBps > 0 ? `, and ${feeText(creatorFeeShareBps)} of the rest is yours` : ''}; what is left goes
+          to the platform. If the market is voided, every fee is paid back.
+        </Fine>
+      )}
       <Fine>
         If the verifier first checks the statement, the market is pending until it passes, and you pay only when it
         opens. The check itself counts against your verification quota.

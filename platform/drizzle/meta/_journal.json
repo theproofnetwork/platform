@@ -316,6 +316,13 @@
       "when": 1796392518611,
       "tag": "0044_pending_market_collateral",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796393382239,
+      "tag": "0045_market_makers_and_fees",
+      "breakpoints": true
     }
   ]
 }

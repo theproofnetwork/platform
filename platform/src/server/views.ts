@@ -50,9 +50,11 @@ import {
 import { sourceUrl, type Verdict } from '@/lib/locators';
 import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf } from '@/lib/source-view';
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
-import { costToTrade, prices } from '@/lib/lmsr';
 import { costBasis, withRedeems } from '@/lib/cost-basis';
-import { costToMicro, microToFloat } from '@/lib/money';
+import { microToFloat } from '@/lib/money';
+import { tradeFeeMicro } from '@/lib/fee';
+import { getMaker, type MarketMaker, type MakerState } from './makers';
+import { getTradeFeeBps } from './settings';
 import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
@@ -322,9 +324,12 @@ function presentMarket(
   resubmitUntil: Date | null = null,
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
-  const ps = prices(
-    sorted.map((r) => microToFloat(r.sharesMicro)),
-    m.b,
+  const maker = getMaker(m.maker);
+  const ps = maker.prices(
+    maker.stateOf(
+      m.b,
+      sorted.map((r) => r.sharesMicro),
+    ),
   );
   const resolved = sorted.find((r) => r.id === m.resolvedOutcomeId);
   return {
@@ -340,8 +345,10 @@ function presentMarket(
     challenge: presentChallenge(c, v, texts, c.createdBy !== null && banned.has(c.createdBy)),
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
+    maker: m.maker,
     b: m.b,
     collateralMicro: m.collateralMicro,
+    creatorFeeShareBps: m.creatorFeeShareBps,
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
@@ -1392,17 +1399,27 @@ export async function accountPositions(accountId: string, database: Db = getDb()
       marketId: orders.marketId,
       sharesMicro: orders.sharesMicro,
       costMicro: orders.costMicro,
+      feeMicro: orders.feeMicro,
       redeemedMicro: orders.redeemedMicro,
     })
     .from(orders)
     .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, marketIds)))
     .orderBy(asc(orders.createdAt), asc(orders.id));
   const boards = await database.select().from(outcomes).where(inArray(outcomes.marketId, marketIds));
-  const fills = withRedeems(orderRows, (id) => boards.filter((o) => o.marketId === id).map((o) => o.id));
+  // What a buy cost includes its fee (#408): the basis is what the account put in for the shares.
+  const fills = withRedeems(
+    orderRows.map(({ feeMicro, ...o }) => ({ ...o, costMicro: o.costMicro + feeMicro })),
+    (id) => boards.filter((o) => o.marketId === id).map((o) => o.id),
+  );
+  const feeBps = await getTradeFeeBps(database);
   return held.map(({ position, outcome, market, problemNumber, problemSlug, problemTitle }) => {
     const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
-    const q = board.map((o) => microToFloat(o.sharesMicro));
-    const price = prices(q, market.b)[outcome.ordinal];
+    const maker = getMaker(market.maker);
+    const state = maker.stateOf(
+      market.b,
+      board.map((o) => o.sharesMicro),
+    );
+    const price = maker.prices(state)[outcome.ordinal];
     const shares = microToFloat(position.sharesMicro);
     return {
       marketId: market.id,
@@ -1420,7 +1437,7 @@ export async function accountPositions(accountId: string, database: Db = getDb()
       price,
       markMicro: BigInt(Math.floor(shares * price)),
       saleValueMicro:
-        marketPhase(market) === 'open' ? -costToMicro(costToTrade(q, outcome.ordinal, -shares, market.b)) : null,
+        marketPhase(market) === 'open' ? saleValue(maker, state, outcome.ordinal, position.sharesMicro, feeBps) : null,
     };
   });
 }
@@ -1684,6 +1701,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       outcome: label,
       sharesMicro: order.sharesMicro,
       costMicro: order.costMicro,
+      feeMicro: order.feeMicro,
       redeemedPairsMicro: order.redeemedMicro,
       priceBefore: order.priceBefore,
       priceAfter: order.priceAfter,
@@ -1744,6 +1762,7 @@ export async function accountSettlements(
           outcomeId: orders.outcomeId,
           sharesMicro: orders.sharesMicro,
           costMicro: orders.costMicro,
+          feeMicro: orders.feeMicro,
           redeemedMicro: orders.redeemedMicro,
         })
         .from(orders)
@@ -1752,7 +1771,10 @@ export async function accountSettlements(
     : [];
   const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
   // What it held at the end: its orders less the pairs they closed (#218).
-  const fills = withRedeems(orderRows, (id) => labels.filter((o) => o.marketId === id).map((o) => o.id));
+  const fills = withRedeems(
+    orderRows.map(({ feeMicro, ...o }) => ({ ...o, costMicro: o.costMicro + feeMicro })),
+    (id) => labels.filter((o) => o.marketId === id).map((o) => o.id),
+  );
   return page(
     rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
     q.limit,
@@ -2140,7 +2162,7 @@ export async function ranking(
     ),
     per_market as (
       select o.account_id, o.market_id,
-        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro) as profit
+        sum(case when o.outcome_id = m.resolved_outcome_id then o.shares_micro else 0 end) - sum(o.cost_micro + o.fee_micro) as profit
       from ${orders} o join ${markets} m on m.id = o.market_id
       where m.status = 'resolved' and o.account_id in (select id from ranked_accounts)
       group by o.account_id, o.market_id
@@ -2253,6 +2275,21 @@ export async function ranking(
  * `saleValueMicro`, summed, for many accounts at once. Positions in markets awaiting a verdict count nothing, as in
  * `accountNetWorth`.
  */
+/**
+ * What selling `sharesMicro` of an outcome would pay now, in micro-units: the market maker's proceeds for the whole size,
+ * slippage included, less the fee of the trade at the setting now (#408).
+ */
+function saleValue(
+  maker: MarketMaker,
+  state: MakerState,
+  ordinal: number,
+  sharesMicro: bigint,
+  feeBps: number,
+): bigint {
+  const { costMicro } = maker.quote(state, ordinal, -sharesMicro);
+  return -costMicro - tradeFeeMicro(sharesMicro, costMicro, feeBps);
+}
+
 async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
   const out = new Map<string, bigint>();
   if (accountIds.length === 0) return out;
@@ -2268,16 +2305,17 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
     .select()
     .from(outcomes)
     .where(inArray(outcomes.marketId, [...new Set(open.map((h) => h.market.id))]));
-  const q = new Map<string, number[]>();
+  const feeBps = await getTradeFeeBps(database);
+  const shares = new Map<string, bigint[]>();
   for (const o of boards.sort((a, b) => a.ordinal - b.ordinal)) {
-    const list = q.get(o.marketId) ?? [];
-    list[o.ordinal] = microToFloat(o.sharesMicro);
-    q.set(o.marketId, list);
+    const list = shares.get(o.marketId) ?? [];
+    list[o.ordinal] = o.sharesMicro;
+    shares.set(o.marketId, list);
   }
   for (const h of open) {
-    const sale = -costToMicro(
-      costToTrade(q.get(h.market.id)!, h.outcome.ordinal, -microToFloat(h.sharesMicro), h.market.b),
-    );
+    const maker = getMaker(h.market.maker);
+    const state = maker.stateOf(h.market.b, shares.get(h.market.id)!);
+    const sale = saleValue(maker, state, h.outcome.ordinal, h.sharesMicro, feeBps);
     out.set(h.accountId, (out.get(h.accountId) ?? 0n) + sale);
   }
   return out;

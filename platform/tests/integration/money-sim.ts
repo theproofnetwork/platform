@@ -1,7 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { expect } from 'vitest';
-import { accounts, ledgerEntries, markets, orders, outcomes, positions, type Account } from '@/db/schema';
+import { accounts, ledgerEntries, markets, orders, outcomes, positions, settings, type Account } from '@/db/schema';
 import { banAccount, liftBan } from '@/server/bans';
 import { marketCollateralMicro, resolve, trade, treasuryAccount } from '@/server/engine';
 import { voidIt } from '@/server/market-admin';
@@ -9,6 +9,7 @@ import { checkMoney } from '@/server/money-check';
 import { sendTransfer } from '@/server/transfers';
 import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
 import { unitsToMicro } from '@/lib/money';
+import { CREATOR_FEE_SHARE_BPS_KEY, DEFAULT_MARKET_MAKER_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpers';
 
 /**
@@ -25,7 +26,22 @@ import { db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpe
  *
  * The sequence uses no clock and no randomness of its own, so the same sequence on a fresh database must give the
  * same balances.
+ *
+ * It runs for any market maker and any fee (issue #408): a `SimConfig` sets the default maker, the trade fee and the
+ * creator's share of it as an admin would, before the markets open. The model of the fee is written here, in its own
+ * arithmetic: a trade pays `ceil(bps * min(cash, shares - cash) / 10000)` on top of its cost, into the market's pot
+ * (the maker's balance holds it, `pot:<market>` counts it), a resolution pays the creator `remainder + used + share`
+ * and the treasury the rest of the pot, a void gives every account its cost and fee back.
  */
+
+/** What the admins have set: the maker a market opens with, the trade fee and the creator's share, in basis points. */
+export interface SimConfig {
+  /** A registered maker type; the platform's default when absent. */
+  maker?: string;
+  feeBps: number;
+  shareBps: number;
+}
+export const NO_FEE: SimConfig = { feeBps: 0, shareBps: 0 };
 
 export const MAX = 10n ** 15n;
 const GRANT_UNITS = [1000, 1000, 400, 150];
@@ -187,6 +203,7 @@ const max0 = (x: bigint): bigint => (x > 0n ? x : 0n);
 
 export class Sim {
   readonly traders: Account[] = [];
+  config: SimConfig = NO_FEE;
   readonly admins: Account[] = [];
   readonly markets: SimMarket[] = [];
   /** What each trader was granted (`grant` rows): transfers may only move what is earned beyond it. */
@@ -207,9 +224,18 @@ export class Sim {
   private challenges = 0;
 
   /** A fresh database with the traders and admins, and the first markets. */
-  static async create(): Promise<Sim> {
+  static async create(config: SimConfig = NO_FEE): Promise<Sim> {
     await resetDatabase();
     const sim = new Sim();
+    sim.config = config;
+    // The settings first, as an admin would have set them before the markets open.
+    await db
+      .insert(settings)
+      .values([
+        { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
+        { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
+        ...(config.maker ? [{ key: DEFAULT_MARKET_MAKER_KEY, value: config.maker }] : []),
+      ]);
     for (const [i, units] of GRANT_UNITS.entries()) {
       const grant = unitsToMicro(units);
       const trader = await makeTrader(`t${i}`, grant);
@@ -271,8 +297,11 @@ export class Sim {
       values.set(`pos:${this.nameOf(p.accountId)}:${this.outcomeNames.get(p.outcomeId)}`, p.sharesMicro);
     }
     for (const o of await db.select().from(outcomes)) values.set(`sh:${this.outcomeNames.get(o.id)}`, o.sharesMicro);
-    for (const m of await db.select({ id: markets.id, status: markets.status }).from(markets)) {
+    for (const m of await db
+      .select({ id: markets.id, status: markets.status, pot: markets.feePotMicro })
+      .from(markets)) {
       status.set(this.marketNames.get(m.id) ?? m.id, m.status);
+      values.set(`pot:${this.marketNames.get(m.id) ?? m.id}`, m.pot);
     }
     return { values, status };
   }
@@ -299,6 +328,11 @@ export class Sim {
     expect(BigInt(ledger.total)).toBe(this.granted);
     // Nobody but the treasury owes anything.
     const snap = await this.snapshot();
+    // Every market has the maker and the creator's share the settings gave it when it opened, whatever they say now.
+    for (const row of await db.select().from(markets)) {
+      expect(row.maker, 'a market keeps the maker it opened with').toBe(this.config.maker ?? 'lmsr');
+      expect(row.creatorFeeShareBps, 'a market keeps the share it opened with').toBe(this.config.shareBps);
+    }
     // Nobody holds a YES and a NO of one market together (#218): the pair was redeemed by the order that made it.
     for (const m of this.markets) {
       for (let i = 0; i < this.traders.length; i += 1) {
@@ -309,7 +343,15 @@ export class Sim {
     }
     for (const [key, value] of snap.values) {
       if (key.startsWith('bal:') && key !== 'bal:treasury') expect(value, key).toBeGreaterThanOrEqual(0n);
-      if (key.startsWith('pos:') || key.startsWith('sh:')) expect(value, key).toBeGreaterThanOrEqual(0n);
+      if (key.startsWith('pos:') || key.startsWith('sh:') || key.startsWith('pot:')) {
+        expect(value, key).toBeGreaterThanOrEqual(0n);
+      }
+      // Fees sit in the maker's account: a pot is never more than what the maker holds, and nothing outlives its market.
+      if (key.startsWith('pot:')) {
+        const name = key.slice('pot:'.length);
+        expect(value, key).toBeLessThanOrEqual(snap.values.get(`bal:maker:${name}`)!);
+        if (snap.status.get(name) !== 'open') expect(value, key).toBe(0n);
+      }
     }
   }
 
@@ -407,7 +449,7 @@ export class Sim {
         else expect(['invalid_size', 'insufficient_balance', 'insufficient_shares'], label).toContain(result.code);
         if (result.code === 'insufficient_shares') expect(held + shares, label).toBeLessThan(0n);
         if (result.code === 'insufficient_balance') {
-          // What the pairs it would close pay counts towards the cost.
+          // What the pairs it would close pay counts towards the cost, which includes the fee.
           const details = (result.error as { details?: { costMicro?: string } }).details;
           expect(BigInt(details?.costMicro ?? '0'), label).toBeGreaterThan(before.values.get(`bal:t${i}`)! + pairs);
         }
@@ -421,18 +463,28 @@ export class Sim {
       // No naked short: a sell is of what is held.
       expect(held + shares, label).toBeGreaterThanOrEqual(0n);
       expect(fill.costMicro === 0n, label).toBe(false);
-      // The trade moves its cost, whole, between the trader and the maker, and the shares to the trader. The pairs it
-      // leaves the account holding are redeemed: the maker pays 1 for each, and both outcomes lose it in the account's
-      // positions and in the market's shares.
+      // The fee: on the cash of the trade, up from a buy's cost and out of a sell's proceeds, never more than the cash,
+      // and nothing on the pairs a redeem closes (which are paid at 1, apart from the cost).
+      const fee = modelFee(shares, fill.costMicro, this.config.feeBps);
+      expect(fill.feeMicro, label).toBe(fee);
+      expect(fee >= 0n && fee <= abs(fill.costMicro), label).toBe(true);
+      if (this.config.feeBps === 0) expect(fee, label).toBe(0n);
+      // The trade moves its cost and fee, whole, between the trader and the maker, and the shares to the trader. The
+      // fee joins the market's pot. The pairs it leaves the account holding are redeemed: the maker pays 1 for each,
+      // and both outcomes lose it in the account's positions and in the market's shares.
       const expected: Changes = {};
-      add(expected, `bal:t${i}`, -fill.costMicro + pairs);
-      add(expected, `bal:maker:${m.name}`, fill.costMicro - pairs);
+      add(expected, `bal:t${i}`, -fill.costMicro - fee + pairs);
+      add(expected, `bal:maker:${m.name}`, fill.costMicro + fee - pairs);
+      add(expected, `pot:${m.name}`, fee);
       add(expected, posKey(side), shares - pairs);
       add(expected, `sh:${m.name}.${side}`, shares - pairs);
       add(expected, posKey(otherSide(side)), -pairs);
       add(expected, `sh:${m.name}.${otherSide(side)}`, -pairs);
       expect(changes(before, after), label).toEqual(expected);
       expect(fill.balanceAfterMicro, label).toBe(after.values.get(`bal:t${i}`));
+      // What the order record and the fill say agree.
+      const [record] = await db.select().from(orders).where(eq(orders.id, fill.orderId));
+      expect(record.feeMicro, label).toBe(fee);
       expect(fill.positionAfterMicro, label).toBe(after.values.get(posKey(side)) ?? 0n);
       expect(fill.redeemedPairsMicro, label).toBe(pairs);
       expect(fill.redeemPayoutMicro, label).toBe(pairs);
@@ -458,7 +510,10 @@ export class Sim {
       const expected: Changes = {};
       if (open) {
         // Each winning share pays 1; the maker pays it and sends what is left to the market's creator; every position is cleared.
+        // What is left is its balance less the fee pot: the creator gets it, and out of the pot what repays its loss (up
+        // to the collateral) and its share of the rest, the treasury the rest of the pot.
         const makerBefore = before.values.get(`bal:maker:${m.name}`)!;
+        const pot = before.values.get(`pot:${m.name}`) ?? 0n;
         let paid = 0n;
         for (const [key, shares] of before.values) {
           if (!key.startsWith('pos:') || !key.includes(`:${m.name}.`)) continue;
@@ -469,8 +524,14 @@ export class Sim {
           }
         }
         add(expected, `bal:maker:${m.name}`, -makerBefore);
-        add(expected, `bal:t${m.creator}`, makerBefore - paid);
-        expect(paid, label).toBeLessThanOrEqual(makerBefore);
+        const remainder = makerBefore - pot - paid;
+        const loss = max0(m.collateralMicro - remainder);
+        const used = pot < loss ? pot : loss;
+        const share = ((pot - used) * BigInt(this.config.shareBps)) / 10_000n;
+        add(expected, `bal:t${m.creator}`, remainder + used + share);
+        add(expected, 'bal:treasury', pot - used - share);
+        add(expected, `pot:${m.name}`, -pot);
+        expect(remainder, label).toBeGreaterThanOrEqual(0n);
         expect(after.status.get(m.name), label).toBe('resolved');
       }
       expect(changes(before, after), label).toEqual(expected);
@@ -487,9 +548,11 @@ export class Sim {
     // What a void moves: every account gets back its net stake, the creator's with the collateral; one that took out
     // more than it put in pays back as far as it holds; the treasury pays what is missing.
     const stakes = new Map<string, bigint>();
+    // What each paid in fees comes back with its cost: no fee survives a void.
     for (const o of await db.select().from(orders).where(eq(orders.marketId, m.id))) {
       const name = this.nameOf(o.accountId);
-      stakes.set(name, (stakes.get(name) ?? 0n) + o.costMicro);
+      const fee = modelFee(o.sharesMicro, o.costMicro, this.config.feeBps);
+      stakes.set(name, (stakes.get(name) ?? 0n) + o.costMicro + fee);
     }
     // What its redeems paid it is already out of the pool and in its balance: not paid back again (#218).
     for (const [key, pairs] of this.redeemed) {
@@ -518,6 +581,7 @@ export class Sim {
     for (const [key, shares] of before.values) {
       if (key.startsWith('pos:') && key.includes(`:${m.name}.`)) add(expected, key, -shares);
     }
+    add(expected, `pot:${m.name}`, -(before.values.get(`pot:${m.name}`) ?? 0n));
 
     const open = before.status.get(m.name) === 'open';
     const result = await this.attempt(() => voidIt(m.id, this.admins[0].id, 'a reason', db, maxShortfall));
@@ -617,6 +681,21 @@ export class Sim {
 }
 
 const minOf = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+const abs = (x: bigint): bigint => (x < 0n ? -x : x);
+
+/**
+ * The fee of a trade by the rule in `MONEY.md`, written again here: the basis points of the smaller of what the cash
+ * of the trade is and what it falls short of paying (a micro-share pays one micro-unit), rounded up, and never more
+ * than the cash.
+ */
+function modelFee(shares: bigint, cost: bigint, bps: number): bigint {
+  const cash = abs(cost);
+  const room = abs(shares) - cash;
+  const base = cash < room ? cash : room;
+  if (bps === 0 || base <= 0n) return 0n;
+  const fee = (BigInt(bps) * base + 9_999n) / 10_000n;
+  return fee < cash ? fee : cash;
+}
 const otherSide = (s: Side): Side => (s === 'yes' ? 'no' : 'yes');
 
 /** A sell of `percent` of `held`, in micro-shares, and at least one. */

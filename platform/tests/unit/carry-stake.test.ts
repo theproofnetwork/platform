@@ -54,8 +54,10 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
       versions: {},
     },
     dueAt: '2027-01-31T23:59:59.000Z',
+    maker: 'lmsr',
     b: 144269504,
     collateralMicro: '100000000',
+    creatorFeeShareBps: 0,
     outcomes: [
       { id: `${id}-y`, label: 'yes', sharesMicro: '0', price: 0.4 },
       { id: `${id}-n`, label: 'no', sharesMicro: '0', price: 0.6 },
