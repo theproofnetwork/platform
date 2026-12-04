@@ -101,4 +101,11 @@ export interface MarketMaker {
   poolMicro(state: MakerState): bigint;
   /** The most it can lose, in micro-units, for a market of this size: the creator's collateral covers it. */
   maxLossMicro(b: number): bigint;
+
+  /**
+   * What the maker stands ready to trade at in this state, in YES terms (issue #219, `lib/reference-price.ts`): its best
+   * bid and ask (`null` where it has nothing on that side, as at the end of the book) and the depth it quotes with, as
+   * `b`. Only a maker with discrete levels has any; the reference price of a market without it is the maker's price.
+   */
+  standing?(state: MakerState): { bid: number | null; ask: number | null; depth: number };
 }
