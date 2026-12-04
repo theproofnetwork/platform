@@ -52,6 +52,7 @@ import { TERMS_VERSION } from '@/lib/terms';
 import { acceptTerms, createAccount, setPlatformAccount } from '@/server/accounts';
 import { banAccount } from '@/server/bans';
 import { recordParticipants } from '@/server/participants';
+import { setProfileLinks } from '@/server/profile-links';
 import { pageUrl } from '@/server/site';
 import { createChallenge, createVerifier } from '@/server/challenges';
 import { setDeprecated } from '@/server/verifier-deprecation';
@@ -369,6 +370,20 @@ async function seedDevAccounts() {
     db,
   );
   await db.update(accounts).set({ proLayout: true }).where(eq(accounts.id, pro.id));
+  // One link of each site on the dev account's profile, shown as not verified (#371).
+  await setProfileLinks(
+    dev.id,
+    {
+      github: 'octocat',
+      orcid: '0000-0002-1825-0097',
+      x: 'dev_example',
+      bluesky: 'dev.bsky.social',
+      mastodon: 'dev@mastodon.social',
+      linkedin: 'dev-example',
+      website: 'https://example.org/dev',
+    },
+    db,
+  );
   const devToken = (await mintToken({ account: dev, name: 'seed', scopes: ['read', 'trade'] })).token;
   const adminToken = (await mintToken({ account: admin, name: 'seed', scopes: ['read', 'trade', 'admin'] })).token;
   return { dev, admin, password, devToken, adminToken };

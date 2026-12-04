@@ -427,7 +427,8 @@ async function HomeBar({ h }: { h: HomeQuery }) {
       options: tagChoices,
     },
   ];
-  const suggested = suggestedTags(tags);
+  // The suggestions are among the options, so with tags chosen as "and" they are only tags that can still be chosen.
+  const suggested = suggestedTags(tagChoices.map((o) => ({ tag: o.value })));
   return (
     <FilterBar
       path="/"

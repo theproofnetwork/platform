@@ -224,6 +224,20 @@ A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-A
 `unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
 since no browser of ours is there to send it. It is the only server-side Umami event, sent after the response.
 
+### Profile links are a handle, one row per site, unverified (#371)
+
+A profile can link to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn and one website. Each is a row of `account_links`
+(`account_id`, `kind`, `value`, `verified_at`; one per account and site). The person gives the handle or id and
+`lib/profile-links.ts` builds the address, so a link is always to its site and a URL is never taken where a handle is
+expected; only the website is an address, and only `https://`. The same pure function checks a value in the settings
+form, in `PATCH /me` and when a stored row is shown, which skips a row that would not pass. Values are plain ASCII (a
+Unicode host is stored as punycode), so nothing in a link can draw as something else.
+
+A table of rows, not a column of JSON, so that `verified_at` can be set per link when verification exists (OAuth for
+GitHub and ORCID, a link back for websites and Mastodon; none is built yet) and a new site needs no migration: `kind`
+is text, its list lives in code. A changed value clears `verified_at` in the same statement. Links are public and
+shown as "not verified"; nothing fetches them. Removing an account's links is one function, `clearProfileLinks`.
+
 ## Currency and ledger
 
 The currency is a crypto token we mint ourselves, called QED here, with no real value at first.
