@@ -75,7 +75,7 @@ export function BookDepth({
 /**
  * A standard order book: asks above in red, one line for the spread and the last price, bids below in green; columns
  * Price, Shares and Total (what is offered from the price out to that row). The bar behind a row is that total against
- * the largest; its lighter part is the market maker's. A dot marks a level where the viewer has an order. Yes and No
+ * the largest; only the viewer's own orders have a colour of their own, and the legend says so only then. Yes and No
  * show the same book, the No side mirrored (price 100 - p, asks and bids swapped). Read only and anonymous: only sums
  * by level, and "yours" for the viewer's own orders. Apart from the fetch so that every state can be drawn from data.
  */
@@ -131,11 +131,7 @@ export function BookDepthView({
       {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
       {view && (
-        <div
-          className="mt-2 max-w-md text-xs tabular-nums"
-          role="table"
-          aria-label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
-        >
+        <div className="mt-2 text-xs tabular-nums" role="table" aria-label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}>
           <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
             <span role="columnheader">Price</span>
             <span role="columnheader" className="text-right">
@@ -164,14 +160,13 @@ export function BookDepthView({
           )}
         </div>
       )}
-      {view && <Legend />}
+      {view && [...asks, ...bids].some((r) => r.yoursMicro > 0n) && <Legend />}
     </section>
   );
 }
 
 /** The colours of a bar’s parts, one place for the bar and the legend. Dropping a part is deleting its line here. */
 const PART = {
-  maker: { label: 'Market maker', swatch: 'bg-ink opacity-20' },
   yours: { label: 'You', swatch: 'bg-accent' },
 } as const;
 
@@ -216,7 +211,6 @@ function Row({
     <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2">
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
         <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
-          <span className={cn('h-full', PART.maker.swatch)} style={{ width: `${of(bar.maker)}%` }} />
           <span className={cn('h-full flex-1 opacity-30', tint)} />
           <span className={cn('h-full', PART.yours.swatch)} style={{ width: `${of(bar.yours)}%` }} />
         </span>
