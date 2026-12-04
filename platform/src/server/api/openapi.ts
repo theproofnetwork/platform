@@ -247,7 +247,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Open a market',
       description:
-        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the fixed collateral (`marketCollateralMicro` in `GET /verifiers`), which sets `b`. It is listed under `problem`, by default the problem of the challenge’s other markets. If the verifier must first check the challenge and has not yet passed it, the answer is `202` with a pending market: it opens by itself once the check passes (you pay the collateral then), or fails with the reason. Follow it with `GET /pending-markets/{id}`; you are also mailed. Asking again for the same one while it is checked returns the same pending market.',
+        'A `solved_by` market: on an existing challenge, or on a new one given inline, with a due date. You pay the collateral, which sets `b` (`b = collateral / ln 2`, so a larger one is a deeper market): by default and at least `marketCollateralMicro`, or `collateralMicro` up to `maxMarketCollateralMicro` (both in `GET /verifiers`). You put all of it at risk and get back what the maker did not lose. It is listed under `problem`, by default the problem of the challenge’s other markets. If the verifier must first check the challenge and has not yet passed it, the answer is `202` with a pending market: it opens by itself once the check passes (you pay the collateral then), or fails with the reason. Follow it with `GET /pending-markets/{id}`; you are also mailed. Asking again for the same one while it is checked returns the same pending market.',
       scope: 'trade',
       request: body(S.CreateMarketRequest),
       ok: { status: 201, schema: S.Market, description: 'The market.' },
@@ -257,9 +257,10 @@ export function buildRegistry(): OpenAPIRegistry {
         description: 'Pending: the verifier is checking the challenge; the market opens when it passes.',
       },
       errors: {
+        400: 'validation_error: the request did not match the schema. invalid_due_date. invalid_collateral: `collateralMicro` is below `marketCollateralMicro` or above `maxMarketCollateralMicro`.',
         403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
-        409: 'insufficient_balance, market_exists or slug_taken.',
+        409: 'insufficient_balance (also when `collateralMicro` is more than you hold), market_exists or slug_taken.',
         422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; verifier_deprecated: the verifier is deprecated, so it takes no new challenges or markets (use its `successorId`); or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },

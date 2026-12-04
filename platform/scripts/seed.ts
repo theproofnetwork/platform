@@ -529,6 +529,8 @@ async function seedMarkets(
         creatorId: pick(creators).id,
         dueAt: new Date(now + days * DAY),
         slug: closedSlug,
+        // One deeper market, for the Depth line and the forecast's weights to differ (issue #386).
+        collateralMicro: slug === 'collatz' && days === 3 * 365 ? unitsToMicro(300) : undefined,
         // A market already past its due date was opened before it.
         now: due ? new Date(now + (days - 60) * DAY) : undefined,
       },

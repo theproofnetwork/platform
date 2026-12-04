@@ -32,6 +32,7 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
           status: m.status,
           resolvedOutcome: m.resolvedOutcome,
           yes,
+          b: m.b,
           yesDayAgo: m.status === 'resolved' ? null : (dayAgo.get(m.id) ?? null),
           volumeMicro: m.volumeMicro.toString(),
           history: (histories.get(m.id) ?? []).map((p) => ({ at: p.at.toISOString(), yes: p.yes })),
@@ -61,11 +62,11 @@ export async function problemForecast(problemId: string, now = new Date()) {
   const yesOf = (m: MarketView) => m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
   const at = (m: MarketView) => m.dueAt.getTime();
   const f = forecast(
-    open.map((m) => ({ at: at(m), price: yesOf(m) })),
+    open.map((m) => ({ at: at(m), price: yesOf(m), weight: m.b })),
     now.getTime(),
   );
   const before = forecast(
-    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m) })),
+    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m), weight: m.b })),
     now.getTime() - CHANGE_WINDOW_MS,
   );
   return {

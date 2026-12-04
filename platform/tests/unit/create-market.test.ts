@@ -3,9 +3,12 @@ import { Parameters, type Fields } from '@/lib/contract/parameters';
 import {
   buildAnotherMarket,
   buildNewMarket,
+  CREATE_MESSAGES,
   defaultDue,
   defaultVerifierIndex,
   dueFromLocal,
+  dueIsTaken,
+  freeDefaultDue,
   marketSource,
   pathOf,
   presetDue,
@@ -142,5 +145,35 @@ describe('market creation defaults (issue #155)', () => {
   it('I155-AC3: prefers the first ready verifier and handles a preparing-only list', () => {
     expect(defaultVerifierIndex([{ state: 'preparing' }, { state: 'ready' }, { state: 'ready' }])).toBe(1);
     expect(defaultVerifierIndex([{ state: 'preparing' }])).toBe(0);
+  });
+});
+
+describe('the create flow, reviewed (issue #388)', () => {
+  const at = (local: string) => new Date(local).toISOString();
+
+  it('F-388: another market’s default due date is a year out, on a day the statement has no market', () => {
+    const now = new Date(2026, 11, 1, 12);
+    expect(freeDefaultDue([], now)).toBe(defaultDue(now));
+    // Someone else added the default the same day (any time of that day): it moves on by 30 days.
+    expect(freeDefaultDue([at('2027-12-01T23:59')], now)).toBe('2027-12-31T23:59');
+    expect(freeDefaultDue([at('2027-12-01T08:00')], now)).toBe('2027-12-31T23:59');
+    // Both taken: on again. Other days are left alone.
+    expect(freeDefaultDue([at('2027-12-01T23:59'), at('2027-12-31T23:59')], now)).toBe('2028-01-30T23:59');
+    expect(freeDefaultDue([at('2027-12-02T23:59'), at('2030-01-01T00:00')], now)).toBe(defaultDue(now));
+  });
+
+  it('F-388: a due date a market already has is said before sending, only for exactly that time', () => {
+    const dues = [at('2027-12-01T23:59'), at('2029-06-01T12:00')];
+    expect(dueIsTaken('2027-12-01T23:59', dues)).toBe(true);
+    expect(dueIsTaken('2027-12-01T23:58', dues)).toBe(false);
+    expect(dueIsTaken('', dues)).toBe(false);
+    expect(dueIsTaken('2027-12-01T23:59', [])).toBe(false);
+  });
+
+  it('F-388: the refusals say what to change', () => {
+    expect(CREATE_MESSAGES.market_exists).toContain('Pick another due date.');
+    expect(CREATE_MESSAGES.invalid_due_date).toContain('Pick a later one.');
+    expect(CREATE_MESSAGES.insufficient_balance).toContain('Lower it with the slider');
+    expect(CREATE_MESSAGES.unauthorized).toContain('Sign in again');
   });
 });

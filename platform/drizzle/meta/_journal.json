@@ -309,6 +309,13 @@
       "when": 1796389318621,
       "tag": "0043_redeem_pairs",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796392518611,
+      "tag": "0044_pending_market_collateral",
+      "breakpoints": true
     }
   ]
 }
