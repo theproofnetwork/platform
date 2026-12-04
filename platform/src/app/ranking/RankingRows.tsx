@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/ui';
 import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
-import { institutionBoardPath } from '@/lib/nav';
+import { institutionPath } from '@/lib/institutions';
 import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
@@ -85,7 +85,7 @@ export function RankingTable({
 }: {
   rows: RankRow[];
   me: string | null;
-  /** An institution column, each name linking to its board (#239). */
+  /** An institution column, each name linking to its page (#362; its board on this ranking is linked from there, #239). */
   withInstitution?: boolean;
   all?: boolean;
   columns: number;
@@ -150,7 +150,7 @@ export function RankingTable({
                   {withInstitution && (
                     <Td className="pl-4 font-sans text-[13px] text-muted">
                       {r.institution ? (
-                        <Link href={institutionBoardPath(r.institution)} className="hover:underline">
+                        <Link href={institutionPath(r.institution)} className="hover:underline">
                           {r.institution}
                         </Link>
                       ) : (

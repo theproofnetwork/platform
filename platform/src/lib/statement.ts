@@ -33,6 +33,81 @@ export function blobUrl(
   return `https://github.com/${repo}/blob/${git.commit}/${modulePath(module)}${anchor}`;
 }
 
+/** A Lean module name as `import` takes it: ASCII identifiers joined by dots (as `LEAN_NAME` in `locators.ts`). */
+const MODULE_NAME = /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/;
+
+/**
+ * The modules a Lean file imports, in order, each once (#227). Only the header counts: the scan stops at the first
+ * thing that is not an import, so an `import` in a comment or further down is ignored. Understands line and nested
+ * block comments, `prelude`, `module`, and the modifiers `public`, `meta`, `all` and `runtime`. A name that isn't a
+ * plain dotted identifier (`«odd name»`) is left out rather than guessed at.
+ */
+export function leanImports(source: string): string[] {
+  const text = source.replace(/\r\n?/g, '\n');
+  // A word: up to a space, a line comment or a block comment; a name in «» may hold spaces.
+  const word = /(?:«[^»\n]*»|(?!--|\/-)\S)+/y;
+  const found: string[] = [];
+  let expectName = false;
+  let i = 0;
+  while (i < text.length) {
+    if (/\s/.test(text[i])) {
+      i += 1;
+    } else if (text.startsWith('--', i)) {
+      const eol = text.indexOf('\n', i);
+      i = eol === -1 ? text.length : eol;
+    } else if (text.startsWith('/-', i)) {
+      // Block comments nest in Lean.
+      let depth = 0;
+      do {
+        if (text.startsWith('/-', i)) {
+          depth += 1;
+          i += 2;
+        } else if (text.startsWith('-/', i)) {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      } while (depth > 0 && i < text.length);
+    } else {
+      word.lastIndex = i;
+      const w = word.exec(text)?.[0];
+      if (!w) break;
+      i += w.length;
+      if (expectName) {
+        if (w === 'all' || w === 'runtime') continue;
+        expectName = false;
+        if (MODULE_NAME.test(w) && !found.includes(w)) found.push(w);
+      } else if (w === 'import') {
+        expectName = true;
+      } else if (!['prelude', 'module', 'public', 'meta'].includes(w)) {
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** An import of the challenge's module: its name, and its file in the saved copy when the copy has one. */
+export interface StatementImport {
+  module: string;
+  /** The module's file in the saved copy (`Foo.Bar` is `Foo/Bar.lean`); null for Mathlib, Lean and what isn't there. */
+  path: string | null;
+}
+
+/**
+ * Each import of `source` with its file in the saved copy, if it has one. `paths` is the copy's file tree
+ * (`Saved.files`): a module is "in" the copy only when its file is listed there exactly, so `Mathlib` or `Lean`,
+ * which the copy doesn't hold, stay plain (#227).
+ */
+export function resolveImports(source: string, paths: Iterable<string>): StatementImport[] {
+  const tree = new Set(paths);
+  return leanImports(source).map((module) => {
+    const path = modulePath(module);
+    return { module, path: tree.has(path) ? path : null };
+  });
+}
+
 export interface Excerpt {
   code: string;
   /** 1-based line numbers in the file, inclusive. */
@@ -65,6 +140,8 @@ export interface Statement extends Excerpt {
   filePath: string;
   /** The excerpt's lines as coloured tokens (`server/highlight.ts`); absent: shown plain. */
   tokens?: StatementToken[][] | null;
+  /** What the module imports, each with its file in the saved copy if it has one (#227); absent: none shown. */
+  imports?: StatementImport[];
 }
 
 /** A piece of a highlighted line: its text and how it is shown. */

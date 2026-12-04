@@ -17,6 +17,7 @@ import { VerifierCard } from '@/components/cards/VerifierMark';
 import { Markdown } from '@/components/Markdown';
 import { PositionsTable } from '@/components/PositionsTable';
 import { PriceChart } from '@/components/PriceChart';
+import { axisStart } from '@/lib/chart-measure';
 import { RangeBrush } from '@/components/RangeBrush';
 import { ShareDialog } from '@/components/ShareDialog';
 import { shortId } from '@/lib/problem-numbers';
@@ -52,6 +53,7 @@ import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
 import type { Statement as StatementJson } from '@/lib/statement';
+import { AgentWorkButton } from './AgentWorkButton';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
@@ -59,6 +61,7 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
+import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
@@ -344,7 +347,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <TitleText title={problem.title} />
           </h1>
         </div>
-        <div className="flex items-center gap-2 pt-6 max-sm:pt-0">
+        <div className="flex flex-wrap items-center gap-2 pt-6 max-sm:pt-0">
           <ShareDialog
             url={problem.shareUrl}
             text={plainTitle(problem.question)}
@@ -364,6 +367,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             signedIn={viewer.signedIn}
             count={problem.followerCount}
           />
+          {/* A prompt for the viewer's AI agent to work on this problem (#367). */}
+          <AgentWorkButton number={problem.number} open={anyOpen} signedIn={viewer.signedIn} />
           {/* Only once more than ten have traded: a small count says little and looks empty. */}
           {problem.traderCount > 10 && (
             <Tip content={`${problem.traderCount} traders have traded on it`}>
@@ -437,6 +442,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <Statement
               statement={statement}
               explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+              fileHref={(path) => challengeExplorerPath(problem, markets, market.challenge.id, path)}
             />
           ) : (
             market.challenge.locator.git && (
@@ -506,6 +512,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   onTimeline={() => setTimeline(true)}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
+                  shareImage={{
+                    path: `/problems/${problem.number}/image`,
+                    fileName: `qedmarket-${shortId(problem.number)}`,
+                  }}
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
@@ -614,6 +624,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         version={version}
         // In the pro layout the trades are a tab beside the charts instead (#211).
         activity={pro ? undefined : activity}
+        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
+        holders={<Holders market={market} several={several} />}
       />
     </>
   );
@@ -714,7 +726,8 @@ function DataSection({
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
   const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
   const times = points.map((p) => Date.parse(p.at));
-  const start = times[0] ?? now;
+  // The earliest market creation of the problem, for the chart's axis and the slider under it (#387).
+  const start = axisStart(markets, now);
   const end = Math.max(now, times[times.length - 1] ?? now);
   const [zoom, setZoom] = useState<[number, number] | null>(null);
   const range: [number, number] = zoom ?? [start, end];
@@ -795,6 +808,7 @@ function DataSection({
                 strong={several && focusIndex >= 0 ? focusIndex : null}
                 colors={markets.map((m) => colorOf(m.id))}
                 linear={linear}
+                from={range[0]}
                 onFocusLine={(i) => onHover(i === null ? null : (markets[i]?.id ?? null))}
                 onPickLine={several ? (i) => markets[i] && onPick(markets[i].id) : undefined}
                 legend={false}
