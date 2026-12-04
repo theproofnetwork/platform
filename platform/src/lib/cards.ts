@@ -121,9 +121,14 @@ export function cardVerifier(v: {
 
 /**
  * How a challenge card shows 𝔼's move (`shift` days, later positive): signed
- * days, `+3d`, `−3d` or `±0d`, with no arrow and no colour. A red ▼ on every
- * card read as all markets falling.
+ * days, `+3d`, `−3d` or `±0d`, with no arrow (a red ▼ on every card read as
+ * all markets falling). Its colour is `shiftTone`: later red, earlier green,
+ * none grey (the user, on #382).
  */
 export function shiftLabel(shift: number): string {
   return shift > 0 ? `+${shift}d` : shift < 0 ? `−${-shift}d` : '±0d';
+}
+
+export function shiftTone(shift: number): 'later' | 'earlier' | 'same' {
+  return shift > 0 ? 'later' : shift < 0 ? 'earlier' : 'same';
 }

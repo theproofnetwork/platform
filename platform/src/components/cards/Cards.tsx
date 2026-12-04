@@ -8,6 +8,7 @@ import {
   openMarkets,
   priceChange,
   shiftLabel,
+  shiftTone,
   totalVolumeMicro,
   type CardJson,
   type CardMarket,
@@ -132,6 +133,9 @@ function Volume({ micro, className }: { micro: bigint; className?: string }) {
   );
 }
 
+/** The colour of 𝔼's move in days: later red, earlier green, none grey (`shiftTone`). */
+const SHIFT_TEXT = { later: 'text-down', earlier: 'text-up', same: 'text-faint' } as const;
+
 /** ▲ green or ▼ red. */
 function Arrow({ up }: { up: boolean }) {
   return (
@@ -202,7 +206,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
 
 /**
  * A problem with several open markets (issue #77): the expected solve date 𝔼
- * from all of them and how it moved in a day (in days, signed, in no colour: a later date is not a falling price), the
+ * from all of them and how it moved in a day (in days, signed, with no arrow: later red, earlier green, none grey), the
  * verifier, the total volume; `wide` and `large` add the prediction plot. In
  * `narrow`, without a forecast, the next market and its price stand in.
  */
@@ -228,8 +232,8 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
           shift ? `𝔼 moved ${Math.abs(shift)} days ${shift > 0 ? 'later' : 'earlier'} in a day` : 'No change in a day'
         }
       >
-        <span className="font-mono text-[15px] whitespace-nowrap">
-          {shift ? shiftLabel(shift) : <span className="text-faint">{shiftLabel(0)}</span>}
+        <span className={cn('font-mono text-[15px] whitespace-nowrap', SHIFT_TEXT[shiftTone(shift ?? 0)])}>
+          {shiftLabel(shift ?? 0)}
         </span>
       </CardTip>
     ) : (

@@ -5,6 +5,7 @@ import {
   challengeForecasts,
   priceChange,
   shiftLabel,
+  shiftTone,
   totalVolumeMicro,
   verifierShortName,
   type CardJson,
@@ -72,6 +73,12 @@ describe('I77-AC5: the market and challenge cards', () => {
     expect(shiftLabel(5)).toBe('+5d');
     expect(shiftLabel(-3)).toBe('−3d');
     expect(shiftLabel(0)).toBe('±0d');
+  });
+
+  it('𝔼 moving later is red, earlier green, no change grey', () => {
+    expect(shiftTone(5)).toBe('later');
+    expect(shiftTone(-3)).toBe('earlier');
+    expect(shiftTone(0)).toBe('same');
   });
 
   it('the market card shows a price change of half a point or more, and none for a market never traded', () => {
