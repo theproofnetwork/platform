@@ -199,6 +199,7 @@ export function buildAnotherMarket(
 /** What `POST /markets` refusing means, to a person. Codes not here show the API's own message. */
 export const CREATE_MESSAGES: Record<string, string> = {
   insufficient_balance: 'Your balance is below the collateral a market needs.',
+  market_gift_unavailable: 'A free market is no longer available. You paid no collateral.',
   market_exists: 'A market on this statement with this due date already exists.',
   challenge_solved: 'This statement is already proved: a submission on it passed, so it takes no new markets.',
   slug_taken: 'That slug is taken. Pick another, or leave it empty.',
