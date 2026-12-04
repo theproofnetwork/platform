@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { OUTCOME } from '@/components/outcome';
 import { Badge, RuledList, SectionHeading, Tip } from '@/components/ui';
-import { money, pct, shares } from '@/lib/format';
+import { money, shares } from '@/lib/format';
 import { marketPath, problemPath, type ProblemRef } from '@/lib/paths';
 import type { ProfileOpenPosition, ProfilePositionGroup, ProfileResolvedPosition } from '@/server/views';
 import { TitleText } from '@/components/TitleText';
@@ -49,76 +49,67 @@ function Group<T extends Holding & { marketId: string }>({
   );
 }
 
+/** How many problems "Markets" shows; the rest are in the fold (#389), so a busy trader's list doesn't push the comments off. */
+export const MARKETS_SHOWN = 5;
+
 /**
- * A trader's positions on their profile (issue #47): exact shares in every
- * market, grouped by problem, then the resolved ones with won or lost. What
- * `GET /api/v1/accounts/{handle}/positions` returns.
+ * What a trader holds now (issue #47), under "Markets" (#389): exact shares in every market, grouped by problem.
+ * Nothing at all when they hold none. Not the price and the shares' worth: the market's page has the price, and the
+ * worth is the price times the shares (`GET /api/v1/accounts/{handle}/positions` still returns both).
  */
-export function ProfilePositions({
+export function OpenPositions({
   open,
-  resolved,
+  heading = 'Markets',
+  id = 'markets',
 }: {
   open: ProfilePositionGroup<ProfileOpenPosition>[];
-  resolved: ProfilePositionGroup<ProfileResolvedPosition>[];
+  heading?: string;
+  id?: string;
 }) {
+  if (open.length === 0) return null;
   return (
-    <>
-      <section className="mt-10" aria-labelledby="positions">
-        <SectionHeading id="positions" className="mb-2">
-          Positions
-        </SectionHeading>
-        {open.length === 0 ? (
-          <div className="py-4 text-muted italic">No open positions.</div>
-        ) : (
-          <RuledList>
-            {open.map((g) => (
-              <Group
-                key={g.problem.id}
-                group={g}
-                right={(p) => (
-                  <>
-                    {p.marketStatus === 'closed' && <Badge>awaiting verdict</Badge>}
-                    <Tip content="The market's price now">
-                      <span tabIndex={0}>at {pct(p.price)}</span>
-                    </Tip>
-                    <Tip content="Shares × price: not what selling pays">
-                      <span tabIndex={0} className="font-mono text-ink">
-                        {money(p.markMicro)}
-                      </span>
-                    </Tip>
-                  </>
-                )}
-              />
-            ))}
-          </RuledList>
-        )}
-      </section>
+    <section className="mt-10" aria-labelledby={id}>
+      <SectionHeading id={id} className="mb-2">
+        {heading}
+      </SectionHeading>
+      <RuledList>
+        {open.map((g) => (
+          <Group
+            key={g.problem.id}
+            group={g}
+            right={(p) => p.marketStatus === 'closed' && <Badge>awaiting verdict</Badge>}
+          />
+        ))}
+      </RuledList>
+    </section>
+  );
+}
 
-      {resolved.length > 0 && (
-        <section className="mt-10" aria-labelledby="resolved">
-          <SectionHeading id="resolved" className="mb-2">
-            Resolved
-          </SectionHeading>
-          <RuledList>
-            {resolved.map((g) => (
-              <Group
-                key={g.problem.id}
-                group={g}
-                right={(p) => (
-                  <>
-                    <span className={p.result === 'won' ? 'font-semibold text-up' : 'text-down'}>{p.result}</span>
-                    <Tip content="What it paid">
-                      <span tabIndex={0} className="font-mono text-ink">
-                        {money(p.payoutMicro)}
-                      </span>
-                    </Tip>
-                  </>
-                )}
-              />
-            ))}
-          </RuledList>
-        </section>
-      )}
-    </>
+/** The resolved ones, won or lost and what each paid (what `GET /api/v1/accounts/{handle}/positions` returns). */
+export function ResolvedPositions({ resolved }: { resolved: ProfilePositionGroup<ProfileResolvedPosition>[] }) {
+  return (
+    <section aria-labelledby="resolved">
+      <SectionHeading id="resolved" className="mb-2">
+        Resolved
+      </SectionHeading>
+      <RuledList>
+        {resolved.map((g) => (
+          <Group
+            key={g.problem.id}
+            group={g}
+            right={(p) => (
+              <>
+                <span className={p.result === 'won' ? 'font-semibold text-up' : 'text-down'}>{p.result}</span>
+                <Tip content="What it paid">
+                  <span tabIndex={0} className="font-mono text-ink">
+                    {money(p.payoutMicro)}
+                  </span>
+                </Tip>
+              </>
+            )}
+          />
+        ))}
+      </RuledList>
+    </section>
   );
 }

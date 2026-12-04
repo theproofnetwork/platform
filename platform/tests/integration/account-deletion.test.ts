@@ -10,7 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prerender } from 'react-dom/static';
 import type { ReactNode } from 'react';
 import { account as credential, apikey, session, user, verification } from '@/db/auth-schema';
-import { accounts, deletedEmails, events, handleHistory, invites, positions } from '@/db/schema';
+import { accountLinks, accounts, deletedEmails, events, handleHistory, invites, positions } from '@/db/schema';
 import { createAccount, ensureAccountForUser, setPlatformAccount } from '@/server/accounts';
 import { setAdmin } from '@/server/admins';
 import { requestAgentCode } from '@/server/agent-codes';
@@ -29,6 +29,7 @@ import { resolve, trade } from '@/server/engine';
 import { changeHandle } from '@/server/handles';
 import { reconcileBalances } from '@/server/ledger';
 import { clearDevOutbox, devOutbox } from '@/server/mail';
+import { setProfileLinks } from '@/server/profile-links';
 import { mintToken } from '@/server/tokens';
 import { sendTransfer } from '@/server/transfers';
 import { TRANSFER_MIN_MICRO } from '@/lib/transfer-limits';
@@ -429,6 +430,53 @@ describe('the tombstone (#360)', () => {
     await expect(
       sendTransfer({ fromAccountId: bob.account.id, to: tombstone, amountMicro: TRANSFER_MIN_MICRO }, db),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('F-360-AC17: an institution is only the people who give it: it stays while one of them is left, and goes with the last', async () => {
+    const ada = await personWithSession('ada');
+    const bob = await personWithSession('bob');
+    // A small institution of their own, shown by both.
+    for (const person of [ada, bob]) {
+      await db
+        .update(accounts)
+        .set({ institution: 'Pair College', showInstitution: true })
+        .where(eq(accounts.id, person.account.id));
+    }
+    const listed = async () =>
+      (await api('GET', '/ranking/institutions')).body.items.find((i: { name: string }) => i.name === 'Pair College');
+    const board = async () =>
+      (await api('GET', '/ranking?institution=Pair%20College')).body.items.map((i: { handle: string }) => i.handle);
+    expect(await listed()).toMatchObject({ traders: 2 });
+
+    expect((await ask(ada.cookie, 'ada')).status).toBe(200);
+    await completeDueDeletions({ now: after(8) }, db);
+    // The institution is not deleted: it is listed with the one left, whose board and place it still is.
+    expect(await listed()).toMatchObject({ traders: 1 });
+    expect(await board()).toEqual(['bob']);
+    expect((await rowOf(bob.account.id)).institution).toBe('Pair College');
+    // What was cleared is the deleted account's own field, nothing shared.
+    expect((await rowOf(ada.account.id)).institution).toBeNull();
+
+    expect((await ask(bob.cookie, 'bob')).status).toBe(200);
+    await completeDueDeletions({ now: after(8) }, db);
+    // No one gives it any more, so nothing lists it.
+    expect(await listed()).toBeUndefined();
+    expect(await board()).toEqual([]);
+  });
+
+  it('F-360-AC13: the links on the profile (#371) go with the person', async () => {
+    const ada = await personWithSession('ada');
+    const bob = await personWithSession('bob');
+    await setProfileLinks(ada.account.id, { github: 'octocat', website: 'https://example.org/ada' }, db);
+    await setProfileLinks(bob.account.id, { github: 'hubot' }, db);
+    const linksOf = async (id: string) => await db.select().from(accountLinks).where(eq(accountLinks.accountId, id));
+    expect(await linksOf(ada.account.id)).toHaveLength(2);
+
+    expect((await ask(ada.cookie, 'ada')).status).toBe(200);
+    await completeDueDeletions({ now: after(8) }, db);
+    expect(await linksOf(ada.account.id)).toHaveLength(0);
+    // Only hers: another person's stay.
+    expect(await linksOf(bob.account.id)).toHaveLength(1);
   });
 
   it('F-360-AC18: what it wrote stays as "Deleted user"; its profile says it was deleted', async () => {

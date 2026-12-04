@@ -7,6 +7,7 @@ import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
 import { ChangeHandle } from './ChangeHandle';
 import { DeleteAccount } from './DeleteAccount';
+import { ProfileLinksSection } from './ProfileLinksSection';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
 import { deletionRefusedReason } from '@/server/deletion';
@@ -62,6 +63,8 @@ export default async function AccountPage() {
         <h2 className="text-xl">Your AI agent</h2>
         <AgentCode />
       </section>
+
+      <ProfileLinksSection />
 
       <section>
         <SignOutButton />

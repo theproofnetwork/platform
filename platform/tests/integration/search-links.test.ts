@@ -1011,6 +1011,7 @@ describe('permalinks and profiles', () => {
       'handle',
       'id',
       'isBot',
+      'links',
       'official',
       'submissionCount',
     ]);

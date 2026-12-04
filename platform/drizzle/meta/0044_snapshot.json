@@ -1,6 +1,6 @@
 {
-  "id": "9c7dd31a-3a5d-4b78-8ea2-4802d67a0e98",
-  "prevId": "955e3fbd-5890-44ea-ac52-ac2d1df247f6",
+  "id": "d40b0509-a40c-4655-ad21-39e52524fcb0",
+  "prevId": "8017081d-f835-4e14-a134-fd2ef91dbcf0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -114,6 +114,77 @@
         "account_ban_events_reason": {
           "name": "account_ban_events_reason",
           "value": "(\"account_ban_events\".\"action\" = 'banned') = (\"account_ban_events\".\"reason\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.account_links": {
+      "name": "account_links",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "account_links_account_id_accounts_id_fk": {
+          "name": "account_links_account_id_accounts_id_fk",
+          "tableFrom": "account_links",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "account_links_account_id_kind_pk": {
+          "name": "account_links_account_id_kind_pk",
+          "columns": [
+            "account_id",
+            "kind"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_links_value_length": {
+          "name": "account_links_value_length",
+          "value": "char_length(\"account_links\".\"value\") between 1 and 320"
         }
       },
       "isRLSEnabled": false
@@ -259,18 +330,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "deletion_requested_at": {
-          "name": "deletion_requested_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -380,10 +439,6 @@
         "accounts_max_open_runs_not_negative": {
           "name": "accounts_max_open_runs_not_negative",
           "value": "\"accounts\".\"max_open_runs\" >= 0"
-        },
-        "accounts_deleted_was_requested": {
-          "name": "accounts_deleted_was_requested",
-          "value": "\"accounts\".\"deleted_at\" is null or \"accounts\".\"deletion_requested_at\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -1333,32 +1388,6 @@
           "value": "(\"comments\".\"removed_at\" is null) = (\"comments\".\"removed_reason\" is null)"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.deleted_emails": {
-      "name": "deleted_emails",
-      "schema": "",
-      "columns": {
-        "email_hash": {
-          "name": "email_hash",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.events": {

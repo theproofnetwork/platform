@@ -236,6 +236,33 @@ export const termsAcceptances = pgTable(
 );
 
 /**
+ * The links on a profile (#371): one row per site, at most one per account and site. `kind` is one of
+ * `LINK_KINDS` (`lib/profile-links.ts`) and `value` what that file's check stored: a handle or id, or for the
+ * website its `https://` address. Only `server/profile-links.ts` writes it, so the kinds live in code, not in a
+ * database enum: a new site needs no migration.
+ *
+ * `verified_at` is empty for every row until a way to verify a link exists (OAuth for GitHub and ORCID, a link
+ * back for websites): it is the one place the proof will be recorded, and it is emptied when the value changes,
+ * so a mark never outlives what it was given for. Public, like the profile; cleared by `clearProfileLinks`.
+ */
+export const accountLinks = pgTable(
+  'account_links',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    value: text('value').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true, mode: 'date' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.kind] }),
+    check('account_links_value_length', sql`char_length(${t.value}) between 1 and 320`),
+  ],
+);
+
+/**
  * One-time codes an AI agent trades in for an API key (`server/agent-codes.ts`,
  * which alone writes it): one per Better Auth user, replaced by every new one,
  * deleted when used. Keyed on the user, not the trader account, because a

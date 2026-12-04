@@ -18,6 +18,7 @@ import { normaliseHandle } from '@/lib/handles';
 import { normalizeEmail } from '@/lib/email-address';
 import { ApiError } from './api/errors';
 import * as events from './events';
+import { clearProfileLinks } from './profile-links';
 import type { Db, Executor } from './ledger';
 
 /**
@@ -241,7 +242,8 @@ export async function completeDeletion(
     // A former handle is personal data: it would lead from the old name to the tombstone.
     await tx.delete(handleHistory).where(eq(handleHistory.accountId, row.id));
     await tx.delete(follows).where(eq(follows.accountId, row.id));
-    // TODO(#371): `await clearProfileLinks(row.id, tx)`, from `lib/profile-links.ts`, once the profile links are on main.
+    // The links (#371) are what the person wrote about themselves: none outlives them.
+    await clearProfileLinks(row.id, tx);
     return true;
   });
   if (done) events.log('account.deleted', { accountId });
