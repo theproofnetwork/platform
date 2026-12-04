@@ -1,10 +1,11 @@
 import { institutionPath } from '@/lib/institutions';
 import { userPath } from '@/lib/paths';
-import { authenticate } from '../auth';
+import { authenticate, requireAuth } from '../auth';
 import { findInstitution, institutionRanking } from '../institution-stats';
+import { setLogoBlock } from '../institution-logos';
 import { pageUrl } from '../site';
 import { ApiError } from './errors';
-import { parseParam, parseQuery, respond, route } from './http';
+import { parseBody, parseParam, parseQuery, respond, route } from './http';
 import * as S from './institution-schemas';
 import { Ref } from './schemas';
 
@@ -29,4 +30,15 @@ export const getInstitution = route(async (req, params) => {
   if (!found) throw new ApiError(404, 'not_found', 'no such institution');
   const best = found.best && { ...found.best, url: pageUrl(userPath(found.best.handle)) };
   return respond(S.Institution, { ...found, best, url: pageUrl(institutionPath(found.name)) }, { principal });
+});
+
+/**
+ * Blocks an institution's icon, or allows it again (`reason: null`): admins only. The name may be any institution the
+ * ranking shows; a blocked icon is never served and never fetched again (`server/institution-logos.ts`).
+ */
+export const putInstitutionLogoBlock = route(async (req, params) => {
+  const principal = await requireAuth(req, 'admin');
+  const name = parseParam(params.name, Ref, 'name');
+  const { reason } = await parseBody(req, S.BlockInstitutionLogoRequest);
+  return respond(S.InstitutionLogoBlock, await setLogoBlock(name, reason, principal.account.id), { principal });
 });

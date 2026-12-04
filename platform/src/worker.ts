@@ -10,6 +10,7 @@ import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
 import { sendMarketMails } from '@/server/market-mails';
 import { completeDueDeletions } from '@/server/deletion';
+import { defaultFetchDeps, refreshInstitutionLogos } from '@/server/institution-logos';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
@@ -80,6 +81,9 @@ async function tick(event: { cron: string }): Promise<void> {
       // isolated, so that nothing after it can stop it.
       await isolated('deletions', () => completeDueDeletions({}, db));
       await pruneUnconfirmedUsers({}, db);
+      // The icons of up to 20 institutions, from their own websites, into our own table (`institution_logos`). A Worker
+      // has no way to look a host name up, so the name rules of `lib/ssrf.ts` are what applies here.
+      await isolated('institution logos', () => refreshInstitutionLogos({ deps: defaultFetchDeps(), database: db }));
       return;
     }
     await isolated('outbox', () => processOutbox(db, operators(db)));

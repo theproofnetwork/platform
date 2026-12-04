@@ -10,6 +10,7 @@ import { hrefWith, joinWords, many } from '@/lib/filters';
 import { rankingPath } from '@/lib/nav';
 import { isRankingSort, type RankingSort } from '@/lib/ranking';
 import { viewerFromHeaders } from '@/server/auth';
+import { institutionLogoNames } from '@/server/institution-logos';
 import { rankedInstitutions, ranking } from '@/server/views';
 import { RankingSwitch } from '@/app/institutions/RankingSwitch';
 import { ShareDialog } from '@/components/ShareDialog';
@@ -198,7 +199,8 @@ async function Board({
   order: 'asc' | 'desc';
   href: (patch: { sort?: RankingSort; order?: 'asc' | 'desc' }) => string;
 }) {
-  const viewer = (await viewerFromHeaders(await headers()))?.account;
+  const [session, logos] = await Promise.all([viewerFromHeaders(await headers()), institutionLogoNames()]);
+  const viewer = session?.account;
   // The viewer's own row comes too, listed or not, which only the viewer sees (#78).
   const rows = await ranking({
     limit: SHOWN,
@@ -228,6 +230,7 @@ async function Board({
         <RankingTable
           me={me}
           withInstitution={withInstitution}
+          logos={[...logos]}
           // A search shows what it found, none folded under a button.
           all={trader !== null}
           columns={COLUMNS.length + (withInstitution ? 3 : 2)}
