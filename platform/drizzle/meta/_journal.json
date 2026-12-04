@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "7",
-      "when": 1796403104773,
-      "tag": "0047_pending_market_collateral",
+      "when": 1796402893380,
+      "tag": "0047_gift_existing_traders",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796403873968,
+      "tag": "0048_pending_market_collateral",
       "breakpoints": true
     }
   ]

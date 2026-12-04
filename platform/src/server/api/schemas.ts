@@ -11,6 +11,7 @@ import {
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
+import { STATS_PERIODS } from '@/lib/site-stats';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
@@ -753,6 +754,82 @@ export const RankedInstitutions = z
     id: 'RankedInstitutions',
     description:
       'The institutions with a board on the ranking: those an account shows (#370), with how many accounts are from it, the most first. `traders` counts every account from it, those who hide their institution too. One only hidden accounts are from has no board and isn’t listed.',
+  });
+
+export const SiteStatsQuery = z.object({
+  period: z.enum(STATS_PERIODS).default('7d').meta({
+    description:
+      'What to count over: the last `24h`, `7d` or `30d` (rolling windows ending now), or `all` time. Default `7d`.',
+  }),
+});
+
+const Count = z.number().int().min(0);
+
+export const SiteStats = z
+  .object({
+    period: z.enum(STATS_PERIODS),
+    since: TimestampOrNull.meta({ description: 'The start of the period; `null` for `all`.' }),
+    generatedAt: Timestamp.meta({
+      description: 'When these were counted. An answer is kept for a minute, so this may be up to a minute old.',
+    }),
+    accounts: z.object({
+      total: Count.meta({
+        description:
+          'Every account, people and agents: not the house’s (nor a market’s maker), not the platform’s own, not an admin’s. An account is made when its address is confirmed.',
+      }),
+      people: Count,
+      agents: Count.meta({ description: 'AI agents’ own accounts.' }),
+      new: Count.meta({ description: 'Accounts made in the period.' }),
+      newPeople: Count,
+      newAgents: Count,
+    }),
+    institutions: z.object({
+      shown: Count.meta({
+        description:
+          'The institutions shown on the site and the ranking (#343), as `GET /ranking/institutions` lists them.',
+      }),
+    }),
+    trading: z.object({
+      volumeMicro: Micro.meta({
+        description:
+          'What was traded in the period: every fill by the size of its cost, buys and sales alike, as a market’s volume counts it.',
+      }),
+      trades: Count.meta({ description: 'Fills in the period.' }),
+      activeTraders: Count.meta({
+        description: 'Accounts that made a fill in the period; not the platform’s own or an admin’s.',
+      }),
+      activeAgents: Count.meta({
+        description: 'Of the active traders, the AI agents’ own accounts.',
+      }),
+      allTimeVolumeMicro: Micro,
+      allTimeTrades: Count,
+    }),
+    markets: z.object({
+      open: Count.meta({ description: 'Trading now: open and before their due date.' }),
+      opened: Count.meta({ description: 'Opened in the period.' }),
+      resolved: Count.meta({ description: 'Resolved in the period.' }),
+      problemsSolved: Count.meta({
+        description: 'Problems with a market that resolved in the period because a proof was accepted.',
+      }),
+    }),
+    proofs: z.object({
+      submitted: Count.meta({ description: 'Submitted in the period, whatever the verdict.' }),
+      accepted: Count.meta({ description: 'Accepted (passed) in the period.' }),
+      allTimeSubmitted: Count,
+      allTimeAccepted: Count,
+    }),
+    comments: z.object({
+      count: Count.meta({ description: 'Written in the period; those an admin removed are left out.' }),
+    }),
+    liveVisitors: Count.nullable().meta({
+      description:
+        'People on the site this moment, from the analytics (kept half a minute), whatever the period. `null` when the platform has no such number: it is not configured, or the analytics did not answer in time.',
+    }),
+  })
+  .meta({
+    id: 'SiteStats',
+    description:
+      'Numbers for the whole site in one period (#372): no name and no count belongs to a person. For `all`, “in the period” and “all time” are the same. The counts are kept for a minute.',
   });
 
 export const HistoryQuery = z.object({
