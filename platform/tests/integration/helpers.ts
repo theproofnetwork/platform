@@ -23,7 +23,32 @@ export async function asStaff(account: { handle: string; userId: string | null }
 
 export const STARTING_MICRO = 1_000_000_000n; // 1000 credits
 
+/** Whether Postgres gave up a statement because it was one of two that waited for each other (40P01). */
+function isDeadlock(err: unknown): boolean {
+  for (let e = err as { code?: string; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+    if (e.code === '40P01') return true;
+  }
+  return false;
+}
+
+/**
+ * Empties every table. A query a test left running (one that was not awaited) can hold a lock the truncate needs while
+ * it waits for one the truncate has: Postgres then gives up the truncate (a deadlock, which CI showed on
+ * `institutions.test.ts`), and it goes through when the other query is done, so it is tried again.
+ */
 export async function resetDatabase(): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await truncateAll();
+      return;
+    } catch (err) {
+      if (!isDeadlock(err) || attempt >= 5) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+}
+
+async function truncateAll(): Promise<void> {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects, verify.pools,
