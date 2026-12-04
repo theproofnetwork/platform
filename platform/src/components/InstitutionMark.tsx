@@ -5,6 +5,16 @@ import { markFor } from '@/lib/institution-mark';
 export const MARK_SIZE = { row: 16, heading: 28 } as const;
 
 /**
+ * A logo is grey until the person points at the institution: hovering (or keyboard focus within) the nearest `group`
+ * (the row, the heading or the column head that holds the mark) gives it its colours back. CSS only, with a short
+ * transition that `prefers-reduced-motion` turns off; the box is fixed, so nothing moves. A monogram stays grey.
+ */
+const IMAGE_CLASSES = [
+  'size-full object-contain p-px opacity-70 grayscale transition duration-150 motion-reduce:transition-none',
+  'group-hover:opacity-100 group-hover:grayscale-0 group-focus-within:opacity-100 group-focus-within:grayscale-0',
+].join(' ');
+
+/**
  * The small grey mark to the left of an institution's name: a monogram made from the name (`lib/institution-mark.ts`),
  * or a logo where one is given. A square with rounded corners, muted text on the highlight colour with a thin rule
  * border, so it sits quietly in light and dark alike.
@@ -13,7 +23,8 @@ export const MARK_SIZE = { row: 16, heading: 28 } as const;
  * - A fixed box (`size`, in px), so nothing moves when a logo loads, and `align-middle` with no line height of its own
  *   so a row stays as tall as it was.
  * - No script, no image and no request while it shows a monogram. A logo is a file from this site
- *   (`institutionLogoPath`), never the institution's own, made grey by CSS so that the cached file keeps its colours.
+ *   (`institutionLogoPath`), never the institution's own, made grey by CSS so that the cached file keeps its colours
+ *   and gets them back on hover (`IMAGE_CLASSES`): put `group` on the element around the mark and the name.
  *
  * `logos` is the set of names that have a logo (`institutionLogoNames()`); leave it out to show monograms only. The name
  * stays a link of its own, next to the mark.
@@ -52,7 +63,7 @@ export function InstitutionMark({
           height={size}
           loading="lazy"
           decoding="async"
-          className="size-full object-contain p-px opacity-70 grayscale"
+          className={IMAGE_CLASSES}
         />
       ) : (
         mark.text

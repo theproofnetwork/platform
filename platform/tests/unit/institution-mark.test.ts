@@ -175,6 +175,30 @@ describe('the mark in the page', () => {
     expect(out).toContain('width="16"');
     expect(out).not.toContain('http');
   });
+
+  it('I-mark-20: a logo is grey and gets its colours back on hover or focus within the group, with a short transition', () => {
+    const img = html({ name: 'ETH Zurich', logos: new Set(['ETH Zurich']) }).match(/<img[^>]*>/)![0];
+    const classes = new Set(/class="([^"]*)"/.exec(img)![1].split(/\s+/));
+    for (const c of [
+      'grayscale',
+      'group-hover:grayscale-0',
+      'group-focus-within:grayscale-0',
+      'group-hover:opacity-100',
+      'group-focus-within:opacity-100',
+      'transition',
+      'duration-150',
+      'motion-reduce:transition-none',
+    ]) {
+      expect(classes.has(c), c).toBe(true);
+    }
+    // The file is the cached one, unchanged: the colour is CSS only.
+    expect(img).toContain('src="/institutions/ETH%20Zurich/logo"');
+  });
+
+  it('I-mark-21: a monogram stays grey: no hover classes, no transition', () => {
+    const out = html({ name: 'ETH Zurich' });
+    expect(out).not.toMatch(/group-hover|group-focus-within|grayscale|transition/);
+  });
 });
 
 describe('the institutions table', () => {

@@ -88,7 +88,7 @@ async function Comparison({ names }: { names: string[] }) {
               <tr>
                 <Th className="w-40">&nbsp;</Th>
                 {columns.map((c) => (
-                  <Th key={c.row.name} numeric className="pl-5 whitespace-normal">
+                  <Th key={c.row.name} numeric className="group pl-5 whitespace-normal">
                     <InstitutionMark name={c.row.name} logos={logos} className="mr-1.5" />
                     <Link href={institutionPath(c.row.name)} className="hover:underline">
                       {c.row.name}

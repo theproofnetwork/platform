@@ -86,7 +86,7 @@ export default async function InstitutionPage({ params }: Props) {
   return (
     <main>
       <div className="mt-2 text-center">
-        <h1 className="mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">
+        <h1 className="group mb-1 text-[30px] leading-tight font-normal max-sm:text-2xl">
           <InstitutionMark
             name={name}
             size={MARK_SIZE.heading}

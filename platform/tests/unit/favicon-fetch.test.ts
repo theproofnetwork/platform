@@ -129,18 +129,25 @@ describe('finding the icon of a site', () => {
 
   it('I-icon-49: a file that is not what its type says, or is too large, is not kept', async () => {
     const wrongType = fakeFetch({ 'https://example.edu/favicon.ico': image(png(), 'text/html') });
+    // No home page here (the fake site is down for it), so that is the first reason given.
     expect(await discoverIcon(DOMAIN, depsFor(wrongType.fetch))).toEqual({
       ok: false,
-      reason: 'content type does not match the file',
+      reason: 'home page unreachable; content type does not match the file',
     });
 
     const tooLarge = fakeFetch({ 'https://example.edu/favicon.ico': image(png(ICON_MAX_BYTES + 1)) });
-    expect(await discoverIcon(DOMAIN, depsFor(tooLarge.fetch))).toEqual({ ok: false, reason: 'icon too large' });
+    expect(await discoverIcon(DOMAIN, depsFor(tooLarge.fetch))).toEqual({
+      ok: false,
+      reason: 'home page unreachable; icon too large',
+    });
 
     const bitmapOnly = fakeFetch({
       'https://example.edu/favicon.ico': image(ico([{ size: 16, data: bitmap() }]), 'image/x-icon'),
     });
-    expect(await discoverIcon(DOMAIN, depsFor(bitmapOnly.fetch))).toEqual({ ok: false, reason: 'ICO without a PNG' });
+    expect(await discoverIcon(DOMAIN, depsFor(bitmapOnly.fetch))).toEqual({
+      ok: false,
+      reason: 'home page unreachable; ICO without a PNG',
+    });
 
     const unsafe = fakeFetch({
       'https://example.edu/favicon.ico': image(
@@ -148,13 +155,16 @@ describe('finding the icon of a site', () => {
         'image/svg+xml',
       ),
     });
-    expect(await discoverIcon(DOMAIN, depsFor(unsafe.fetch))).toEqual({ ok: false, reason: 'unsafe SVG' });
+    expect(await discoverIcon(DOMAIN, depsFor(unsafe.fetch))).toEqual({
+      ok: false,
+      reason: 'home page unreachable; unsafe SVG',
+    });
   });
 
   it('I-icon-50: a site that is down gives a reason and no exception', async () => {
     const result = await discoverIcon(DOMAIN, depsFor(fakeFetch({}).fetch));
     expect(result.ok).toBe(false);
-    expect(!result.ok && result.reason).toBe('icon unreachable');
+    expect(!result.ok && result.reason).toBe('home page unreachable; icon unreachable');
   });
 
   it('I-icon-51: a site that never answers is given up on after the time allowed', async () => {
@@ -178,6 +188,39 @@ describe('finding the icon of a site', () => {
     await discoverIcon(DOMAIN, depsFor(site.fetch, { pace: async () => void paused++ }));
     expect(paused).toBe(site.asked.length);
     expect(paused).toBe(3);
+  });
+
+  it('I-icon-95: why a site has no icon names the declared icon that was refused, not only the blind /favicon.ico', async () => {
+    // A declared ICO of bitmaps (the old format), then a 404 for /favicon.ico: both reasons, in order.
+    const old = fakeFetch({
+      'https://example.edu/': html('<link rel="icon" href="/theme/favicon.ico" type="image/vnd.microsoft.icon">'),
+      'https://example.edu/theme/favicon.ico': image(ico([{ size: 16, data: bitmap() }]), 'image/vnd.microsoft.icon'),
+      'https://example.edu/favicon.ico': { status: 404 },
+    });
+    expect(await discoverIcon(DOMAIN, depsFor(old.fetch))).toEqual({
+      ok: false,
+      reason: 'ICO without a PNG; icon answered 404',
+    });
+    // A declared icon on another host (a CDN): refused, and not asked for.
+    const cdn = fakeFetch({
+      'https://example.edu/': html('<link rel="icon" href="https://cdn.other.org/f.ico">'),
+      'https://example.edu/favicon.ico': { status: 404 },
+    });
+    expect(await discoverIcon(DOMAIN, depsFor(cdn.fetch))).toEqual({
+      ok: false,
+      reason: 'refused: another site; icon answered 404',
+    });
+    expect(cdn.asked.map((a) => a.url)).not.toContain('https://cdn.other.org/f.ico');
+    // A site that turns the job away from its home page and its icon: both are said, once each.
+    const closed = fakeFetch({
+      'https://example.edu/': { status: 403 },
+      'https://www.example.edu/': { status: 403 },
+      'https://example.edu/favicon.ico': { status: 403 },
+    });
+    expect(await discoverIcon(DOMAIN, depsFor(closed.fetch))).toEqual({
+      ok: false,
+      reason: 'home page answered 403; icon answered 403',
+    });
   });
 });
 

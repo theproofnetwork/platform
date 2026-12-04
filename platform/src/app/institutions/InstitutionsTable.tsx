@@ -78,7 +78,7 @@ export function InstitutionsTable({
             return (
               <tr
                 key={r.name}
-                className={you ? 'bg-highlight font-semibold' : undefined}
+                className={you ? 'group bg-highlight font-semibold' : 'group'}
                 aria-current={you ? 'true' : undefined}
               >
                 <Td numeric>{r.rank}</Td>

@@ -127,7 +127,7 @@ export function RankingTable({
               return (
                 <tr
                   key={r.handle}
-                  className={cn(you && 'bg-highlight font-semibold')}
+                  className={cn('group', you && 'bg-highlight font-semibold')}
                   aria-current={you ? 'true' : undefined}
                 >
                   <Td numeric className={cn(!r.listed && 'text-muted')}>

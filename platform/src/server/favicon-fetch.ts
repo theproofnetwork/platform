@@ -153,11 +153,15 @@ const isHtml = (contentType: string | null) => /^(text\/html|application\/xhtml\
 /**
  * The icon of a site: its home page (`https://<domain>/`, else `https://www.<domain>/`) is read for icon links, the
  * best few are tried in order (an SVG, the largest raster of 32 to 512 px, an ICO last) and `/favicon.ico` is the last
- * resort. The first that passes `checkIcon` is the result; else why none did.
+ * resort. The first that passes `checkIcon` is the result; else why none did: every distinct reason in the order it
+ * happened (at most three), so a declared icon that was refused is not hidden behind a 404 for the blind `/favicon.ico`.
  */
 export async function discoverIcon(domain: string, deps: FetchDeps): Promise<IconResult> {
   let page: { url: string; html: string } | null = null;
-  let why = 'no home page';
+  const reasons: string[] = [];
+  const note = (reason: string) => {
+    if (!reasons.includes(reason)) reasons.push(reason);
+  };
   for (const start of [`https://${domain}/`, `https://www.${domain}/`]) {
     try {
       const got = await guardedGet(start, domain, deps, {
@@ -168,23 +172,22 @@ export async function discoverIcon(domain: string, deps: FetchDeps): Promise<Ico
         page = { url: got.url, html: new TextDecoder('utf-8').decode(got.bytes) };
         break;
       }
-      why = `home page answered ${got.status}`;
+      note(`home page answered ${got.status}`);
     } catch (err) {
-      why = err instanceof FetchRefused ? `refused: ${err.message}` : 'home page unreachable';
+      note(err instanceof FetchRefused ? `refused: ${err.message}` : 'home page unreachable');
     }
   }
   const base = page?.url ?? `https://${domain}/`;
   const wanted = rankIcons(page ? iconCandidates(page.html, page.url) : []).map((c) => c.url);
   const fallback = new URL('/favicon.ico', base).toString();
   const urls = [...wanted.filter((u) => u !== fallback), fallback].slice(0, TRIES);
-  if (!page && urls.length === 1) why = `${why}; no icon at /favicon.ico`;
   for (const url of urls) {
     try {
       const got = await guardedGet(url, domain, deps, { accept: 'image/*', max: ICON_MAX_BYTES });
       if (got.status !== 200) {
-        why = `icon answered ${got.status}`;
+        note(`icon answered ${got.status}`);
       } else if (got.truncated) {
-        why = 'icon too large';
+        note('icon too large');
       } else {
         const verdict = checkIcon(got.bytes, got.contentType);
         if (verdict.ok) {
@@ -197,13 +200,13 @@ export async function discoverIcon(domain: string, deps: FetchDeps): Promise<Ico
           };
           return { ok: true, icon };
         }
-        why = verdict.reason;
+        note(verdict.reason);
       }
     } catch (err) {
-      why = err instanceof FetchRefused ? `refused: ${err.message}` : 'icon unreachable';
+      note(err instanceof FetchRefused ? `refused: ${err.message}` : 'icon unreachable');
     }
   }
-  return { ok: false, reason: why };
+  return { ok: false, reason: reasons.slice(0, 3).join('; ') };
 }
 
 export type Revalidation =
