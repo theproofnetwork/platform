@@ -151,7 +151,10 @@ export function Comments({
   version,
   activity,
   holders,
+  orders,
 }: {
+  /** The viewer's open limit orders, a tab between Discussion and Activity (#219). */
+  orders?: React.ReactNode;
   /** Every trade, shown in the Activity tab beside Discussion (#171). */
   activity?: React.ReactNode;
   /** Who holds the market in focus, in the Holders tab after Activity (#217). */
@@ -168,7 +171,7 @@ export function Comments({
   const keptComment = useDraft(viewer.signedIn ? commentKey(problemId) : null, commentDraft);
   // People's comments only: bots' comments and their threads left out, by the API.
   const [humans, setHumans] = useState(false);
-  const [view, setView] = useState<'discussion' | 'activity' | 'holders'>('discussion');
+  const [view, setView] = useState<'discussion' | 'orders' | 'activity' | 'holders'>('discussion');
   // `sort` is the order chosen in the menu; `shown` the order the pages on screen are in, which
   // a response checks against when it lands: one fetched for another order (a poll, "load
   // more", an earlier choice) is dropped.
@@ -369,8 +372,8 @@ export function Comments({
       id="discussion"
       value={view}
       onValueChange={(v) => {
-        setView(v as 'discussion' | 'activity' | 'holders');
-        track('problem_tab', { tab: v as 'discussion' | 'activity' | 'holders' });
+        setView(v as 'discussion' | 'orders' | 'activity' | 'holders');
+        track('problem_tab', { tab: v as 'discussion' | 'orders' | 'activity' | 'holders' });
       }}
       className="mt-12"
       asChild
@@ -378,10 +381,15 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion, activity or holders" className="gap-5">
+          <TabsList aria-label="Discussion, open orders, activity or holders" className="flex-wrap gap-x-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
+            {orders && (
+              <TabsTrigger value="orders" className={HEADING_TAB}>
+                Open orders
+              </TabsTrigger>
+            )}
             {activity && (
               <TabsTrigger value="activity" className={HEADING_TAB}>
                 Activity
@@ -497,6 +505,11 @@ export function Comments({
             </Button>
           )}
         </TabsContent>
+        {orders && (
+          <TabsContent value="orders" forceMount className="data-[state=inactive]:hidden">
+            {orders}
+          </TabsContent>
+        )}
         {activity && (
           <TabsContent value="activity" forceMount className="data-[state=inactive]:hidden">
             {activity}
@@ -514,7 +527,7 @@ export function Comments({
 
 /** A tab set as a section's heading: serif small caps, faint until chosen. */
 const HEADING_TAB =
-  'border-0 p-0 font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
+  'border-0 p-0 whitespace-nowrap font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
 
 /** What every comment in the tree needs from the discussion. */
 interface Tree {

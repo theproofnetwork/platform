@@ -76,6 +76,8 @@ import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
+import { OpenOrders } from '@/components/OpenOrders';
+import { hasBook } from '@/lib/orders-ui';
 import { plainTitle } from '@/lib/title-math';
 
 export interface Initial {
@@ -466,12 +468,12 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               />
               {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
               {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
-              <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
-                <div className="min-w-60 flex-1">
-                  <Meta problem={problem} />
+              <div className="mt-5 flex flex-wrap items-start gap-x-8 gap-y-2">
+                <div className="min-w-52 flex-1">
+                  <Meta problem={problem} compact />
                 </div>
-                <div className="min-w-60 flex-1 border border-rule bg-card px-3.5 py-3">
-                  <VerifierCard verifier={cardVerifier(market.verifier)} />
+                <div className="min-w-52 flex-1 border border-rule bg-card px-3 py-1.5">
+                  <VerifierCard verifier={cardVerifier(market.verifier)} compact />
                 </div>
               </div>
             </>
@@ -637,6 +639,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         activity={pro ? undefined : activity}
         // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
         holders={<Holders market={market} several={several} />}
+        // The viewer's own limit orders on this problem's markets with a book: a tab of the panel below the charts (#219).
+        orders={
+          viewer.signedIn && markets.some(hasBook) ? (
+            <OpenOrders
+              marketIds={markets.filter(hasBook).map((m) => m.id)}
+              version={version}
+              onChanged={onFilled}
+              naming={several ? 'market' : null}
+              headingHidden
+            />
+          ) : undefined
+        }
       />
     </>
   );
@@ -660,7 +674,7 @@ function Untrusted() {
 }
 
 /** When it was opened and by whom, and a way to report a misleading problem. */
-function Meta({ problem }: { problem: ProblemJson }) {
+function Meta({ problem, compact = false }: { problem: ProblemJson; compact?: boolean }) {
   const subject = `Misleading challenge: ${shortId(problem.number)} ${plainTitle(problem.title)}`;
   const body = [
     `Page: ${problem.url}`,
@@ -673,7 +687,12 @@ function Meta({ problem }: { problem: ProblemJson }) {
   ].join('\n');
   const report = `mailto:${CONTRACTS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   return (
-    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 font-sans text-[13px]">
+    <dl
+      className={cn(
+        'grid grid-cols-[auto_1fr] items-baseline gap-x-4 font-sans',
+        compact ? 'gap-y-0.5 text-xs' : 'gap-y-1 text-[13px]',
+      )}
+    >
       <dt className="text-muted">created</dt>
       <dd className="font-mono">{day(problem.createdAt)}</dd>
       {problem.creator && (

@@ -13,8 +13,10 @@ import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { makerUi, type MakerUi } from '@/lib/maker-ui';
 import { parseAmount } from '@/lib/money';
 import { redeemedBy } from '@/lib/redeem';
+import { hasBook } from '@/lib/orders-ui';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
+import { LimitOrderForm, OrderKindSwitch, type OrderKind } from './LimitOrderForm';
 import { heldIn, RedeemNote } from './RedeemNote';
 
 /** The quick amounts under the amount: each adds to it. */
@@ -172,6 +174,9 @@ export function TradeBox({
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
+  // A market with a book takes limit orders too (#219): Market or Limit, the limit form in `LimitOrderForm`.
+  const [kind, setKind] = useState<OrderKind>('market');
+  const limit = hasBook(market) && kind === 'limit';
   const [first, setFirst] = useState<{
     side: OutcomeLabel;
     title: string;
@@ -266,9 +271,10 @@ export function TradeBox({
             </TabsTrigger>
           ))}
         </TabsList>
+        {hasBook(market) && <OrderKindSwitch kind={kind} onChange={setKind} />}
 
         {/* One panel for both: what it asks for changes with the tab. */}
-        <TabsContent value={mode} className="px-5 pt-4 pb-5">
+        <TabsContent value={limit ? 'limit' : mode} className="px-5 pt-4 pb-5">
           <SegmentedControl
             aria-label="Yes or No"
             size="lg"
@@ -418,6 +424,21 @@ export function TradeBox({
             </Button>
           )}
         </TabsContent>
+        {limit && (
+          <TabsContent value={mode}>
+            <LimitOrderForm
+              key={`${market.id}:${mode}`}
+              market={market}
+              side={mode}
+              outcome={side}
+              onOutcome={setSide}
+              signedIn={signedIn}
+              positions={positions}
+              quickAdd={QUICK_ADD}
+              onPlaced={onFilled}
+            />
+          </TabsContent>
+        )}
       </Tabs>
       <FirstTradeDialog trade={first} onClose={() => setFirst(null)} />
       <p className="border-t border-rule-soft px-5 py-2.5 text-center text-[12px] text-faint">
