@@ -43,7 +43,7 @@ import {
  * - **By re-anchoring:** a new layer, anchored at the reference price, with the reserve `R = K − worst loss` that nothing
  *   else is using; its worst loss is `R` and its depth `b'` ({@link layerForReserve}). The stale levels it replaces are retired.
  * - **Which:** the old state when the stale cost is at most `staleCostMaxPct` of `R` (the value of the threshold is the
- *   open question 11 of the spec; the suggestion is 10%), else a re-anchor, if there is room for a layer
+ *   open question 11 of the spec; the spec suggests 10%, the simulation of `scripts/book-fade-sim.ts` re-enters at the anchor, so 0%), else a re-anchor, if there is room for a layer
  *   (`maxLayers`) and it holds at least `minDepthPct` of `b`; otherwise the stale levels stay out.
  *
  * ## The budget (7.1, Budget)
@@ -77,11 +77,11 @@ export interface FadeRule {
 }
 
 export const FADE_RULE_DEFAULTS: FadeRule = {
-  bandTicks: 5,
-  outPct: 100,
-  inPct: 50,
-  holdMs: 60_000,
-  staleCostMaxPct: 10,
+  bandTicks: 10,
+  outPct: 125,
+  inPct: 75,
+  holdMs: 43_200_000,
+  staleCostMaxPct: 0,
   minDepthPct: 5,
   maxLayers: 4,
   tailLowTicks: 10,
@@ -93,7 +93,7 @@ export const FADE_RULE_LIMITS = {
   bandTicks: { min: 1, max: 25 },
   outPct: { min: 50, max: 300 },
   inPct: { min: 5, max: 200 },
-  holdMs: { min: 0, max: 3_600_000 },
+  holdMs: { min: 0, max: 86_400_000 },
 } as const;
 
 export type FadeRuleKey = keyof typeof FADE_RULE_LIMITS;
@@ -320,10 +320,6 @@ export interface FadeStep {
 const ref = (layer: Layer, side: Side, level: Level): FadedLevel => {
   const { lo, hi } = levelTicks(level, side);
   return { layer: layer.id, side, sizeMicro: level.size, costMicro: level.cost, lo, hi };
-};
-
-const setLayer = (layers: Layer[], i: number, patch: Partial<Layer>): void => {
-  layers[i] = { ...layers[i], ...patch };
 };
 
 const without = <T>(items: readonly T[], at: number): T[] => items.filter((_, i) => i !== at);

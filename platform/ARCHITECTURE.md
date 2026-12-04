@@ -327,6 +327,19 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
   integer prices (`sharesForStake`). The shown price is the LMSR's curve.
 - **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 - **Not a shadow target.** A book market writes no `maker_shadow_fills` row: it has nothing to be compared with.
+- **The fade (step 10).** Where real orders give depth, the maker takes back its own unfilled levels, and offers them again
+  when the depth goes (`lib/book-fade.ts`, pure; `server/book-fade.ts`, the hook and the admin reads). Reversible by construction:
+  a taken-back level goes on a shelf in the stored state (`maker_params` version 2: layers, shelves, hold timers, a counter), not out of
+  it, and a filled level never goes. Only the levels in a band of 10 points round the reference price (the middle of the best
+  bid and ask) fade, never the tails at 90 and above or 10 and below, a level only after 12 hours of depth (the hold advances at events, not by a timer),
+  and with hysteresis (0.25: out at 125% of the level's size in real depth, back at 75%). A return to a state the market has left costs
+  `b·KL`; if that is any more than the setting `staleCostMaxPct` (0 by default: the maker re-enters at the anchor) of the free reserve it re-anchors instead, as a new layer with its own `b`, at
+  least 5% of `b`, up to 4 layers. The defaults are those of `scripts/book-fade-sim.ts` (re-entries 0.4 to 1.5 a path in 30 days, exposure plus posted reserve never above `K`). The worst loss of all layers together never exceeds `K`. The hook (`runFade`) runs in
+  the order's transaction after the trade, under the market's lock, reads the real depth once through `depthSource`, and never
+  fails the order (a savepoint and a catch). `book_fade` = `auto` (default) or `off` (the kill switch, which restores every faded
+  market at once), per market too; `book_fade_events` is the audit, one row per level taken back or returned. The public part is
+  `makerState` on the Market response (`whole`, `faded`, `layered`, since, why), with no exposure or reserve numbers; admins read the
+  rest at `/admin/book-fade`.
 
 ### Uploaded exports (issue #33)
 

@@ -1,5 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { withinBudget } from '@/lib/book-fade';
+import { decodeFade } from '@/lib/book-fade-params';
 import { formatMicro } from '@/lib/money';
 import { TREASURY_HANDLE } from './engine';
 import { reconcileBalances, type Db, type Executor, type LedgerReason } from './ledger';
@@ -187,6 +189,18 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
       // What the maker froze when the market opened (the book's levels) can no longer be read: its value is unknown.
       bad.push(`${slug}: its market maker cannot value it: ${err instanceof Error ? err.message : String(err)}`);
       continue;
+    }
+    // A faded or re-anchored book (issue #219): what its levels can lose, posted and held, stays within the maker's
+    // collateral. A fade moves no money, so this is the whole of its money invariant.
+    if (makerType === 'book' && m.maker_params !== null && asText(m.maker_params).startsWith('{"v":2')) {
+      try {
+        if (!withinBudget(Number(m.b), decodeFade(asText(m.maker_params), Number(m.b)).layers)) {
+          bad.push(`${slug}: its faded book can lose more than its collateral`);
+        }
+      } catch (err) {
+        bad.push(`${slug}: its faded book cannot be read: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
     }
     const slack = Number(pool) - value;
     const orders = Number(m.orders);

@@ -134,6 +134,10 @@ every order, and the pot is paid out with it.
     same shares. At resolve the funder is paid `remainder + used + share` and the treasury `pot - used - share`; at a
     void no fee survives. The property tests run every market maker there is at fees of 0, 1% and 5%, and at shares of 0
     and 50%.
+11. A fade moves no money (#219). A book market whose maker took levels back or re-anchored still holds its pool,
+    and what its posted and held levels can lose at the worst never exceeds the maker's collateral `K`: the shelf is
+    not a store, so no ledger row is written for a fade, and resolve and void pay out of the same pool as before. The
+    audit of a fade is `book_fade_events`, which no balance reads. `money:check` reads every v2 book against `K`.
 
 ## Not yet
 

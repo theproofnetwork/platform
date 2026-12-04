@@ -2353,25 +2353,25 @@ export const BookFadeRule = z
       .number()
       .int()
       .meta({
-        description: `How far from the reference price a level's neighbourhood reaches, in whole percent. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 5 by default.`,
+        description: `How far from the reference price a level's neighbourhood reaches, in whole percent. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 10 by default.`,
       }),
     outPct: z
       .number()
       .int()
       .meta({
-        description: `A level fades out when the real depth next to it is at least this percent of its size. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 100 by default.`,
+        description: `A level fades out when the real depth next to it is at least this percent of its size. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
       }),
     inPct: z
       .number()
       .int()
       .meta({
-        description: `A faded level comes back when the real depth next to it is below this percent of its size: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 50 by default.`,
+        description: `A faded level comes back when the real depth next to it is below this percent of its size: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
       }),
     holdSeconds: z
       .number()
       .int()
       .meta({
-        description: `How long the real depth has to have rested next to a level before it fades. ${HOLD_SECONDS.min} to ${HOLD_SECONDS.max}; 60 by default.`,
+        description: `How long the real depth has to have rested next to a level before it fades. ${HOLD_SECONDS.min} to ${HOLD_SECONDS.max}; 43200 (12 hours) by default.`,
       }),
   })
   .meta({

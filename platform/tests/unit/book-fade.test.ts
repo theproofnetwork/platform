@@ -54,7 +54,7 @@ const B = book.b;
 const BUDGET = budgetOf(B);
 const layerZero = (): Layer => stateOfBook(book).layers[0];
 const NO_REST: Record<string, number> = {};
-const RULE: FadeRule = { ...FADE_RULE_DEFAULTS, holdMs: 0 };
+const RULE: FadeRule = { ...FADE_RULE_DEFAULTS, bandTicks: 5, inPct: 50, staleCostMaxPct: 10, holdMs: 0 };
 
 /** Real depth of `mult` times a level's size on both sides, at every whole percent from `from` to `to`. */
 function depthOf(mult: number, from: number, to: number, size: bigint = book.up[0].size): RealDepth {
@@ -445,7 +445,7 @@ describe('F-219-fade: the rule', () => {
   });
 
   it('the numbers 7.1 shows: the reference price, the band, b_real and b_maker, the reserve and the budget', () => {
-    const n = fadeNumbers({ b: B, layers: [layerZero()], real: depthOf(1, 44, 56) }, FADE_RULE_DEFAULTS);
+    const n = fadeNumbers({ b: B, layers: [layerZero()], real: depthOf(1, 44, 56) }, RULE);
     expect(n.referenceTicks).toBe(50);
     expect(n.bandLowTicks).toBe(45);
     expect(n.bandHighTicks).toBe(55);
@@ -458,7 +458,7 @@ describe('F-219-fade: the rule', () => {
     expect(effectiveRule({ bandTicks: 9 }, null, { holdMs: 5 })).toMatchObject({
       bandTicks: 9,
       holdMs: 5,
-      outPct: 100,
+      outPct: FADE_RULE_DEFAULTS.outPct,
     });
     expect(validRule({ bandTicks: 5, outPct: 100, inPct: 50, holdMs: 0 })).toBe(true);
     expect(validRule({ bandTicks: 5, outPct: 50, inPct: 50, holdMs: 0 })).toBe(false);
@@ -580,8 +580,11 @@ describe('F-219-fade: random sequences', () => {
               }
             }
           }
-          const posted = layers[0].up.length + layers[0].shelf.up.length;
-          expect(posted).toBe(book.up.length);
+          // Until a re-anchor retires the stale levels of the first layer, it holds every level of the book.
+          if (layers.length === 1) {
+            const posted = layers[0].up.length + layers[0].shelf.up.length;
+            expect(posted).toBe(book.up.length);
+          }
         }
       }),
       { numRuns: NUM_RUNS },
@@ -687,6 +690,23 @@ describe('F-219-fade: the stored form', () => {
     ]) {
       expect(() => decodeFade(text, B)).toThrow(RangeError);
     }
+  });
+
+  it('has the defaults of the simulation (scripts/book-fade-sim.ts): a band of 10, hysteresis 0.25 (out at 125% and in at 75%), 12 hours, re-entry at the anchor', () => {
+    expect(FADE_RULE_DEFAULTS).toMatchObject({
+      bandTicks: 10,
+      outPct: 125,
+      inPct: 75,
+      holdMs: 12 * 3_600_000,
+      staleCostMaxPct: 0,
+    });
+    expect(validRule(FADE_RULE_DEFAULTS)).toBe(true);
+  });
+
+  it('keeps the time of the last change, for the public `since`', () => {
+    const gone = stepOf([shelved(layerZero(), 11, 89)], split(0.05, [77, 80], [81, 84]));
+    const state = { layers: gone.layers, rested: {}, seq: 1, mode: null, rule: null, at: 1_800_000_000_000 };
+    expect(decodeFade(encodeFade(state), B).at).toBe(1_800_000_000_000);
   });
 
   it('is small: the stored state of a market with a re-anchored layer is a few kilobytes', () => {
