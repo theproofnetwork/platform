@@ -739,14 +739,16 @@ export const RankedInstitutions = z
     items: z.array(
       z.object({
         name: z.string(),
-        traders: z.number().int().meta({ description: 'Its accounts on the ranking.' }),
+        traders: z.number().int().meta({
+          description: 'Its accounts on the ranking, including those who hide their institution (#370).',
+        }),
       }),
     ),
   })
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those an account shows (#370), with how many show it, the most first. One only hidden accounts are from has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those an account shows (#370), with how many accounts are from it, the most first. `traders` counts every account from it, those who hide their institution too. One only hidden accounts are from has no board and isn’t listed.',
   });
 
 export const SiteStatsQuery = z.object({
@@ -1604,7 +1606,7 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden.',
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden. Your numbers still count in your institution’s totals.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
