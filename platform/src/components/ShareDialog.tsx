@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger, cn } from './ui';
 import { EmbedToggle, IncludeImage, PostPreview, SystemShareButton, useSharePlan } from './ShareParts';
 import { ShareOptions, type ShareExtrasProps } from './ShareExtras';
-import { DEFAULT_IMAGE, imageQuery, type ImageOptions } from '@/lib/embed';
+import { DEFAULT_EMBED, DEFAULT_IMAGE, imageQuery, type ImageOptions } from '@/lib/embed';
 import { shareHref, SOCIAL_SERVICES, type SharePlan, type ShareService } from '@/lib/share';
 import { track } from '@/lib/track';
 
@@ -103,6 +103,7 @@ export function ShareBody({
   plan,
   embedOn = false,
   shown = DEFAULT_IMAGE,
+  axesOn,
 }: {
   url: string;
   text: string;
@@ -113,11 +114,15 @@ export function ShareBody({
   embedOn?: boolean;
   /** "Show" and "Market" as first chosen: for a test, since a person chooses them. */
   shown?: ImageOptions;
+  /** "Axes" ticked from the start: for a test, since a person ticks it. */
+  axesOn?: boolean;
 }) {
   // On at first: it is the picture a link to the problem shows anyway.
   const [image, setImage] = useState(true);
   // "Show" and "Market": the picture is of them, and so is the embed.
   const [options, setOptions] = useState<ImageOptions>(shown);
+  // "Axes": the embed's alone, but chosen with them, outside its switch.
+  const [axes, setAxes] = useState(axesOn ?? DEFAULT_EMBED.axes);
   const imagePath = extras ? `${extras.imagePath}${imageQuery(options)}` : '';
   const services: ShareService[] = plan.whatsapp ? [...SOCIAL_SERVICES, 'whatsapp'] : SOCIAL_SERVICES;
   return (
@@ -147,10 +152,16 @@ export function ShareBody({
             />
           </div>
           <div className="mt-4">
-            <ShareOptions options={options} onChange={setOptions} markets={extras.markets} />
+            <ShareOptions
+              options={options}
+              onChange={setOptions}
+              markets={extras.markets}
+              axes={axes}
+              onAxesChange={setAxes}
+            />
           </div>
           <div className="mt-4">
-            <EmbedToggle origin={new URL(url).origin} extras={extras} image={options} defaultOn={embedOn} />
+            <EmbedToggle origin={new URL(url).origin} extras={extras} image={options} axes={axes} defaultOn={embedOn} />
           </div>
         </>
       )}

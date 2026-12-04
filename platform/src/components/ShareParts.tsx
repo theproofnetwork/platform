@@ -159,12 +159,15 @@ export function EmbedToggle({
   origin,
   extras,
   image,
+  axes,
   defaultOn = false,
 }: {
   origin: string;
   extras: ShareExtrasProps;
   /** What "Show" and "Market" chose, which the code follows. */
   image: ImageOptions;
+  /** What "Axes" chose, which the code follows. */
+  axes: boolean;
   /** Switched on from the start: for a test, since a person switches it on. */
   defaultOn?: boolean;
 }) {
@@ -182,7 +185,7 @@ export function EmbedToggle({
       </Switch>
       {on && (
         <div className="mt-2">
-          <EmbedBuilder origin={origin} embedPath={extras.embedPath} title={extras.title} image={image} />
+          <EmbedBuilder origin={origin} embedPath={extras.embedPath} title={extras.title} image={image} axes={axes} />
         </div>
       )}
     </div>

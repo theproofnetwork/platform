@@ -125,6 +125,21 @@ describe('the share dialog (#383)', () => {
     expect(html.match(/<select/g)).toHaveLength(2);
   });
 
+  it('F-383-AC6: "Axes" is among the choices above the embed switch, not behind it, and the number has none', () => {
+    const chart = { view: 'timeline' as const, market: null };
+    // The embed is off: its code isn't there, and "Axes" is, between the image and the embed switch.
+    const off = body({ shown: chart });
+    expect(off).not.toContain('&lt;iframe');
+    expect(at(off, 'Axes')).toBeGreaterThan(at(off, 'Include image'));
+    expect(at(off, 'Axes')).toBeLessThan(at(off, 'Embed in a page'));
+    // With the embed on it is still once, and in the same place.
+    const on = body({ shown: chart, embedOn: true });
+    expect(on.match(/Axes/g)).toHaveLength(1);
+    expect(at(on, 'Axes')).toBeLessThan(at(on, 'Embed in a page'));
+    // The number has no axes to label.
+    expect(body({ shown: { view: 'number', market: null } })).not.toContain('Axes');
+  });
+
   it('F-383-AC6: the picture, its copy and the embed follow the choices, and the default picture is unchanged', () => {
     const html = body({ shown: { view: 'number', market: '2030-01-01' }, embedOn: true });
     // The picture asked for, one preview, and the download is of that same picture.
@@ -136,10 +151,15 @@ describe('the share dialog (#383)', () => {
     // (Escaped once for the page and once more as the attribute's own text.)
     expect(html).toContain('/embed/problems/100?view=number&amp;amp;market=2030-01-01');
     expect(html).not.toContain('Axes');
-    // The chart views keep the axes, which are the embed's alone.
+    // The chart views have the axes, which are the embed's alone: the code asks for them when they are ticked.
     const chart = body({ shown: { view: 'timeline', market: null }, embedOn: true });
     expect(chart).toContain('<img src="/problems/100/image?view=timeline"');
     expect(chart).toContain('Axes');
+    expect(chart).not.toContain('axes=1');
+    const ticked = body({ shown: { view: 'timeline', market: null }, embedOn: true, axesOn: true });
+    expect(ticked).toContain('/embed/problems/100?view=timeline&amp;amp;axes=1');
+    // The picture is the same with or without them.
+    expect(ticked).toContain('<img src="/problems/100/image?view=timeline"');
     // As first shown, the picture is the problem's own, with no query.
     expect(body()).toMatch(/<img src="\/problems\/100\/image"/);
   });

@@ -3,7 +3,6 @@
 import { Download, ImageIcon } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  DEFAULT_EMBED,
   embedQuery,
   embedSnippet,
   EMBED_VIEWS,
@@ -100,16 +99,21 @@ export function ImageActions({
 /**
  * "Show" and "Market" (#383): what the problem's picture and its embed are about, chosen once above both. The view is
  * the chart (price over time, price by due date) or the number alone; the market is the one the number is of. The
- * picture changes as they do, and so does the embed's code.
+ * picture changes as they do, and so does the embed's code. "Axes", for the charts, labels the embed's axes: it is the
+ * embed's alone, but sits here, not behind the embed's switch.
  */
 export function ShareOptions({
   options,
   onChange,
   markets,
+  axes,
+  onAxesChange,
 }: {
   options: ImageOptions;
   onChange: (options: ImageOptions) => void;
   markets: ShareExtrasProps['markets'];
+  axes: boolean;
+  onAxesChange: (axes: boolean) => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px] text-muted">
@@ -142,38 +146,38 @@ export function ShareOptions({
           </NativeSelect>
         </label>
       )}
+      {options.view !== 'number' && (
+        <Checkbox checked={axes} onCheckedChange={onAxesChange}>
+          Axes
+        </Checkbox>
+      )}
     </div>
   );
 }
 
 /**
- * The embed: the `<iframe>` to copy, for what `ShareOptions` chose, and the axes (the embed's alone). The code changes
- * as they are chosen. There is no live preview of it (#383): the dialog has one picture, the image's. The page it
- * frames is read-only and takes no sign-in (`/embed`).
+ * The embed: the `<iframe>` to copy, for what `ShareOptions` chose (the view, the market and the axes). The code
+ * changes as they are chosen. There is no live preview of it (#383): the dialog has one picture, the image's. The page
+ * it frames is read-only and takes no sign-in (`/embed`).
  */
 export function EmbedBuilder({
   origin,
   embedPath,
   title,
   image,
-}: { origin: string; image: ImageOptions } & Pick<ShareExtrasProps, 'embedPath' | 'title'>) {
-  const [axes, setAxes] = useState(DEFAULT_EMBED.axes);
+  axes,
+}: {
+  origin: string;
+  image: ImageOptions;
+  axes: boolean;
+} & Pick<ShareExtrasProps, 'embedPath' | 'title'>) {
   const options: EmbedOptions = { ...image, axes: image.view !== 'number' && axes };
   const src = `${origin}${embedPath}${embedQuery(options)}`;
   return (
-    <div className="flex flex-col gap-3">
-      {image.view !== 'number' && (
-        <div className="font-sans text-[13px] text-muted">
-          <Checkbox checked={axes} onCheckedChange={setAxes}>
-            Axes
-          </Checkbox>
-        </div>
-      )}
-      <CopyField
-        value={embedSnippet(options, src, title)}
-        wrap
-        onCopied={() => track('share_copied', { target: 'embed' })}
-      />
-    </div>
+    <CopyField
+      value={embedSnippet(options, src, title)}
+      wrap
+      onCopied={() => track('share_copied', { target: 'embed' })}
+    />
   );
 }
