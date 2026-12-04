@@ -194,7 +194,8 @@ void refunds escrow and reverses fills with the fee included.
   the maker account. At resolution: the creator's realised loss `max(0, K − what comes back)` is refunded first, the rest goes
   to the treasury (which #195 says is short). The creator can never gain from its own fees: the refund is at most
   the loss and at most the fees paid in, so washing against itself ends at or below zero. In one formula (decided in #408): the creator receives
-  `min(K, remainder + pot)` from the maker side, and the excess goes to the treasury.
+  `min(K, remainder + pot)` from the maker side, and the excess goes to the treasury, except a share `s` of it (a setting,
+  default 0, at most 50%) that goes to the creator on top, to reward markets that trade.
 - **Fee form.** Two options. (A) `δ` of the cash. (B) `f · min(a, 1−a) · shares`, with `a` the fill's average price.
   (B) is what Polymarket's exchange documents ("`baseRate * min(price, 1-price) * outcomeShareCount`", symmetric across
   complementary outcomes [12]); Kalshi is reported to use `0.07·C·P·(1−P)`, symmetric too (not verified). (B) equals
