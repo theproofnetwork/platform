@@ -16,7 +16,7 @@ const WAITING: readonly Submission['status'][] = ['queued', 'verifying', 'stalle
  *
  * Its run is its latest attempt: `submission:<id>`, then `:1`, `:2`… after an operator's retries (#109), found one
  * by one on the unique index of `runs.subject`, as a prefix match couldn't use it. Of each step's report only how
- * it ended and the lengths of its JSON lists are read, not the lists, which may be large.
+ * it ended, the recorded execution time, and the lengths of its JSON lists are read.
  */
 export async function progressOf(
   submissions: Pick<Submission, 'id' | 'status' | 'heldAt'>[],
@@ -44,6 +44,8 @@ export async function progressOf(
           'name', s.name,
           'end', s.report->'end',
           'job', j.status,
+          'ms', s.report->'ms',
+          'startedAt', to_char(j.started_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
           'lengths', (
             select json_object_agg(o->>'name', jsonb_array_length(o->'value'))
             from jsonb_array_elements(s.report->'outputs') o

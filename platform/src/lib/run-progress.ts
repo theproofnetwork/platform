@@ -1,4 +1,4 @@
-import type { Entrypoint } from './contract';
+import { fetchGroup, upstream, type Entrypoint } from './contract';
 
 /**
  * How far the run of a submission is (#301): each step of its verifier's entry point, in the manifest's order,
@@ -28,6 +28,12 @@ export interface StepProgress {
   done: number;
   /** How many items it has: 1, the length of a fan-out's list, or null while that isn't known. */
   total: number | null;
+  /** Steps that precede this one in the execution graph. */
+  dependsOn?: string[];
+  /** Sum of reported execution times after all of the step's items have ended. */
+  durationMs?: number;
+  /** Start of the oldest active lease for this step's group or items. */
+  runningSince?: string;
 }
 
 export interface RunProgress {
@@ -43,6 +49,8 @@ export interface StepRow {
   job: 'queued' | 'leased' | 'done' | 'stalled' | 'cancelled' | null;
   /** Of its report's outputs that are JSON arrays, by name: their lengths (a fan-out's list). */
   lengths: Record<string, number> | null;
+  ms?: number | null;
+  startedAt?: string | null;
 }
 
 type Shape = Pick<Entrypoint, 'steps' | 'fetches'>;
@@ -81,7 +89,22 @@ export function summarize(entry: Shape, runStatus: 'running' | 'done' | 'stalled
               : any('waiting')
                 ? 'waiting'
                 : 'skipped';
-    return { name, status, done, total };
+    const measured = found.flatMap((row) => (row.end && row.ms != null ? [row.ms] : []));
+    const runningSince = found
+      .flatMap((row) => (statusOf(row) === 'running' && row.startedAt ? [row.startedAt] : []))
+      .sort()[0];
+    return {
+      name,
+      status,
+      done,
+      total,
+      ...(done > 0 &&
+        done === measured.length &&
+        (status === 'done' || status === 'failed') && {
+          durationMs: measured.reduce((sum, duration) => sum + duration, 0),
+        }),
+      ...(runningSince && { runningSince }),
+    };
   };
 
   const out: StepProgress[] = [];
@@ -102,6 +125,21 @@ export function summarize(entry: Shape, runStatus: 'running' | 'done' | 'stalled
       out.push(entryOf(step.name, row ? [row] : [], 1));
     }
     fetchesAfter(step.name);
+  }
+  const groups = new Map<string, string[]>();
+  for (const step of entry.steps) {
+    const own = groups.get(step.group) ?? [];
+    own.push(step.name);
+    groups.set(step.group, own);
+  }
+  for (const fetch of entry.fetches ?? []) groups.set(fetchGroup(fetch.name), [fetch.name]);
+  const byStep = new Map(out.map((step) => [step.name, step]));
+  for (const [group, names] of groups) {
+    const before = [...upstream(entry, group)].flatMap((dependency) => groups.get(dependency)?.at(-1) ?? []);
+    for (const [i, name] of names.entries()) {
+      // A leased group starts once all its upstream groups have finished, then runs its own steps in order.
+      byStep.get(name)!.dependsOn = i === 0 ? before : [names[i - 1]];
+    }
   }
   return { steps: out };
 }
