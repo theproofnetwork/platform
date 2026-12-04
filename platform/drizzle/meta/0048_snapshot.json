@@ -1,6 +1,6 @@
 {
-  "id": "70370193-e014-4118-add4-ba150fea720c",
-  "prevId": "9fcd4ceb-b4b5-44a0-9b1c-1afc0ffc234a",
+  "id": "bfd5ff22-6bfc-4eed-9dcf-f24a70e45d6e",
+  "prevId": "7f7bb1f9-8871-4856-97dd-49c483e45767",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3141,13 +3141,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "redeemed_micro": {
-          "name": "redeemed_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        },
         "price_before": {
           "name": "price_before",
           "type": "double precision",
@@ -3299,12 +3292,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "orders_redeemed_not_negative": {
-          "name": "orders_redeemed_not_negative",
-          "value": "\"orders\".\"redeemed_micro\" >= 0"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.outcomes": {
@@ -7267,8 +7255,7 @@
         "settlement",
         "adjustment",
         "refund",
-        "transfer",
-        "redeem"
+        "transfer"
       ]
     },
     "public.market_status": {
