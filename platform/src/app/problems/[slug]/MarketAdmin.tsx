@@ -101,11 +101,10 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
           title={`Void ${plainTitle(market.question)}?`}
           description={
             <>
-              It ends for good without an outcome, and every order is reversed: {preview?.refunds.length ?? 0}{' '}
-              {preview?.refunds.length === 1 ? 'account gets' : 'accounts get'} back what they paid in net, the creator
-              its collateral{preview ? ` (${money(BigInt(preview.creatorMicro))})` : ''}
-              {owed.length > 0 && `, and ${owed.length} that took out more than they paid in pay it back`}. Submissions
-              that only this market counts end. This can’t be undone.
+              It ends for good without an outcome. Every order is reversed and the collateral goes back to{' '}
+              {market.gifted ? 'the treasury' : 'the creator'}.
+              {owed.length > 0 && ` ${owed.length} accounts that took out more than they paid in pay it back.`}{' '}
+              Submissions that only this market counts end. This can’t be undone.
               {shortfall > 0n && (
                 <b className="mt-2 block text-down">
                   Warning: {money(shortfall)} can’t be taken back from traders who already spent it. The treasury pays

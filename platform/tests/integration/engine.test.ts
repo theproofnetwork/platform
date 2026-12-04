@@ -1,7 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { accounts, markets, outcomes } from '@/db/schema';
-import { createMarket, makerValueMicro, marketCollateralMicro, quote, resolve, trade } from '@/server/engine';
+import {
+  createMarket,
+  makerValueMicro,
+  marketCollateralMicro,
+  quote,
+  resolve,
+  trade,
+  voidMarket,
+} from '@/server/engine';
 import { reconcileBalances } from '@/server/ledger';
 import { sendTransfer } from '@/server/transfers';
 import { prices } from '@/lib/lmsr';
@@ -10,6 +18,7 @@ import {
   balanceOf,
   closePool,
   db,
+  givenGiftTreasury,
   makeChallenge,
   makeMarket,
   makeTrader,
@@ -83,6 +92,53 @@ describe('createMarket', () => {
     });
     await createMarket({ ...input, dueAt }, db);
     await expect(createMarket({ ...input, dueAt }, db)).rejects.toMatchObject({ code: 'market_exists' });
+  });
+
+  it('uses the first gift once across concurrent opens, then charges for a paid market', async () => {
+    const creator = await makeTrader('creator');
+    const treasuryId = await givenGiftTreasury(2n);
+    const collateral = marketCollateralMicro();
+    const challenge = await makeChallenge('gift');
+    const input = { challengeId: challenge.id, creatorId: creator.id, requireGift: true };
+    const results = await Promise.allSettled([
+      createMarket({ ...input, dueAt: new Date(Date.now() + 86_400_000) }, db),
+      createMarket({ ...input, dueAt: new Date(Date.now() + 172_800_000) }, db),
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((result) => result.status === 'rejected')).toMatchObject({
+      reason: { code: 'market_gift_unavailable' },
+    });
+    const [gift] = await db.select().from(markets);
+    expect(gift).toMatchObject({ createdBy: creator.id, collateralSponsorId: treasuryId, collateralMicro: collateral });
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO);
+    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await balanceOf(gift.makerAccountId)).toBe(collateral);
+
+    await makeMarket(creator.id, 'paid');
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - collateral);
+    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await reconcileBalances(db)).toEqual([]);
+  });
+
+  it('returns gifted collateral to its sponsor on resolution and void', async () => {
+    const creator = await makeTrader('creator', 0n);
+    const actor = await makeTrader('operator', 0n);
+    const treasuryId = await givenGiftTreasury(2n);
+    const collateral = marketCollateralMicro();
+    await db.update(accounts).set({ freeMarketCreations: 2 }).where(eq(accounts.id, creator.id));
+
+    const resolved = await makeMarket(creator.id, 'resolves');
+    const voided = await makeMarket(creator.id, 'voids');
+    expect(await balanceOf(treasuryId)).toBe(0n);
+    expect(await resolve(resolved.marketId, 'no', null, db)).toBe(true);
+    expect(await balanceOf(treasuryId)).toBe(collateral);
+    const refund = await voidMarket(voided.marketId, actor.id, 'test void', db);
+    expect(refund.creatorMicro).toBe(0n);
+    expect(refund.refunds).toMatchObject([{ accountId: treasuryId, refundMicro: collateral }]);
+    expect(await balanceOf(treasuryId)).toBe(2n * collateral);
+    expect(await balanceOf(creator.id)).toBe(0n);
+    expect(await reconcileBalances(db)).toEqual([]);
   });
 });
 

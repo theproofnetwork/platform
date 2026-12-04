@@ -7,7 +7,7 @@ import { marketCollateralMicro } from '@/server/engine';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { decideCheck, standInChecking } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
-import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
+import { balanceOf, closePool, db, givenGiftTreasury, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 /**
  * Issue #72: a market asked for while the verifier still checks its challenge
@@ -108,6 +108,46 @@ describe('pending markets (issue #72)', () => {
     expect(await db.select().from(markets)).toEqual([]);
     expect(await balanceOf(alice.account.id)).toBe(before);
     expect(devOutbox().find((m) => m.to === 'alice@example.org')?.subject).toMatch(/could not be opened/);
+  });
+
+  it('uses a gift only when a pending market opens and never charges gift-only requests', async () => {
+    const { challenge, alice, pair } = await setup();
+    const collateral = marketCollateralMicro();
+    const treasuryId = await givenGiftTreasury(2n);
+    const before = await balanceOf(alice.account.id);
+    const request = (days: number) =>
+      api('POST', '/markets', {
+        token: alice.token,
+        body: { challenge: challenge.slug, dueAt: inDays(days), requireGift: true },
+      });
+
+    const first = await request(30);
+    const second = await request(60);
+    expect(first).toMatchObject({ status: 202, body: { collateralMicro: '0' } });
+    expect(second.status).toBe(202);
+    expect((await api('GET', '/me', { token: alice.token })).body).toMatchObject({
+      freeMarketCreations: 1,
+      marketGiftAvailable: true,
+    });
+    expect(await balanceOf(treasuryId)).toBe(2n * collateral);
+
+    await decideCheck(db, pair, { verdict: 'passed', reason: 'ok' });
+    expect((await api('GET', `/pending-markets/${first.body.id}`)).body).toMatchObject({
+      status: 'opened',
+      collateralMicro: '0',
+    });
+    expect((await api('GET', `/pending-markets/${second.body.id}`)).body).toMatchObject({
+      status: 'failed',
+      reason: 'market_gift_unavailable',
+    });
+    expect((await api('GET', '/me', { token: alice.token })).body).toMatchObject({
+      freeMarketCreations: 0,
+      marketGiftAvailable: false,
+    });
+    const [gift] = await db.select().from(markets);
+    expect((await api('GET', `/markets/${gift.id}`)).body).toMatchObject({ gifted: true });
+    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await balanceOf(alice.account.id)).toBe(before);
   });
 
   it('I72-AC3: a check that ends without a verdict fails it too, with the reason', async () => {

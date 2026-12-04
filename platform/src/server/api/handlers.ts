@@ -321,6 +321,7 @@ export const postMarket = route(async (req) => {
       problemId: problem?.id,
       dueAt: new Date(body.dueAt),
       slug: body.slug,
+      requireGift: body.requireGift,
     });
     return respond(S.PendingMarket, await presentPendingMarket(pending), { status: 202, principal });
   }
@@ -330,6 +331,7 @@ export const postMarket = route(async (req) => {
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
     slug: body.slug,
+    requireGift: body.requireGift,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
 });
@@ -810,6 +812,8 @@ function presentTerms(account: typeof accounts.$inferSelect) {
 async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable<string>) {
   return {
     ...views.presentAccount(account),
+    freeMarketCreations: account.freeMarketCreations,
+    marketGiftAvailable: await engine.marketGiftAvailable(account),
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     institution: account.institution,

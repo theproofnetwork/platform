@@ -60,7 +60,7 @@ import { postComment, react, removeComment } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
-import { createMarket, trade } from '@/server/engine';
+import { createMarket, marketCollateralMicro, trade, treasuryAccount } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
 import { countedLines, fakeReadme, fakeSnapshotter, setSnapshotter } from '@/server/snapshots';
@@ -1720,6 +1720,13 @@ async function main() {
   const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
+  // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
+  const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
+  const giftCollateral = marketCollateralMicro();
+  if (giftFunder.balanceMicro >= giftCollateral) {
+    await pastTransfer(giftFunder, await treasuryAccount(db), giftCollateral, 'Demo gift market collateral');
+  }
+  await db.update(accounts).set({ freeMarketCreations: 1 }).where(eq(accounts.id, dev.dev.id));
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);

@@ -15,6 +15,7 @@ export type EngineErrorCode =
   | 'challenge_solved'
   | 'verifier_deprecated'
   | 'market_exists'
+  | 'market_gift_unavailable'
   | 'idempotency_conflict'
   | 'invalid_due_date'
   | 'slug_taken'

@@ -253,6 +253,12 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - a house account
   - the conservation invariant from acceptodds
   - one transaction per trade
+  - **Market gifts (#381).** Each trader without a prior market starts with one free creation. Operators can add
+    more by increasing `accounts.free_market_creations`. When funded, `house:treasury` posts the standard collateral
+    and gets the unused balance back at resolution or its collateral back on a void. Opening a gift market decrements
+    the account's credits in the same transaction as the ledger transfer. Pending checks spend a credit only when they
+    open. The browser requests gift-only opening when it shows the discount, so a credit used elsewhere during a check
+    cannot turn into a charge. An operator must fund the treasury from existing tokens to make gifts available.
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one

@@ -342,6 +342,7 @@ function presentMarket(
     dueAt: m.dueAt,
     b: m.b,
     collateralMicro: m.collateralMicro,
+    gifted: m.collateralSponsorId !== null,
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
@@ -1729,8 +1730,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
  * What resolved markets paid the account (issue #121), the latest resolved
  * first: per market, each position it held when the market resolved (the
  * engine zeroes positions then, so they are summed from its orders, as on a
- * profile) with its payout, one unit per winning share, and for the market's
- * creator the collateral that came back (what the market maker had left).
+ * profile) with its payout, and collateral returned to whoever funded it.
  * `paidMicro` is the sum of the account's `settlement` ledger entries in the
  * market, so the payouts and the collateral returned add up to it exactly.
  */
@@ -1740,12 +1740,14 @@ export async function accountSettlements(
   database: Db = getDb(),
 ) {
   // Driven from the account's own orders and markets, not from every resolved market on the site
-  // (M1ngXU's review of #150): the markets it held shares in, plus those it created.
+  // (M1ngXU's review of #150): the markets it held shares in or funded.
   const mine = sql`(
     select o.market_id from ${orders} o where o.account_id = ${accountId}
     group by o.market_id, o.outcome_id having sum(o.shares_micro) > 0
     union
-    select m.id from ${markets} m where m.created_by = ${accountId})`;
+    select m.id from ${markets} m where m.created_by = ${accountId} and m.collateral_sponsor_id is null
+    union
+    select m.id from ${markets} m where m.collateral_sponsor_id = ${accountId})`;
   const rows = await database
     .select({
       market: markets,
@@ -1802,7 +1804,7 @@ export async function accountSettlements(
       });
       const paidMicro = BigInt(paid);
       const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
-      const creator = market.createdBy === accountId;
+      const funded = (market.collateralSponsorId ?? market.createdBy) === accountId;
       return {
         marketId: market.id,
         marketSlug: market.slug,
@@ -1814,7 +1816,7 @@ export async function accountSettlements(
         resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
         resolvedAt: createdAt,
         positions: held,
-        collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        collateral: funded ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
         paidMicro,
       };
     },
