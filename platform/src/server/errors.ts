@@ -30,7 +30,9 @@ export type EngineErrorCode =
   | 'limit_orders_unsupported'
   | 'self_cross'
   | 'order_not_open'
-  | 'too_many_fills';
+  | 'too_many_fills'
+  | 'would_cross'
+  | 'fok_unfilled';
 
 export class EngineError extends Error {
   readonly code: EngineErrorCode;

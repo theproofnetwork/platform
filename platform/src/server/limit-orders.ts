@@ -118,9 +118,15 @@ export interface LimitOrderInput {
   sharesMicro: bigint;
   /** Whole percent of `outcome`, 1 to 99. */
   limitLevel: number;
+  /** How long what does not cross lives (issue #219): `GTC` rests (the default), `IOC` is cancelled, `FOK` is refused unless all of it crosses. */
+  timeInForce?: TimeInForce;
+  /** Refuse an order that would cross, so that it only ever rests (`would_cross`). */
+  postOnly?: boolean;
   idempotencyKey: string | null;
   via: OrderVia;
 }
+
+export type TimeInForce = 'GTC' | 'IOC' | 'FOK';
 
 export interface PlacedLimitOrder {
   /** The order as it is after the part that crossed: open (rests), filled, or cancelled for the fill cap. */
@@ -173,6 +179,12 @@ async function runLimitOrder(input: LimitOrderInput, database: Db): Promise<Plac
       sharesMicro: input.sharesMicro.toString(),
     });
   }
+  if (input.postOnly && input.timeInForce && input.timeInForce !== 'GTC') {
+    throw new EngineError(
+      'invalid_size',
+      'a post-only order rests, so it cannot be immediate-or-cancel or fill-or-kill',
+    );
+  }
   if (!isValidTicks(input.limitLevel)) {
     throw new EngineError('invalid_size', 'a limit level is a whole percent from 1 to 99');
   }
@@ -207,7 +219,11 @@ async function runLimitOrder(input: LimitOrderInput, database: Db): Promise<Plac
         sizeMicro: input.sharesMicro,
         limitTicks: input.limitLevel,
       },
-      rest: { idempotencyKey: input.idempotencyKey },
+      rest: {
+        idempotencyKey: input.idempotencyKey,
+        timeInForce: input.timeInForce ?? 'GTC',
+        postOnly: input.postOnly ?? false,
+      },
       maxCostMicro: null,
       idempotencyKey: null,
       via: input.via,
@@ -428,7 +444,7 @@ export interface BookTradeInput {
   board: Board;
   order: BookOrder;
   /** A limit order: what does not cross rests, and its idempotency key is on the resting row. `null`: a market order. */
-  rest: { idempotencyKey: string | null } | null;
+  rest: { idempotencyKey: string | null; timeInForce?: TimeInForce; postOnly?: boolean } | null;
   /** A market order's slippage limit, signed as `Quote.costMicro`. */
   maxCostMicro: bigint | null;
   /** A market order's key, on its `orders` row. */
@@ -476,8 +492,22 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       },
     );
   }
-  // What of a limit order is left rests.
-  const restMicro = rest !== null ? plan.remainingMicro : 0n;
+  // Time in force and post only (issue #219), refused before anything is written: an order that is not allowed to cross
+  // must not, and one that must fill whole must.
+  if (rest?.postOnly && plan.filledMicro > 0n) {
+    throw new EngineError('would_cross', 'this order would trade now; post-only orders only rest', {
+      sharesMicro: plan.filledMicro.toString(),
+    });
+  }
+  if (rest?.timeInForce === 'FOK' && plan.remainingMicro > 0n) {
+    throw new EngineError('fok_unfilled', 'the book cannot fill all of this order now; nothing was done', {
+      fillableMicro: plan.filledMicro.toString(),
+    });
+  }
+  // What of a limit order is left rests; an immediate-or-cancel order's is cancelled instead.
+  const ioc = rest?.timeInForce === 'IOC';
+  const restMicro = rest !== null && !ioc ? plan.remainingMicro : 0n;
+  const droppedMicro = ioc ? plan.remainingMicro : 0n;
   const crossed = plan.filledMicro > 0n;
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (crossed && walk.costMicro === 0n) {
@@ -719,7 +749,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
 
   let rested: RestingRow | null = null;
   if (rest !== null) {
-    const status = restMicro > 0n ? 'open' : 'filled';
+    const status = restMicro > 0n ? 'open' : droppedMicro > 0n ? 'cancelled' : 'filled';
     [rested] = await tx
       .insert(restingOrders)
       .values({
@@ -729,10 +759,10 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
         side: order.action,
         limitTicks: order.limitTicks!,
         sizeMicro: order.sizeMicro,
-        remainingMicro: restMicro,
+        remainingMicro: restMicro + droppedMicro,
         escrowMicro,
         status,
-        closedFor: null,
+        closedFor: droppedMicro > 0n ? 'user' : null,
         closedAt: status === 'open' ? null : sql`clock_timestamp()`,
         idempotencyKey: rest.idempotencyKey,
         via: input.via,
@@ -830,6 +860,84 @@ export async function cancelLimitOrder(
     await storeCurrentReference(tx, market.id);
     return presentLimitOrder(closed);
   });
+}
+
+/** One of the account's own limit orders, in any state; someone else's is `not_found`, as if it did not exist. */
+export async function getLimitOrder(
+  accountId: string,
+  orderId: string,
+  database: Db = getDb(),
+): Promise<LimitOrderView> {
+  const [row] = await database
+    .select()
+    .from(restingOrders)
+    .where(and(eq(restingOrders.id, orderId), eq(restingOrders.accountId, accountId)));
+  if (!row) throw new EngineError('not_found', `no limit order ${orderId}`);
+  return presentLimitOrder(row);
+}
+
+/**
+ * Cancels every open limit order of the account's, in one market or in all of them (issue #219). One transaction for
+ * each market, in the lock order of every write to a book: the market, then the owner and the maker's account, then
+ * the orders; each buy gets its escrow back in one pair of ledger rows. A market that fails does not undo the ones
+ * already done: those stay cancelled. Returns the cancelled ids.
+ */
+export async function cancelAllLimitOrders(
+  accountId: string,
+  marketId: string | null,
+  database: Db = getDb(),
+): Promise<string[]> {
+  const found = await database
+    .selectDistinct({ marketId: restingOrders.marketId })
+    .from(restingOrders)
+    .where(
+      and(
+        eq(restingOrders.accountId, accountId),
+        eq(restingOrders.status, 'open'),
+        marketId ? eq(restingOrders.marketId, marketId) : undefined,
+      ),
+    );
+  const cancelled: string[] = [];
+  // Markets in id order, so two of these never wait on each other.
+  for (const { marketId: id } of found.toSorted((a, b) => (a.marketId < b.marketId ? -1 : 1))) {
+    cancelled.push(
+      ...(await database.transaction(async (tx) => {
+        const market = await lockMarket(tx, id);
+        await lockAccounts(tx, [accountId, market.makerAccountId]);
+        const open = await tx
+          .select()
+          .from(restingOrders)
+          .where(
+            and(
+              eq(restingOrders.marketId, id),
+              eq(restingOrders.accountId, accountId),
+              eq(restingOrders.status, 'open'),
+            ),
+          )
+          .orderBy(asc(restingOrders.createdAt), asc(restingOrders.id))
+          .for('update');
+        if (open.length === 0) return [];
+        const owed = open.reduce((sum, row) => sum + row.escrowMicro, 0n);
+        if (owed > 0n) {
+          await credit(tx, market.makerAccountId, -owed, 'escrow', { marketId: market.id });
+          await credit(tx, accountId, owed, 'escrow', { marketId: market.id });
+        }
+        await tx
+          .update(restingOrders)
+          .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
+          .where(
+            inArray(
+              restingOrders.id,
+              open.map((row) => row.id),
+            ),
+          );
+        await fadeMarket(market.id, {}, tx);
+        await storeCurrentReference(tx, market.id);
+        return open.map((row) => row.id);
+      })),
+    );
+  }
+  return cancelled;
 }
 
 // ---------------------------------------------------------------------------
