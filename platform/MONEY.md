@@ -22,23 +22,27 @@ Tests check it (`tests/integration/money-*.test.ts`) and so does `npm run money:
 - The starting grant, one `grant` row for each new account (`STARTING_BALANCE_MICRO`, 1,000 credits by default).
 
 **Sinks**: none. No ledger row takes money out. Shares that end worthless are not a sink: what was paid for them
-stays in the market's pool and pays the winners, and the rest goes to the creator.
+stays in the market's pool and pays the winners, and the rest goes to the market's funder (below).
 
 **Stores**, all of them `accounts.balance_micro`:
 
-| Store                     | What it holds                                                                                                                                                                                                                                  |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Account cash              | A trader's or an agent's balance.                                                                                                                                                                                                              |
-| Market pool (the maker)   | One house account for each market. The creator's collateral `K` plus the cost of every trade, and the fee pot beside them. The maker's value for its state (`C(q)` for the LMSR) plus rounding, plus the pot, while open; 0 once it has ended. |
-| Collateral                | Inside the pool. The `collateral` rows mark the deposit; the creator gets the pool's remainder back at the end.                                                                                                                                |
-| Fee pot                   | Inside the maker's account, counted apart by `markets.fee_pot_micro`: every fee the market's orders paid (#408). Paid out at the end, 0 after.                                                                                                 |
-| Treasury `house:treasury` | Made empty the first time it is needed. Receives the fees a resolved market's creator is not paid. Pays what a void cannot take back, so it can go below 0.                                                                                    |
-| Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                                                                                                                         |
-| Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                                                                                                                    |
-| Escrow                    | None today.                                                                                                                                                                                                                                    |
+| Store                     | What it holds                                                                                                                                                                                                                                 |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account cash              | A trader's or an agent's balance.                                                                                                                                                                                                             |
+| Market pool (the maker)   | One house account for each market. The funder's collateral `K` plus the cost of every trade, and the fee pot beside them. The maker's value for its state (`C(q)` for the LMSR) plus rounding, plus the pot, while open; 0 once it has ended. |
+| Collateral                | Inside the pool. The `collateral` rows mark the deposit; the funder gets the pool's remainder back at the end.                                                                                                                                |
+| Fee pot                   | Inside the maker's account, counted apart by `markets.fee_pot_micro`: every fee the market's orders paid (#408). Paid out at the end, 0 after.                                                                                                |
+| Treasury `house:treasury` | Made empty the first time it is needed. Receives the fees a resolved market's funder is not paid, and a gift market's remainder. Pays what a void cannot take back and a gift market's collateral, so it can go below 0.                      |
+| Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                                                                                                                        |
+| Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                                                                                                                   |
+| Escrow                    | None today.                                                                                                                                                                                                                                   |
+
+The funder of a market is its creator, except for a gift market (#411): an account with a free creation gets the
+standard collateral from the treasury, the market records it (`markets.collateral_sponsor_id`), and the treasury, not the
+creator, gets the remainder back and is the one the fee pot's creator payout goes to.
 
 Dust goes where the pool's remainder goes. A resolution pays the winners, then sends everything left in the pool,
-dust included, to the market's creator (the fee pot is paid out by its own rule, below). A void gives each account back
+dust included, to the market's funder (the fee pot is paid out by its own rule, below). A void gives each account back
 exactly what its orders cost, and the fees on them, so nothing is left over.
 
 ## The rule
@@ -55,12 +59,12 @@ are locked before account rows, accounts in id order (`engine.ts`, `ledger.ts`).
 | Operation         | Ledger reason | What moves                                                                                                                              |
 | ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | New account       | `grant`       | The grant is made (a source).                                                                                                           |
-| Open a market     | `collateral`  | The creator pays the collateral `K` (stored on the market) into the new pool.                                                           |
+| Open a market     | `collateral`  | The funder pays the collateral `K` (stored on the market) into the new pool.                                                            |
 | Buy or sell       | `trade`       | The cost moves between trader and pool; a sell is a negative cost. No position goes below 0.                                            |
 | Its fee           | `fee`         | With the trade, when the fee is above 0: from the trader to the maker's account, into the market's fee pot.                             |
 | Close a pair      | `redeem`      | In the order that left a YES and a NO share together: the pool pays the account 1 for each pair, at no fee.                             |
-| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the creator.                                    |
-| Its fee pot       | `fee`         | At the same time: out of the pot to the creator (its loss repaid, its share) and to the treasury (the rest).                            |
+| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                                     |
+| Its fee pot       | `fee`         | At the same time: out of the pot to the funder (its loss repaid, its share) and to the treasury (the rest).                             |
 | Void (admin)      | `refund`      | Each account gets back its net cost and fees, less its redeems; one that gained pays back as far as it can; the treasury pays the rest. |
 | Send money        | `transfer`    | Sender to recipient. Paused today (#285).                                                                                               |
 | Ban, pause, block | none          | Nothing moves. A ban leaves balance and positions as they are, and the account still receives payouts, refunds and transfers.           |
@@ -94,9 +98,10 @@ winners are paid, `pot` the pot and `s` the creator's share, in basis points, th
 At the default share of 0 this is `max(remainder, min(K, remainder + pot))`: the fees repay the creator's loss up to its
 collateral and no more, and what is left, the whole pot when the traders lost to the market, goes to the treasury. A
 creator never earns from fees at a share of 0. With a share, it earns that part of the fees left after its loss on top.
+The creator in this section is the market's funder: for a gift market it is the treasury, and the whole pot stays with it.
 A change of the setting touches only the markets opened after it, and a market keeps its own share and maker type.
 
-A void gives every account its cost and its fee back, the creator its collateral, and keeps no fee: it is the refund of
+A void gives every account its cost and its fee back, the funder its collateral, and keeps no fee: it is the refund of
 every order, and the pot is paid out with it.
 
 ## What must hold
@@ -126,7 +131,7 @@ every order, and the pot is paid out with it.
    would (to within the micro-unit, which goes to the market), fee included. A redeem never touches resting orders or
    a reserve, which don't exist yet, and has no fee of its own.
 10. The fee depends on nothing but the trade and the setting: the same orders at any fee leave the same prices and the
-    same shares. At resolve the creator is paid `remainder + used + share` and the treasury `pot - used - share`; at a
+    same shares. At resolve the funder is paid `remainder + used + share` and the treasury `pot - used - share`; at a
     void no fee survives. The property tests run every market maker there is at fees of 0, 1% and 5%, and at shares of 0
     and 50%.
 
@@ -142,8 +147,8 @@ Named here so that the rule has a place for them (#363):
 ## Where the code differs from other documents
 
 - `AGENTS.md` invariant 11 says grants come from the treasury and fees return to it. Today every grant is minted
-  (a `grant` row with no other half). Fees (#408) do reach the treasury, but only what a resolved market's creator is
-  not paid, and the treasury pays only what a void cannot take back.
-- Invariant 3 names crowdfunders. Only the creator pays collateral today.
+  (a `grant` row with no other half). Fees (#408) do reach the treasury, but only what a resolved market's funder is
+  not paid, and a gift market's remainder; the treasury pays what a void cannot take back and a gift market's collateral.
+- Invariant 3 names crowdfunders. Only the creator pays collateral today (the treasury, for a gift market).
 - `engine.ts` says the maker's balance is always `C(q)`. It is the maker's value plus dust plus the fee pot.
 - `ARCHITECTURE.md` says the ledger equals the chain's holdings. There is no chain yet.

@@ -26,6 +26,7 @@ import {
   postComment,
   react,
   removeComment,
+  vote,
 } from '../comments';
 import { requireChecked } from '../compute/challenge';
 import * as engine from '../engine';
@@ -758,6 +759,18 @@ export const deleteReaction = route(async (req, params) => {
   const commentId = parseParam(params.id, S.Id, 'id');
   const reactions = await react({ commentId, accountId: principal.account.id, emoji: null });
   return respond(S.Reactions, reactions, { principal });
+});
+
+/**
+ * Vote on a comment (#365): up, down, or `0` to take your vote back. A `trade`-scope action with the account's
+ * ordinary rate limit, like commenting and reacting; a banned account can't write. Idempotent.
+ */
+export const postVote = route(async (req, params) => {
+  const principal = await requireAuth(req, 'trade');
+  const commentId = parseParam(params.id, S.Id, 'id');
+  const { value } = await parseBody(req, S.VoteRequest);
+  const result = await vote({ commentId, accountId: principal.account.id, value });
+  return respond(S.CommentVoteResult, result, { principal });
 });
 
 /**

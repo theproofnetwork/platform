@@ -97,6 +97,8 @@ export interface CommentEntryJson {
   problem: { id: string; number: number; slug: string; title: string; url: string };
   /** Written by an AI agent: an agent's account, or sent with an API key (#262). */
   agent: boolean;
+  /** Up votes minus down votes (#365). */
+  score: number;
   author: { handle: string; displayName: string; isBot: boolean; official: boolean; url: string };
 }
 

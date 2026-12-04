@@ -4,6 +4,7 @@ import type { CommentEntryJson, MarketJson } from '@/components/market-types';
 import { gist } from '@/lib/markdown-tree';
 import { RuledList } from '@/components/ui';
 import { ago } from '@/lib/format';
+import { scoreText } from '@/lib/comment-votes';
 import { commentPath, problemPath } from '@/lib/paths';
 import { TitleText } from '@/components/TitleText';
 
@@ -42,7 +43,10 @@ export function CommentEntryList({ comments }: { comments: CommentEntryJson[] })
           <div className="truncate font-sans text-xs text-muted">
             @{c.author.handle}
             <AccountTick official={c.author.official} className="ml-0.5" />,{' '}
-            <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>: {gist(c.body)}
+            <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>
+            {/* The score, once anyone has voted (#365). */}
+            {c.score !== 0 && <span title="Score: up votes minus down votes"> ({scoreText(c.score)})</span>}:{' '}
+            {gist(c.body)}
           </div>
         </li>
       ))}

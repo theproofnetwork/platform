@@ -1,6 +1,6 @@
 {
-  "id": "29642841-7bba-4e1c-bc77-21adcc0985bc",
-  "prevId": "4cb906f3-0376-4742-a6cf-973dff6fc74b",
+  "id": "d4c86636-7b59-4d52-a96a-84b688fd7dd9",
+  "prevId": "9a714d81-e4ce-4985-a287-817c4ce0d844",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1199,6 +1199,100 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.comment_votes": {
+      "name": "comment_votes",
+      "schema": "",
+      "columns": {
+        "comment_id": {
+          "name": "comment_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "comment_votes_account_id_idx": {
+          "name": "comment_votes_account_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "comment_votes_comment_id_comments_id_fk": {
+          "name": "comment_votes_comment_id_comments_id_fk",
+          "tableFrom": "comment_votes",
+          "tableTo": "comments",
+          "columnsFrom": [
+            "comment_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "comment_votes_account_id_accounts_id_fk": {
+          "name": "comment_votes_account_id_accounts_id_fk",
+          "tableFrom": "comment_votes",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "comment_votes_comment_id_account_id_pk": {
+          "name": "comment_votes_comment_id_account_id_pk",
+          "columns": [
+            "comment_id",
+            "account_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "comment_votes_value": {
+          "name": "comment_votes_value",
+          "value": "\"comment_votes\".\"value\" in (-1, 1)"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.comments": {
       "name": "comments",
       "schema": "",
@@ -1264,6 +1358,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "score": {
+          "name": "score",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {
@@ -2729,27 +2830,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "maker": {
-          "name": "maker",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'lmsr'"
-        },
-        "fee_pot_micro": {
-          "name": "fee_pot_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        },
-        "creator_fee_share_bps": {
-          "name": "creator_fee_share_bps",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "resolved_outcome_id": {
           "name": "resolved_outcome_id",
           "type": "uuid",
@@ -3102,14 +3182,6 @@
           "name": "markets_kind",
           "value": "\"markets\".\"kind\" in ('solved_by')"
         },
-        "markets_fee_pot_not_negative": {
-          "name": "markets_fee_pot_not_negative",
-          "value": "\"markets\".\"fee_pot_micro\" >= 0"
-        },
-        "markets_creator_fee_share": {
-          "name": "markets_creator_fee_share",
-          "value": "\"markets\".\"creator_fee_share_bps\" between 0 and 5000"
-        },
         "markets_pause_has_reason": {
           "name": "markets_pause_has_reason",
           "value": "(\"markets\".\"paused_at\" is null) = (\"markets\".\"pause_reason\" is null)"
@@ -3172,13 +3244,6 @@
         },
         "redeemed_micro": {
           "name": "redeemed_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        },
-        "fee_micro": {
-          "name": "fee_micro",
           "type": "bigint",
           "primaryKey": false,
           "notNull": true,
@@ -3339,10 +3404,6 @@
         "orders_redeemed_not_negative": {
           "name": "orders_redeemed_not_negative",
           "value": "\"orders\".\"redeemed_micro\" >= 0"
-        },
-        "orders_fee_not_negative": {
-          "name": "orders_fee_not_negative",
-          "value": "\"orders\".\"fee_micro\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -4303,58 +4364,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.settings": {
-      "name": "settings",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "value": {
-          "name": "value",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "settings_updated_by_accounts_id_fk": {
-          "name": "settings_updated_by_accounts_id_fk",
-          "tableFrom": "settings",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -7360,8 +7369,7 @@
         "adjustment",
         "refund",
         "transfer",
-        "redeem",
-        "fee"
+        "redeem"
       ]
     },
     "public.market_status": {
