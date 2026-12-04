@@ -175,3 +175,45 @@ export function barParts(row: DepthRow, max: bigint): BarParts {
   const [makerTaken, makerOpen, others, yours] = drawn.map((w) => Math.round(w * fit * 10) / 10);
   return { makerTaken, makerOpen, others, yours };
 }
+
+/**
+ * The same book seen from the NO side: a NO order at n meets what a YES order at 100 - n meets, so every level is
+ * 100 - level, the YES bids become the NO asks and the YES asks the NO bids. Nothing is added or lost, and the order
+ * stays nearest the price first.
+ */
+export function mirrorDepth(input: DepthInput): DepthInput {
+  const flip = (l: DepthLevel): DepthLevel => ({ ...l, level: 100 * LEVEL_PER_PCT - l.level });
+  return { asks: input.bids.map(flip), bids: input.asks.map(flip) };
+}
+
+/** A row with the shares offered from the price out to it, itself included. */
+export interface CumulativeRow {
+  readonly row: DepthRow;
+  /** The maker’s part of that sum. */
+  readonly makerMicro: bigint;
+  readonly totalMicro: bigint;
+}
+
+/** The running sums of a side listed nearest the price first. */
+export function cumulative(rows: readonly DepthRow[]): CumulativeRow[] {
+  let maker = 0n;
+  let total = 0n;
+  return rows.map((row) => {
+    maker += row.makerTakenMicro + row.makerOpenMicro;
+    total += rowTotal(row);
+    return { row, makerMicro: maker, totalMicro: total };
+  });
+}
+
+/** The bar of a cumulative row against the largest total drawn: its whole width and the maker’s part, in percent. */
+export function cumulativeBar(row: CumulativeRow, max: bigint): { width: number; maker: number } {
+  if (max <= 0n || row.totalMicro <= 0n) return { width: 0, maker: 0 };
+  const w = (micro: bigint) => Math.round((Number(micro) / Number(max)) * 1000) / 10;
+  return { width: w(row.totalMicro), maker: w(row.makerMicro) };
+}
+
+/** The gap between the best ask and the best bid in percentage points; null when a side is empty. */
+export function spreadPct(rows: DepthRows): number | null {
+  if (rows.asks.length === 0 || rows.bids.length === 0) return null;
+  return Math.round((levelPct(rows.asks[0].from) - levelPct(rows.bids[0].to)) * 10) / 10;
+}

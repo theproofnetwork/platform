@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { bookForCollateral, reach } from '@/lib/book';
 import {
   barParts,
+  cumulative,
+  cumulativeBar,
+  mirrorDepth,
+  spreadPct,
   depthRows,
   groupRows,
   isTaken,
@@ -221,5 +225,39 @@ describe('F-219-depth-bars: widths against the widest row', () => {
         },
       ),
     );
+  });
+});
+
+describe('the order book view', () => {
+  const lvl = (level: number, makerMicro: bigint, othersMicro = 0n, ownMicro = 0n) => ({
+    level,
+    makerMicro,
+    othersMicro,
+    ownMicro,
+  });
+
+  it('mirrors the book for NO: price 100 - p, asks and bids swapped', () => {
+    const input = { asks: [lvl(60, 5n), lvl(61, 3n)], bids: [lvl(58, 2n, 1n), lvl(57, 4n)] };
+    const m = mirrorDepth(input);
+    expect(m.asks.map((l) => l.level)).toEqual([42, 43]);
+    expect(m.bids.map((l) => l.level)).toEqual([40, 39]);
+    expect(m.asks[0].makerMicro).toBe(2n);
+    expect(m.bids[0].makerMicro).toBe(5n);
+    // Mirroring twice gives the book back.
+    expect(mirrorDepth(m)).toEqual(input);
+  });
+
+  it('sums a side from the price outward and sizes the bars against the largest', () => {
+    const rows = depthRows({ asks: [lvl(60, 4n, 2n), lvl(61, 0n, 4n)], bids: [] }).asks;
+    const [a, b] = cumulative(rows);
+    expect([a.totalMicro, b.totalMicro]).toEqual([6n, 10n]);
+    expect([a.makerMicro, b.makerMicro]).toEqual([4n, 4n]);
+    expect(cumulativeBar(b, 10n)).toEqual({ width: 100, maker: 40 });
+    expect(cumulativeBar(a, 0n)).toEqual({ width: 0, maker: 0 });
+  });
+
+  it('gives the spread, or nothing when a side is empty', () => {
+    expect(spreadPct(depthRows({ asks: [lvl(60, 1n)], bids: [lvl(59, 1n)] }))).toBe(1);
+    expect(spreadPct(depthRows({ asks: [lvl(60, 1n)], bids: [] }))).toBeNull();
   });
 });

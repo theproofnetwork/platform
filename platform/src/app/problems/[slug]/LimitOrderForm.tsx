@@ -82,6 +82,7 @@ export function LimitOrderForm({
   signedIn,
   positions,
   quickAdd,
+  initialLevel,
   onPlaced,
 }: {
   market: MarketJson;
@@ -94,6 +95,8 @@ export function LimitOrderForm({
   positions: PositionJson[];
   /** The trade box's quick adds, in shares. */
   quickAdd: readonly number[];
+  /** A price the book sent with a click on it, in whole percent of the outcome's price. */
+  initialLevel?: number;
   /** After an order is placed: the page refreshes the balance, the positions and the open orders. */
   onPlaced: () => void;
 }) {
@@ -104,7 +107,7 @@ export function LimitOrderForm({
   const problemId = `${ids}-problem`;
 
   // The price starts on the level nearest the market's, and stays where the person puts it until the outcome changes.
-  const [pick, setPick] = useState(() => ({ outcome, level: startLevel(priceOf(market, outcome)) }));
+  const [pick, setPick] = useState(() => ({ outcome, level: initialLevel ?? startLevel(priceOf(market, outcome)) }));
   if (pick.outcome !== outcome) setPick({ outcome, level: startLevel(priceOf(market, outcome)) });
   const level = pick.outcome === outcome ? pick.level : startLevel(priceOf(market, outcome));
   const [text, setText] = useState('');
