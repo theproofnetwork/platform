@@ -1,6 +1,6 @@
 {
-  "id": "a39a133f-e4c4-4cad-a403-c8ad564485f0",
-  "prevId": "0a056f54-fce6-497c-b3c7-74e2e6d266c2",
+  "id": "a911488d-4092-4fc7-968b-5100d4a195a1",
+  "prevId": "8017081d-f835-4e14-a134-fd2ef91dbcf0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -114,6 +114,77 @@
         "account_ban_events_reason": {
           "name": "account_ban_events_reason",
           "value": "(\"account_ban_events\".\"action\" = 'banned') = (\"account_ban_events\".\"reason\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.account_links": {
+      "name": "account_links",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "account_links_account_id_accounts_id_fk": {
+          "name": "account_links_account_id_accounts_id_fk",
+          "tableFrom": "account_links",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "account_links_account_id_kind_pk": {
+          "name": "account_links_account_id_kind_pk",
+          "columns": [
+            "account_id",
+            "kind"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_links_value_length": {
+          "name": "account_links_value_length",
+          "value": "char_length(\"account_links\".\"value\") between 1 and 320"
         }
       },
       "isRLSEnabled": false
