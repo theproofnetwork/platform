@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { makerTypes } from '@/server/makers';
+import { registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
 import { closePool } from './helpers';
 import { NO_FEE, opsArb, REDEEM_PAIRS, RESOLVE_BOTH, Sim, VOID_SHORTFALL, type SimConfig } from './money-sim';
 
@@ -10,7 +11,11 @@ vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
   TRANSFERS_ENABLED: true,
 }));
 
+// A second maker with a price function that is not the LMSR's joins the registry, so every property below also runs
+// against it (`tests/helpers/hyperbolic-maker.ts`). It is registered while the file is read, as `SETUPS` is built from it.
+const removeHyperbolic = registerHyperbolicMaker();
 afterAll(async () => {
+  removeHyperbolic();
   await closePool();
 });
 
@@ -28,7 +33,8 @@ const RUNS = Number(process.env.MONEY_RUNS ?? 12);
 /**
  * Issue #408: every property holds for every market maker there is, with no fee, with a fee of 1%, and with a fee of
  * 1% of which half of what is left after the creator's loss goes to the creator, and at the largest fee, 5%. A maker
- * added later is in `makerTypes()` and so in all of them.
+ * added later is in `makerTypes()` and so in all of them; so is the hyperbolic maker the tests add, with a price
+ * function that is not the LMSR's.
  */
 const CONFIGS: { name: string; config: Omit<SimConfig, 'maker'> }[] = [
   { name: 'no fee', config: NO_FEE },

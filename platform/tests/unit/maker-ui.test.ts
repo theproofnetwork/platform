@@ -1,12 +1,24 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import fc from 'fast-check';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MarketJson, QuoteJson } from '@/components/market-types';
 import { LMSR_UI } from '@/lib/lmsr-ui';
-import { makerUi, makerUiTypes, registerMakerUi, unregisterMakerUi, type MakerUi } from '@/lib/maker-ui';
+import {
+  curveOf,
+  makerUi,
+  makerUiTypes,
+  registerMakerUi,
+  unregisterMakerUi,
+  weightOf,
+  type MakerUi,
+} from '@/lib/maker-ui';
+import { forecast } from '@/lib/forecast';
 import { NO_DEPTH, UNPRICED } from '@/lib/price-curve';
+import { stageForBelief, stageForTarget, stagedPrice } from '@/lib/staging';
 import { getMaker, makerTypes, registerMaker, unregisterMaker } from '@/server/makers';
 import { lmsr } from '@/server/makers/lmsr';
+import { HYPERBOLIC_TYPE, registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh() {}, push() {} }),
@@ -238,4 +250,126 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(withFee).toContain('what is left goes to the platform');
     expect(cost('lmsr', 100, 0)).not.toContain('is yours');
   });
+});
+
+/**
+ * Issue #408: the pages with a second maker whose price function is not the LMSR's (`tests/helpers/hyperbolic-maker.ts`).
+ * Everything a page computes from a market goes through its descriptor, so each of these comes out different for it,
+ * and none of it from an `if` on the type.
+ */
+describe('F-408-ui-second-maker: what a page computes follows the maker, not the LMSR', () => {
+  let remove: () => void;
+  beforeAll(() => {
+    remove = registerHyperbolicMaker();
+  });
+  afterAll(() => remove());
+
+  const hyper = (over: Partial<MarketJson> = {}) => market({ maker: HYPERBOLIC_TYPE, b: 200_000_000, ...over });
+
+  it('the depth block and its hover say what this maker’s collateral does', () => {
+    const lm = html(createElement(Depth, { market: market(), several: false }));
+    expect(lm).toContain('0.17</span> points');
+    const hy = html(createElement(Depth, { market: hyper(), several: false }));
+    // 4 · (¼)^1.5 / s per share at 50% with s = 200: a quarter of a point, not the LMSR's 0.17.
+    expect(hy).toContain('0.25</span> points');
+    expect(hy).not.toContain('0.17');
+  });
+
+  it('the hover is the maker’s sentence, and a small buy moves the price as its curve says', async () => {
+    const { depthHint } = await import('@/app/problems/[slug]/Depth');
+    expect(depthHint(market())).toContain('b · ln 2, with b = 144');
+    const hint = depthHint(hyper());
+    expect(hint).toContain('FAKE-HYP-ABOUT: the collateral is half of s = 200.');
+    expect(hint).not.toContain('ln 2');
+    // 10 units on YES from 50% with s = 200: d = 2c(c+R)/(2c+R) = 19.09, price ½(1 + d/√(d² + 200²)) = 54.8%.
+    expect(hint).toContain('takes them to 54.8%');
+  });
+
+  it('the create page’s depth text and its risk line are this maker’s', () => {
+    const depth = (maker: string) => ({
+      minMicro: 100n * UNIT,
+      maxMicro: 500n * UNIT,
+      valueMicro: 100n * UNIT,
+      maker,
+      onChange: () => {},
+    });
+    const lm = html(createElement(CollateralField, { depth: depth('lmsr'), disabled: false }));
+    expect(lm).toContain('One share moves the odds 0.17 points at 50%');
+    expect(lm).toContain('you lose 85% of it');
+    const hy = html(createElement(CollateralField, { depth: depth(HYPERBOLIC_TYPE), disabled: false }));
+    expect(hy).toContain('One share moves the odds 0.25 points at 50%');
+    expect(hy).toContain('from 50% to 54.8%');
+    // 1 − √((1 − 0.9)/0.9): a third of the collateral is kept at a winner on 90%, the LMSR keeps 15%.
+    expect(hy).toContain('you lose 67% of it');
+  });
+
+  it('the market’s details name the size parameter this maker has', () => {
+    const hy = html(createElement(MarketDetails, { m: hyper(), picked: false, color: '#000' }));
+    expect(hy).toContain('Hyperbolic maker (fake)');
+    expect(hy).toContain('curvature s');
+    expect(hy).not.toContain('liquidity b');
+    expect(marketDetails(hyper(), false)).toContain('Curvature s = 200');
+  });
+
+  it('the trade box turns a stake into shares by this maker’s curve', () => {
+    // 10 units at 50% with s = 200: 2c(c + R)/(2c + R) = 19.09 shares, where the LMSR gives 19.2.
+    expect(sharesForStake(hyper(), 0, 10n * UNIT)).toBe(19_090_909n);
+    expect(sharesForStake(market({ b: 200_000_000 }), 0, 10n * UNIT)).not.toBe(19_090_909n);
+  });
+
+  it('a market’s price counts in its problem’s forecast as its maker says', () => {
+    expect(weightOf(market({ b: 100_000_000 }))).toBe(100_000_000);
+    expect(weightOf(hyper({ b: 400_000_000 }))).toBe(20_000);
+    // Two markets out of order (60% by the earlier date, 40% by the later) are pooled by their weights. The LMSR one
+    // has b = 1e8, the other s = 4e8: by the raw sizes the pool would be 44%, by their makers' weights it is 60%.
+    const now = Date.parse('2026-12-01T00:00:00Z');
+    const a = market({ maker: 'lmsr', b: 100_000_000 });
+    const b = hyper({ b: 400_000_000 });
+    const f = forecast(
+      [
+        { at: now + 86_400_000, price: 0.6, weight: weightOf(a) },
+        { at: now + 2 * 86_400_000, price: 0.4, weight: weightOf(b) },
+      ],
+      now,
+    )!;
+    expect(f.curve[0].price).toBeCloseTo((0.6 * 1e8 + 0.4 * 2e4) / (1e8 + 2e4), 9);
+    expect(f.curve[0].price).toBeGreaterThan(0.59);
+    expect(f.monotone).toBe(false);
+  });
+
+  it('a type the page does not know prices nothing: no stage, weight one, no depth', () => {
+    const ui = makerUi('from-the-future');
+    const curve = curveOf({ maker: 'from-the-future', b: 1e8 });
+    expect(ui.curve(1e8)).toBe(UNPRICED);
+    expect(curve.betToPrice(0.4, 0.6)).toBeNull();
+    expect(stageForBelief(0.4, 0.6, curve)).toBeNull();
+    expect(stageForTarget(0.4, curve, 0, 0, 0.6)).toBeNull();
+    expect(stageForTarget(0.4, curve, 5_000_000, 0, 0.6)).toBeNull();
+    expect(weightOf({ maker: 'from-the-future', b: 1e8 })).toBe(1);
+    expect(ui.depthModel).toBe(NO_DEPTH);
+  });
+
+  for (const type of ['lmsr', HYPERBOLIC_TYPE]) {
+    it(`${type}: dragging a market to a belief stages the bet that leaves the price there, with or without shares held`, () => {
+      const curve = curveOf({ maker: type, b: 700_000_000 });
+      fc.assert(
+        fc.property(
+          fc.double({ min: 0.02, max: 0.98, noNaN: true }),
+          fc.double({ min: 0.02, max: 0.98, noNaN: true }),
+          fc.constantFrom(0, 40_000_000, 300_000_000),
+          fc.constantFrom('yes', 'no'),
+          (p, q, held, side) => {
+            const stage = stageForTarget(p, curve, side === 'yes' ? held : 0, side === 'no' ? held : 0, q);
+            if (stage === null) {
+              expect(Math.abs(q - p)).toBeLessThan(0.02);
+              return;
+            }
+            expect(Math.abs(stagedPrice(p, curve, stage)! - q)).toBeLessThan(6e-3);
+            if (held === 0) expect(stage).toEqual(stageForBelief(p, q, curve));
+          },
+        ),
+        { numRuns: 200 },
+      );
+    });
+  }
 });

@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { expect } from 'vitest';
 import { accounts, ledgerEntries, markets, orders, outcomes, positions, settings, type Account } from '@/db/schema';
 import { banAccount, liftBan } from '@/server/bans';
-import { marketCollateralMicro, resolve, trade, treasuryAccount } from '@/server/engine';
+import { marketCollateralMicro, quote, resolve, trade, treasuryAccount } from '@/server/engine';
 import { voidIt } from '@/server/market-admin';
 import { checkMoney } from '@/server/money-check';
 import { sendTransfer } from '@/server/transfers';
@@ -50,7 +50,8 @@ const FIRST_MARKETS = 3;
 
 export type Side = 'yes' | 'no';
 export type Op =
-  | { kind: 'buy'; who: number; market: number; side: Side; shares: number }
+  /** `'afford'`: as many shares as the account's balance pays for, cost and fee: whatever the maker's prices are. */
+  | { kind: 'buy'; who: number; market: number; side: Side; shares: number | 'afford' }
   /** Sells part of the `pick`-th position held (or, when none is, one micro-share it does not hold). */
   | { kind: 'sell'; pick: number; percent: number }
   /** Buys the other side of the `pick`-th position held, `percent` of its size: a redeem, whole or part of it (#218). */
@@ -112,7 +113,8 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
 
 /**
  * A void that needs the treasury. The poorest trader (t3) buys 100 YES in the first market, t1 pushes the price up,
- * t3 sells at a gain and puts all of it into the second market. Voiding the first market gives every account its net
+ * t3 sells at a gain and puts all it has into the second market (as many shares as it can pay for, so that it is the
+ * same for every maker, whatever its prices). Voiding the first market gives every account its net
  * stake back, and t3 owes its gain, which it no longer holds: refused until the admin accepts a shortfall.
  */
 export const VOID_SHORTFALL: Op[] = [
@@ -120,7 +122,7 @@ export const VOID_SHORTFALL: Op[] = [
   { kind: 'buy', who: 1, market: 0, side: 'yes', shares: 300_000_000 },
   // The positions held, in order: t1's, then t3's.
   { kind: 'sell', pick: 1, percent: 100 },
-  { kind: 'buy', who: 3, market: 1, side: 'no', shares: 250_000_000 },
+  { kind: 'buy', who: 3, market: 1, side: 'no', shares: 'afford' },
   { kind: 'void', market: 0, accept: false },
   { kind: 'void', market: 0, accept: true },
 ];
@@ -397,6 +399,19 @@ export class Sim {
     }
   }
 
+  /** The most shares of `side` in `m` that `balance` pays for, with the fee, by asking the engine's quote. */
+  private async affordable(accountId: string, m: SimMarket, side: Side, balance: bigint): Promise<bigint> {
+    let lo = 0n;
+    let hi = 5_000n * 1_000_000n;
+    while (hi - lo > 1n) {
+      const mid = (lo + hi) / 2n;
+      const priced = await quote(m.id, side === 'yes' ? m.yes : m.no, mid, db, accountId);
+      if (priced.costMicro + priced.feeMicro <= balance) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
   private async stepTrade(op: Extract<Op, { kind: 'buy' | 'sell' | 'close' }>, check: boolean): Promise<string> {
     const before = await this.snapshot();
     let i: number;
@@ -428,7 +443,9 @@ export class Sim {
     const heldOther = before.values.get(posKey(otherSide(side))) ?? 0n;
     const shares =
       op.kind === 'buy'
-        ? BigInt(op.shares)
+        ? op.shares === 'afford'
+          ? await this.affordable(trader.id, m, side, before.values.get(`bal:t${i}`)!)
+          : BigInt(op.shares)
         : op.kind === 'sell'
           ? -max1(held, op.percent)
           : max1(before.values.get(pickedKey!) ?? 0n, op.percent);
