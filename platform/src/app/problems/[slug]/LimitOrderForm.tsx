@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { MarketJson, OutcomeLabel, PositionJson } from '@/components/market-types';
 import { MESSAGES } from '@/components/orders';
 import { OUTCOME } from '@/components/outcome';
@@ -83,8 +83,11 @@ export function LimitOrderForm({
   positions,
   quickAdd,
   initialLevel,
+  lines,
   onPlaced,
 }: {
+  /** The market's lines (the collateral) for under the button: the same block the Market tab shows. */
+  lines?: ReactNode;
   market: MarketJson;
   /** The trade box's Buy or Sell tab. */
   side: OrderSide;
@@ -356,6 +359,7 @@ export function LimitOrderForm({
           <SignInLink>Sign in</SignInLink>
         </Button>
       )}
+      {lines}
       <Fine className="mt-3">Amounts are in {CURRENCY}, play money.</Fine>
     </div>
   );

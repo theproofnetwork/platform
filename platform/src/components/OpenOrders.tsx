@@ -196,6 +196,7 @@ export function OrderRow({
   return (
     <li className={cn(COLUMNS, 'py-2 text-[14px]')} data-testid="open-order">
       <div className="min-w-0">
+        <span aria-hidden className="mr-1.5 inline-block size-2 bg-accent align-baseline" />
         <span className="font-medium">{o.side === 'buy' ? 'Buy' : 'Sell'}</span>{' '}
         <span className={cn('font-medium', OUTCOME[o.outcome].text)}>{o.outcome.toUpperCase()}</span>
         {naming && (

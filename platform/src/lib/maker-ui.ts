@@ -1,3 +1,4 @@
+import type { DepthInput } from '@/lib/book-depth';
 import { BOOK_UI } from '@/lib/book-ui';
 import { LMSR_UI } from '@/lib/lmsr-ui';
 import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
@@ -53,7 +54,14 @@ export interface MakerUi {
    * and sends a share count (the order is bounded by the quote the server gives for exactly that count). `0` when this
    * page cannot estimate it: the box then offers no trade.
    */
-  sharesForStake(board: readonly { sharesMicro: string }[], index: number, stakeMicro: bigint, b: number): bigint;
+  sharesForStake(
+    board: readonly { sharesMicro: string }[],
+    index: number,
+    stakeMicro: bigint,
+    b: number,
+    /** The resting orders on the book, by level (`GET /markets/{id}/book`), for a maker whose orders meet them first. */
+    resting?: DepthInput,
+  ): bigint;
   /**
    * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
    * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
