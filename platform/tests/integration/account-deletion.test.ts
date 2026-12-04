@@ -449,6 +449,8 @@ describe('the tombstone (#360)', () => {
     expect(await listed()).toMatchObject({ traders: 2 });
 
     expect((await ask(ada.cookie, 'ada')).status).toBe(200);
+    // From the moment she asks, the institution's page counts one: the days before it is made are not counted in.
+    expect((await api('GET', '/institutions/Pair%20College')).body).toMatchObject({ traders: 1 });
     await completeDueDeletions({ now: after(8) }, db);
     // The institution is not deleted: it is listed with the one left, whose board and place it still is.
     expect(await listed()).toMatchObject({ traders: 1 });

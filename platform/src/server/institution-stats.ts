@@ -48,7 +48,8 @@ export async function institutionTotals(database: Db = getDb()): Promise<Institu
   }>(sql`
     with members as (
       select a.id, a.institution, a.balance_micro as balance from ${accounts} a
-      where not a.is_house and not a.is_platform and not a.is_admin and a.institution in (${names})
+      where not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null
+        and a.institution in (${names})
     ),
     funded as (
       select account_id, sum(delta_micro) as funded from ${ledgerEntries}
