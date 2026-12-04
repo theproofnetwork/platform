@@ -209,7 +209,11 @@ const SERVER_AGENT = 'Mozilla/5.0 (X11; Linux x86_64) qedmarket/1.0';
  * fetcher doesn't know either. Sent after the image, so it never slows it; nothing when analytics is off or the
  * fetch is anyone else's. Services keep a preview a while, so it counts links shown, roughly, not views.
  */
-export function trackUnfurl(req: Request, page: 'home' | 'problem' | 'comment', path: string): void {
+export function trackUnfurl(
+  req: Request,
+  page: 'home' | 'problem' | 'comment' | 'ranking' | 'institutions' | 'institution',
+  path: string,
+): void {
   const target = unfurler(req.headers.get('user-agent'));
   const base = process.env.UMAMI_URL?.trim().replace(/\/+$/, '');
   const website = process.env.UMAMI_WEBSITE_ID?.trim();
