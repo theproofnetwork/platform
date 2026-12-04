@@ -4,22 +4,24 @@ Status: draft for discussion. Nothing here is built. It covers #219 and, as the 
 shown and the price-impact line (#386), the spread, and closing opposite positions (#218).
 Numbers marked "computed" come from closed forms checked with a small plain-node script (see the last section).
 Claims about papers and products name a source that was opened; anything else is marked "not verified".
+The first draft called this the ladder; the code calls it the book. The book is the maker's own standing offers, the
+start of a real order book; a level is one price level in it; a level boundary is a price where its cash equals the LMSR's.
 
 ## 1. Summary
 
 1. Studied, yes: the LMSR is a cost-function market maker [1][2][3][4]; liquidity-sensitive versions exist [5]; an AMM as a
-   ladder of limit orders is how Uniswap v3 describes range orders [8]; hybrids run (Manifold fills limit orders before
+   book of limit orders is how Uniswap v3 describes range orders [8]; hybrids run (Manifold fills limit orders before
    its AMM [15]; Polymarket moved from an AMM to an order book in late 2022 [13][14]).
-2. The bridge in #219 holds at the level of the maker's state: the ladder's cash equals the LMSR's at every rung boundary and
+2. The bridge in #219 holds at the level of the maker's state: the book's cash equals the LMSR's at every level boundary and
    is at least it in between, so the loss stays at most `b·ln 2` (section 3). Trade by trade the wording is false (3.3).
 3. A spread repays the subsidy only with huge turnover: `K/δ` is 20,000 of volume for `K = 100` at 0.5% (200 times `K`); a one-way
    move to 90% has a volume only 2.7 times its loss. Measure real turnover before choosing `δ` (section 5, 9).
 4. Pair redeem stays exact: 1 credit per pair, no fee, price unchanged. A fee of the form `f·min(p, 1−p)·shares` (Polymarket's
    [12]) makes "sell YES" and "buy NO and redeem" cost the same (section 6).
-5. A book loses what the code reads today: a YES price at every due date (`𝔼`, cards, sparklines), a quote by formula, and a
-   seller for a prover to buy from. Keep the ladder's tails, add a reference-price rule, switch only above a measured
+5. A real order book loses what the code reads today: a YES price at every due date (`𝔼`, cards, sparklines), a quote by formula, and a
+   seller for a prover to buy from. Keep the tails of the maker's book, add a reference-price rule, switch only above a measured
    depth (section 7).
-6. Order: #363 step 1, #218, the fee, the ladder as a pure module with the bridge as a property test, shadow mode, limit
+6. Order: #363 step 1, #218, the fee, the book as a pure module with the bridge as a property test, shadow mode, limit
    orders, a reversible fade (7.1); #363 step 2 is where the matcher belongs (section 9).
 7. Price impact (computed, `b = 144.27`): from 50%, 10 units move YES to 53.35% and 100 units to 75.00% (the hand numbers are right);
    one share moves 0.173 points. #386 breaks two assumptions: equal weights in `forecast.ts`, and no collateral column on
@@ -61,13 +63,13 @@ Claims about papers and products name a source that was opened; anything else is
   or more outcomes four natural fee axioms cannot all hold. For two outcomes (our case) they can.
 - **Withdrawing a subsidy.** In the market-scoring-rule view the cost is set by how informative the last report is [1]:
   it is spent as information is paid for, not a deposit. Nothing opened describes taking the LMSR's subsidy back in
-  steps, which is why section 3 builds it from rungs.
+  steps, which is why section 3 builds it from levels.
 
 ### 2.3 AMM and order book together
 
-- **Ladder of limit orders.** Uniswap v3: liquidity providers bound their liquidity "within an arbitrary price
+- **Book of limit orders.** Uniswap v3: liquidity providers bound their liquidity "within an arbitrary price
   range"; "positions on very small ranges act similarly to limit orders: if the range is crossed, the position flips from
-  being composed entirely of one asset, to being composed entirely of the other" [8]. A range order is a rung.
+  being composed entirely of one asset, to being composed entirely of the other" [8]. A range order is a level.
   A Manifold user asked for the same (a market on "Uniswap v3 style" liquidity, resolved NO for inactivity;
   not built as far as the page shows) [15].
 - **Double auction versus market maker.** In a simulation based on a lab experiment (Klingert and Meyer, JASSS 2018 [7]),
@@ -89,7 +91,7 @@ Claims about papers and products name a source that was opened; anything else is
 
 What went wrong, as far as the sources show: the AMM's providers lost to informed traders and to resolution
 (Polymarket, Omen) because their loss was not bounded in advance and they could only leave with the losing token.
-The LMSR ladder differs on both: the loss is bounded by `b·ln 2` before anyone trades, and unfilled rungs are plain cash.
+The LMSR book differs on both: the loss is bounded by `b·ln 2` before anyone trades, and unfilled levels are plain cash.
 Nothing opened says what the creators' funds were used for after a switch; that part is open.
 
 ## 3. The exact bridge, as a lemma
@@ -100,74 +102,74 @@ Nothing opened says what the creators' funds were used for after a switch; that 
 `b·(logit p2 − logit p1)` shares and costs `F(d2) − F(d1) = b·ln((1−p1)/(1−p2))`. A pair identity makes the NO
 side the mirror image: `C(q + t·(1,1)) = C(q) + t`, so everything depends on `d` once pairs are set aside.
 
-Take prices `p_0 < p_1 < … < p_n` (1% steps, 1% to 99%). Rung `k` has size `s_k = b·(logit p_k − logit p_{k−1})` and cost
+Take prices `p_0 < p_1 < … < p_n` (1% steps, 1% to 99%). Level `k` has size `s_k = b·(logit p_k − logit p_{k−1})` and cost
 `c_k = b·ln((1−p_{k−1})/(1−p_k))`, so its price is `a_k = c_k / s_k`, strictly between `p_{k−1}` and `p_k`. Above the start
-price the rungs are asks for YES; each filled rung turns into a bid for the same shares at the same price (and the
-rungs below the start are the mirror image). Matching is by price: the best rung first, a partial fill at the rung's
+price the levels are asks for YES; each filled level turns into a bid for the same shares at the same price (and the
+levels below the start are the mirror image). Matching is by price: the best level first, a partial fill at the level's
 price.
 
 ### 3.2 Lemma and proof
 
-**Lemma.** Under price priority: (1) the filled rungs always form a prefix (all rungs before `k` full, rung `k`
+**Lemma.** Under price priority: (1) the filled levels always form a prefix (all levels before `k` full, level `k`
 partly filled, the rest empty). (2) The maker's cash is a function `P(d)` of its net position only, the piecewise-linear
-interpolation of `F` at the knots `d_k = b·logit p_k`. (3) `P(d_k) = F(d_k)` at every knot and `P(d) ≥ F(d)` in between,
-by about `s_k²·p(1−p)/(8b)` in rung `k` at most. (4) So the maker's loss on either outcome is at most the LMSR's at the same `d`,
-hence at most `b·ln 2`; with the ladder cut at 99% it is at most `b·ln(2·0.99) = 98.55` for `K = 100`.
+interpolation of `F` at the level boundaries `d_k = b·logit p_k`. (3) `P(d_k) = F(d_k)` at every level boundary and `P(d) ≥ F(d)` in between,
+by about `s_k²·p(1−p)/(8b)` in level `k` at most. (4) So the maker's loss on either outcome is at most the LMSR's at the same `d`,
+hence at most `b·ln 2`; with the book cut at 99% it is at most `b·ln(2·0.99) = 98.55` for `K = 100`.
 
-*Proof.* (1) Each fill takes the best price, and a bid exists only for shares a rung has sold, so the filled part of a
-side is built up and taken apart from the boundary outward. (2) Each rung has a constant price, so cash is additive over
-rungs and does not depend on the order of the fills. (3) `F` is convex (`F'' = p(1−p)/b > 0`) and `P` is its chord
-through the knots, which lies on or above it. (4) The maker's payout depends only on `d`, as in the LMSR; its cash is at
+*Proof.* (1) Each fill takes the best price, and a bid exists only for shares a level has sold, so the filled part of a
+side is built up and taken apart from the boundary outward. (2) Each level has a constant price, so cash is additive over
+levels and does not depend on the order of the fills. (3) `F` is convex (`F'' = p(1−p)/b > 0`) and `P` is its chord
+through the level boundaries, which lies on or above it. (4) The maker's payout depends only on `d`, as in the LMSR; its cash is at
 least the LMSR's. ∎
 
-Computed checks (`b = 144.27`, 1% rungs, 2,000 random sequences of 40 moves of the net position `d`; the ladder is modelled
+Computed checks (`b = 144.27`, 1% levels, 2,000 random sequences of 40 moves of the net position `d`; the book is modelled
 by its state function `P(d)`, which the proof justifies; a fill-by-fill simulation is step 5 of section 9): 0 cases with
-the ladder's cash below the LMSR's; the gap was at most 0.126 credits; at six knots checked it was zero (to 1e-9); the worst
-loss seen was 98.548 against a bound of 100. The middle rung (50–51%) has 5.77 shares and costs 2.91; the
-widest gap per rung is 0.126 at the ends (1–2% and 98–99%), 0.007 in the middle. With 0.5% rungs the worst gap halves
-to 0.063; with 2% rungs it doubles to 0.256 (computed).
+the book's cash below the LMSR's; the gap was at most 0.126 credits; at six level boundaries checked it was zero (to 1e-9); the worst
+loss seen was 98.548 against a bound of 100. The middle level (50–51%) has 5.77 shares and costs 2.91; the
+widest gap per level is 0.126 at the ends (1–2% and 98–99%), 0.007 in the middle. With 0.5% levels the worst gap halves
+to 0.063; with 2% levels it doubles to 0.256 (computed).
 
 ### 3.3 What is not true: the literal wording in #219
 
-"Inside a rung the buyer pays the rung's average, which is never less than the curve" holds for a buy that starts
-at a rung's lower boundary, not for every buy. Counterexample, rung 50–51%, `b = 144.27`: 5.7715 shares, cost 2.9146, price
+"Inside a level the buyer pays the level's average, which is never less than the curve" holds for a buy that starts
+at a level's lower boundary, not for every buy. Counterexample, level 50–51%, `b = 144.27`: 5.7715 shares, cost 2.9146, price
 50.500%. An earlier buyer takes the first 90%: pays 2.6232, the curve would charge 2.6206 (0.0026 more). A second buyer
-takes the last 10% of the rung: pays 0.2915, the curve would charge 0.2941 (0.0026 less). The maker's total is the
+takes the last 10% of the level: pays 0.2915, the curve would charge 0.2941 (0.0026 less). The maker's total is the
 same either way and equals the chord, so the maker is never worse off; the first buyer pays for the second. The
-rounding of rungs to integer micro-units goes in the maker's favour (ask cash rounded up, bid cash rounded down per
+rounding of levels to integer micro-units goes in the maker's favour (ask cash rounded up, bid cash rounded down per
 fill, as `costToMicro` does), so splitting a buy can only cost up to one micro-unit more per piece.
 
-### 3.4 Escrow and withdrawing rungs
+### 3.4 Escrow and withdrawing levels
 
-- **Reserve.** The ladder's reserve is what it can still lose: the loss its present position already carries
-  (`b·ln(2p)` for the outcome that would hurt) plus, for each remaining rung, `s_k·(1 − a_k)` on asks and `s_k·a_k` on
+- **Reserve.** The book's reserve is what it can still lose: the loss its present position already carries
+  (`b·ln(2p)` for the outcome that would hurt) plus, for each remaining level, `s_k·(1 − a_k)` on asks and `s_k·a_k` on
   bids. The asks from price `p` up to 99% add up to `b·ln(0.99/p)` (computed: 98.55 from 50%, 30.74 from 80%, 13.75
   from 90%, 5.95 from 95%, for `K = 100`). It is the same number as the cash a fully collateralised order book would escrow for those
   asks (Augur's "value at risk" [10]).
 - **One reserve for both sides.** Asks above the price and bids below it cannot both lose at once, because filling one
-  side first needs the other to be unwound. A ladder must therefore be one object with one reserve of at most
+  side first needs the other to be unwound. A book must therefore be one object with one reserve of at most
   `b·ln 2`, not 98 independent orders, which would escrow about twice that.
-- **Withdrawing an unfilled rung** can only lower the worst case: it removes a future sale, and the loss difference
-  to the LMSR at the same traded volume is `−Σ s_k(1−a_k)` over the removed rungs. The creator would get back
+- **Withdrawing an unfilled level** can only lower the worst case: it removes a future sale, and the loss difference
+  to the LMSR at the same traded volume is `−Σ s_k(1−a_k)` over the removed levels. The creator would get back
   the difference between the old reserve and the new one; 7.1 does not pay it out early, so a fade-in needs no new money.
   Matched shares are real shares and stay where they are.
-- **Withdrawing a bid** (a filled rung's buy-back) keeps the short position and frees no cash; it only takes away
+- **Withdrawing a bid** (a filled level's buy-back) keeps the short position and frees no cash; it only takes away
   an exit for sellers. Treat bids as not withdrawable except together with the ask side.
-- **The cliff.** Withdrawing all rungs at once leaves a market with a price only if real orders exist. Section 7 gives
+- **The cliff.** Withdrawing all levels at once leaves a market with a price only if real orders exist. Section 7 gives
   the rules to avoid that.
 
 ## 4. What changes in the invariants and the lock order
 
-| Rule | Today | With a ladder and limit orders |
+| Rule | Today | With a book and limit orders |
 | --- | --- | --- |
-| 2: integer micro-units | One float evaluation per trade, rounded once at the boundary | The ladder's rungs are computed once when the market opens and stored as integers (size, cost, filled). A fill is integer arithmetic on stored rows: the float disappears from the trade path. Rounding stays in the maker's favour. |
-| 3: the house is an account; balances + `C(q)` conserved | Maker balance = `C(q)` up to rounding | `balances + escrow of resting orders + ladder cash + fee pot` conserved; the maker account holds the last three. A trader's resting buy escrows price × size, a resting sell locks shares (no naked shorts stays). #363's model must list "resting orders" and "fee pot" as stores. |
-| 4: `b` never changes | `b` stored on the market | `b` is baked into the stored rungs; a filled rung never changes. An unfilled rung may be withdrawn, never re-priced. Adding liquidity later is the creator posting new rungs as ordinary limit orders. |
-| 11: fixed supply; every payout covered by tokens locked in its market | Payout ≤ `C(q)` | Payout of a YES win is `d` (what the ladder sold net), covered by ladder cash plus reserve. The text "fees go back to the treasury" needs one added sentence: a market's fees first repay its creator's realised loss (section 5). |
+| 2: integer micro-units | One float evaluation per trade, rounded once at the boundary | The book's levels are computed once when the market opens and stored as integers (size, cost, filled). A fill is integer arithmetic on stored rows: the float disappears from the trade path. Rounding stays in the maker's favour. |
+| 3: the house is an account; balances + `C(q)` conserved | Maker balance = `C(q)` up to rounding | `balances + escrow of resting orders + book cash + fee pot` conserved; the maker account holds the last three. A trader's resting buy escrows price × size, a resting sell locks shares (no naked shorts stays). #363's model must list "resting orders" and "fee pot" as stores. |
+| 4: `b` never changes | `b` stored on the market | `b` is baked into the stored levels; a filled level never changes. An unfilled level may be withdrawn, never re-priced. Adding liquidity later is the creator posting new levels as ordinary limit orders. |
+| 11: fixed supply; every payout covered by tokens locked in its market | Payout ≤ `C(q)` | Payout of a YES win is `d` (what the book sold net), covered by book cash plus reserve. The text "fees go back to the treasury" needs one added sentence: a market's fees first repay its creator's realised loss (section 5). |
 
 **Lock order.** Today: `lockMarket`, then `lockAccounts([trader, maker])` in id order, then the position row; resolve and
 void take the market, the positions in account order, then the accounts. A book keeps this. Every change of the book
-(place, cancel, match, withdraw a rung, resolve, void) takes `lockMarket` first, which already makes one writer per market. The
+(place, cancel, match, withdraw a level, resolve, void) takes `lockMarket` first, which already makes one writer per market. The
 orders it will match are read under that lock; then `lockAccounts` takes the taker, every account whose order
 matched, the maker and (where used) the treasury, in id order, before anything is credited; then the position rows,
 ordered by (account, outcome). A sweep is capped at a fixed number of fills per order so the account set stays small.
@@ -247,11 +249,11 @@ or on payouts (Augur), never as a price on the pair. The three that opened diffe
   closing sale's notional, is `δ·min(a, 1−a)/a` for anyone who can pick the cheap route: small near the extremes. With form (B) the two routes
   cost the same to the micro-unit (computed: both 0.04905 on the same trade at `f = 1%`). Keep the maker whole by the rule:
   redeem exact and fee-free, fee only on the trade's own cash leg, and never a redeem that pays more than 1 or less than 1.
-- **(c) With a ladder.** A redeem must update: the account's two position rows (both −t, taken from shares not locked by
+- **(c) With a book.** A redeem must update: the account's two position rows (both −t, taken from shares not locked by
   its resting orders), `outcomes.shares_micro` (both −t), a `redeem` ledger pair (maker −t, account +t). It must not
-  touch: the rungs' fill state (it depends on `d`, which is unchanged), the ladder's reserve (also depends on `d`),
+  touch: the levels' fill state (it depends on `d`, which is unchanged), the book's reserve (also depends on `d`),
   resting orders and escrow, the fee pot. Open interest (shares of one side minus `d`) falls by `t`. Test: property test
-  that a redeem leaves `d`, every rung, every resting order and the total of balances + escrow + cash + pot unchanged.
+  that a redeem leaves `d`, every level, every resting order and the total of balances + escrow + cash + pot unchanged.
 - **Rule for #218, one sentence.** When a fill leaves an account holding free YES and NO, redeem `min(YES, NO)` pairs in
   the same transaction at exactly 1 credit per pair, with no fee and no effect on the price, `d` or any resting order,
   and charge the fee only on the cash leg of the trade itself.
@@ -269,11 +271,11 @@ independent of price).
 | A YES price at every due date | Always defined, strictly inside (0,1) | No bid or no ask: no mid; wide spread: mid is noise; neighbouring dates cross more often, and `𝔼` moves with the noise | Polymarket shows the mid, the last trade when the spread is over $0.10, and 0.5 for a book that never traded [13] | A reference-price rule stored in `price_after` and `headline` (mid if spread ≤ cutoff, else last trade, else last known, with a stale flag); weights in the isotonic fit by depth, not equal |
 | Cards, sparklines, day change | Price after every fill | Fills happen at the book's price; gaps in time | as above | Keep writing `price_after` for every fill from the reference rule, so history code does not change |
 | Mark and sale value | `markMicro` from the price; `saleValueMicro` from the curve | A sale value can fall to a fraction of the mark, or 0 with no bids | not opened | Invariant 6 already separates them; compute the sale value by walking the bids |
-| Instant fill at any size, quote by formula | Any size, cost by closed form, agents can compute it | Partial fills; cost is a walk of the book, not a formula | Polymarket: market orders are limit orders priced to fill, unfilled amount cancelled [13] | Keep `quote` and `maxCostMicro`; return the filled shares; keep the ladder behind real orders as the deep side |
-| A subsidy that pays the first informed trader, including a prover | Up to `b·KL(π‖p)`: 53 units for a 90% belief from 50% at `K = 100` | With no seller at a sane price a prover cannot buy; the reward ("buy YES, then submit" on the About page) disappears | not applicable | Do not withdraw ask rungs below the believed price until real sellers exist; this is a product decision (question 3) |
-| Bounded loss | `b·ln 2` | Real orders are fully escrowed, so no new loss | Augur escrows the value at risk [10] | One reserve for the ladder (3.4) |
+| Instant fill at any size, quote by formula | Any size, cost by closed form, agents can compute it | Partial fills; cost is a walk of the book, not a formula | Polymarket: market orders are limit orders priced to fill, unfilled amount cancelled [13] | Keep `quote` and `maxCostMicro`; return the filled shares; keep the maker's book behind real orders as the deep side |
+| A subsidy that pays the first informed trader, including a prover | Up to `b·KL(π‖p)`: 53 units for a 90% belief from 50% at `K = 100` | With no seller at a sane price a prover cannot buy; the reward ("buy YES, then submit" on the About page) disappears | not applicable | Do not withdraw ask levels below the believed price until real sellers exist; this is a product decision (question 3) |
+| Bounded loss | `b·ln 2` | Real orders are fully escrowed, so no new loss | Augur escrows the value at risk [10] | One reserve for the book (3.4) |
 | No arbitrage / complete-set identity | `p_yes + p_no = 1` exactly | YES and NO books can disagree | Polymarket matches complementary orders into one book via mint and merge [12] | One YES book, NO derived from it; pair redeem exact (section 6) |
-| Path independence | Cost depends on the end state | Price depends on who came first | Expected for any book | Keep the ladder part path independent (3.2); per-fill proportional fees only |
+| Path independence | Cost depends on the end state | Price depends on who came first | Expected for any book | Keep the book part path independent (3.2); per-fill proportional fees only |
 
 **Mitigations to weigh.**
 - *Keep the tails, withdraw the middle first.* Asks from 90% up and bids to 10% need a reserve of 13.75 (computed) on a flat
@@ -282,12 +284,12 @@ independent of price).
   reference rule falls back to the last trade. The tails are a safety net, not price discovery.
 - *Reference price rule,* as in the table: mid when the spread is at most a cutoff (Polymarket uses $0.10), last
   trade otherwise, never an empty value.
-- *Per-market switching only above a measured depth:* a rung may be withdrawn only when real resting size within one
-  tick of it is at least the rung's size on both sides, for a stretch of time (hysteresis so it does not flip), and the
-  tails never. Real orders can sit inside the ladder's spread, so they win by price priority without any switch; the
-  ladder is only hit by what they cannot fill.
+- *Per-market switching only above a measured depth:* a level may be withdrawn only when real resting size within one
+  tick of it is at least the level's size on both sides, for a stretch of time (hysteresis so it does not flip), and the
+  tails never. Real orders can sit inside the spread of the maker's book, so they win by price priority without any switch; the
+  maker's book is only hit by what they cannot fill.
 
-### 7.1 Fading the ladder out and in, and back (reversible)
+### 7.1 Fading the book out and in, and back (reversible)
 
 The collateral buys a target depth `b* = K / ln 2` (chosen at creation, #386). Real resting orders count toward it; the
 maker supplies only the rest. All numbers below are computed for `K = 100`, `b = 144.27`, with a plain-node script.
@@ -297,10 +299,10 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   above `b*`: real depth costs the creator nothing and the subsidy grows with `b_maker` (water-filling).
 - **Depths add.** The inf-convolution of LMSRs with `b1` and `b2` is the LMSR with `b1 + b2` (checked on 2,000 random
   positions, largest difference 1e-5). A fade changes one number; it is not a new curve.
-- **Out.** Withdraw the unfilled rungs in the band; filled rungs keep their bids (3.4). The price stays continuous. The
+- **Out.** Withdraw the unfilled levels in the band; filled levels keep their bids (3.4). The price stays continuous. The
   collateral stays locked until resolve: no refund on withdrawal, so a later fade-in needs no new money (this replaces
   the early refund in 3.4 and the first draft of step 10).
-- **In, at the old state.** If real orders moved the price while the maker was out, the stale rungs are taken by
+- **In, at the old state.** If real orders moved the price while the maker was out, the stale levels are taken by
   arbitrageurs until the maker's price meets the book's. The cost is `b·KL(p_book ‖ p_maker)`, the same formula as an
   informed trader's reward (7): book at 60 / 70 / 80 / 90% against a maker at 50% costs 2.9 / 11.9 / 27.8 / 53.1.
 - **In, by re-anchoring.** A fresh layer at the reference price `p` with unspent reserve `R` has depth
@@ -309,15 +311,15 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   1.20 / 0.82 / 0.26 times at 60 / 70 / 80 / 90 / 95 / 99%. After a long one-way move `R` is small (15.2 at 90% for a
   maker that took the whole move): a fresh layer then has about 5% of the depth, and re-entering at the old state is
   much cheaper. Which of the two to use is a threshold on `b·KL` against `R` (open: the value).
-- **Budget.** At all times: the worst-case exposure of everything the maker holds plus the reserve of the rungs it
+- **Budget.** At all times: the worst-case exposure of everything the maker holds plus the reserve of the levels it
   has posted is at most `K`. Each re-anchor is sized from `R = K − exposure`, so the bound is by construction.
 - **Timing.** Fade out only on depth that has rested for a time `T` (a resting order can be cancelled, so only its
   persistence counts) and only on escrowed orders; fade in at once when real depth drops. With a switching cost
   `b·KL`, a band between the two thresholds is the usual optimal shape (not proved here).
 - **The maker cannot run out of liquidity by trading.** At resolve it keeps exactly `b·ln(1/p_w)`, `p_w` the final price
   of the winner: 100 / 41.5 / 15.2 / 1.45 / 0.14 at 50 / 75 / 90 / 99 / 99.9%, zero only in the limit. Its depth is `b`,
-  fixed; it quotes any size both ways, and its cash `C(q)` covers buying back every share it sold (in the ladder every
-  filled rung is a bid). The fee pot is no help here: at the measured median volume it holds about 0.02.
+  fixed; it quotes any size both ways, and its cash `C(q)` covers buying back every share it sold (in the book every
+  filled level is a bid). The fee pot is no help here: at the measured median volume it holds about 0.02.
 
 ## 8. Options for the way from the LMSR to an order book
 
@@ -325,7 +327,7 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
 | --- | --- | --- | --- |
 | A. Stay on the LMSR; add a fee and a creator-chosen `K` | Fee columns, pot, refund rule, #218; #386 | A fee repays little without churn (section 5); a large `K` risks the creator's credits | 3 and 4 hold (the pot is a separate store); 11 needs one sentence |
 | B. Liquidity-sensitive LMSR (`b` grows with volume [5]) | New cost function and proofs | Breaks 4 and `p_yes + p_no = 1`; prices can sum above 1; new theory for a small market | 4 changes by design |
-| C. Ladder, then limit orders, then withdrawal (this spec) | Sections 3, 4; the steps in 9 | A price hole after withdrawal; matcher complexity; more accounts locked per order | 2, 3, 4 restated (section 4); 11 with the fee sentence |
+| C. Book, then limit orders, then withdrawal (this spec) | Sections 3, 4; the steps in 9 | A price hole after withdrawal; matcher complexity; more accounts locked per order | 2, 3, 4 restated (section 4); 11 with the fee sentence |
 | D. Replace the maker by a book and outside market makers | Market makers and rewards [14] | Empty books; no prover reward; our players are few | Escrow only; no bounded subsidy at all |
 | E. A fixed-product AMM (Omen, old Polymarket, Manifold) | New curve | Providers' loss not bounded in advance, they leave with the losing token [11][14] | Not compatible with 3 and 4 as written |
 
@@ -349,27 +351,28 @@ Each step can be an issue; the test is the first thing written.
 4. **The fee.** `orders.fee_micro`, the pot in the maker account, the resolution refund, the void change.
    Tests: `F-219-fee-repays-loss-first`; total of balances unchanged; a round trip loses `δ·V`; splitting an order
    changes nothing (integer rounding aside); both ways of closing cost the same with form (B).
-5. **`ladder.ts`, a pure module, plus the bridge as a property test.** On random trade sequences: cash equals the LMSR's at
-   every knot, is at least it between, the reserve equals the brute-force worst case, the loss never exceeds `b·ln 2`,
-   rounding is in the maker's favour, a round trip never profits, withdrawing an unfilled rung never raises the worst
+5. **`book.ts`, a pure module, plus the bridge as a property test.** On random trade sequences: cash equals the LMSR's at
+   every level boundary, is at least it between, the reserve equals the brute-force worst case, the loss never exceeds `b·ln 2`,
+   rounding is in the maker's favour, a round trip never profits, withdrawing an unfilled level never raises the worst
    case. No database, no engine change.
-6. **Shadow mode.** For every real LMSR fill, also compute what the ladder would have charged and log both. Test: the
-   ladder's cash is at least the LMSR's after each fill. No money moves.
-7. **The ladder as the maker of a new market behind a flag** (`markets.mechanism`). Rungs stored as integers. Test: a
-   twin market run with the same orders has the same balances at every knot.
+6. **Shadow mode.** For every real LMSR fill, also compute what the book would have charged and log both. Test: the
+   book's cash is at least the LMSR's after each fill. No money moves.
+7. **The book as the maker of a new market behind a flag** (the existing `markets.maker` value `'book'` of the maker
+   interface #410, not a new `markets.mechanism` column). Levels stored as integers. Test: a
+   twin market run with the same orders has the same balances at every level boundary.
 8. **Limit orders:** a resting-orders table, escrow, price-time matching, cancel, the lock order of section 4, and a cap
    on fills per order. Tests: random sequences conserve the money model; the book is never crossed; with no user
    orders it equals step 7. Ideally after #363 step 2.
 9. **Reference price and the history columns** (7), `forecast.ts` weights by depth.
 10. **The reversible fade (7.1), last, and only once the book shows resting depth** (measure after 8 and 9): the band rule,
-    unfilled rungs only, no early refund, re-entry at the old state or by re-anchoring, tails stay. Tests: exposure plus
+    unfilled levels only, no early refund, re-entry at the old state or by re-anchoring, tails stay. Tests: exposure plus
     posted reserve is at most `K` over random sequences with fades; depths add; the `b·KL` cost of a stale re-entry
     against brute force; a re-anchored layer's worst loss equals `R`; a faded market still resolves and voids with
     balances conserved.
 11. **#363 step 2: one writer per market** (a Durable Object per market is the natural home of the matcher, since
     `lockMarket` already means one writer per market). Not a blocker for 1 to 7; it should come before step 8 gets busy.
 
-Order of dependencies: #363-1 → (#218, fee) → ladder (5–7) → limit orders (8) → reference price (9) → reversible fade (10);
+Order of dependencies: #363-1 → (#218, fee) → book (5–7) → limit orders (8) → reference price (9) → reversible fade (10);
 #363-2 helps from 8 on. #218 comes before the fee because with a spread, closing a pair by selling both sides pays it
 twice (`δ·Δ` for a pair worth exactly `Δ`), and a book needs the redeem.
 
@@ -429,13 +432,13 @@ The hand numbers in #219 (10 units to about 53%, 100 units to 75%) are confirmed
 
 1. Is the subsidy permanent (the reason for the LMSR) or a bootstrap? Suggested: bootstrap, with the tails kept.
 2. Fee form and size. Suggested: form (B), `f = 0.5%` to start, after the turnover query; treat it as a partial refund.
-3. May real sellers replace the ladder's asks, given the prover's reward? Suggested: only when real ask size within a
-   tick covers the rung, and the tails stay.
+3. May real sellers replace the book's asks, given the prover's reward? Suggested: only when real ask size within a
+   tick covers the level, and the tails stay.
 4. Do fees repay the creator first, as #219 says? Suggested: yes, up to the realised loss; amend invariant 11's wording.
 5. Fees on real-against-real fills? Suggested: yes, paid by the taker, so a wash between two own accounts costs money.
 6. Cancel while paused? Suggested: allowed.
 7. Maximum collateral. Suggested: 500, a log slider, the risk line.
-8. Negation markets (#196): a pair of markets on a statement and its negation could share one ladder and one reserve.
+8. Negation markets (#196): a pair of markets on a statement and its negation could share one book and one reserve.
    Left out here; to decide before step 7.
 9. Is a spec like this in this public repository right, given the rule that planning notes go to the private notes repo?
    It has no security finding in it; the place is the owner's call.
@@ -465,5 +468,5 @@ Pennock's dynamic pari-mutuel market (a no-loss alternative) was not looked at.
 
 Numbers: closed forms from `platform/src/lib/lmsr.ts`, evaluated by a plain-node script (not committed) that transcribes
 `cost`, `prices` and `sharesForCost`, checks `sharesForCost` against the cost function, the closed form `1 − (1−p)e^{−S/b}`, the
-ladder lemma over 2,000 random sequences, the reserve formula against a sum over rungs, and the two closing routes. Step 5
-of section 9 turns the ladder checks into a test in the repository.
+book lemma over 2,000 random sequences, the reserve formula against a sum over levels, and the two closing routes. Step 5
+of section 9 turns the book checks into a test in the repository.
