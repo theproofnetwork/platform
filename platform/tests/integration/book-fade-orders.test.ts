@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { markets } from '@/db/schema';
+import { bookFadeEvents, markets } from '@/db/schema';
 import { makerState, setMarketFade } from '@/server/book-fade';
 import { cancelLimitOrder, placeLimitOrder } from '@/server/limit-orders';
 import { checkMoney } from '@/server/money-check';
@@ -48,11 +48,27 @@ describe('the fade follows the resting orders (issue #219)', () => {
     expect((await state()).state).toBe('faded');
     expect((await checkMoney(db)).problems).toEqual([]);
 
+    const kinds = async () =>
+      (
+        await db
+          .select()
+          .from(bookFadeEvents)
+          .where(eq(bookFadeEvents.marketId, m.marketId))
+          .orderBy(bookFadeEvents.seq)
+      ).map((e) => e.kind);
+    expect(await kinds()).toEqual(['out']);
+
+    // The first cancel leaves one side of the book real. The reference price is the mid of the whole book, so it moves off
+    // the maker's price (50%) although nobody traded; the faded levels would then be stale, and giving them back at the old
+    // state costs b·KL(book ‖ maker) > 0, more than the default rule allows (staleCostMaxPct 0). So the maker re-anchors:
+    // a new layer at the reference price, and the stale levels retire. That is the rule working, not a leak.
     await cancelLimitOrder(maker.id, bid.order.id, db);
+    expect(await kinds()).toEqual(['out', 'reanchor', 'retire']);
+    expect((await state()).state).toBe('layered');
+    // The second cancel finds nothing more to bring back: the retired levels are gone, the new layer is whole.
     await cancelLimitOrder(maker.id, ask.order.id, db);
-    // Nothing real is left, so no level stays taken back: they came back, or, where coming back at the old state would have
-    // cost more than the rule allows (the real depth was one-sided and moved the reference), the maker re-anchored.
-    expect(['whole', 'layered']).toContain((await state()).state);
+    expect(await kinds()).toEqual(['out', 'reanchor', 'retire']);
+    expect((await state()).state).toBe('layered');
     expect((await checkMoney(db)).problems).toEqual([]);
   });
 });

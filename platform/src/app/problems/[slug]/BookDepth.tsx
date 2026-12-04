@@ -1,32 +1,34 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Button, cn, Fine, Panel } from '@/components/ui';
+import { cn, SectionHeading } from '@/components/ui';
+import type { OutcomeLabel } from '@/components/market-types';
 import {
-  barParts,
+  cumulative,
+  cumulativeBar,
   depthRows,
   groupRows,
   levelRangeLabel,
+  mirrorDepth,
   nearest,
-  rowTotal,
-  widest,
-  type DepthRow,
-  type DepthRows,
+  spreadPct,
+  type CumulativeRow,
 } from '@/lib/book-depth';
 import { fetchBook, makerInfo, type BookView, type MakerStateJson } from '@/lib/book-view';
 import type { MakerStateInfo } from '@/lib/maker-state';
 import { pct, shares } from '@/lib/format';
+import { listen, say, ticketOutcome } from '@/lib/ticket-link';
 import { MakerState } from './MakerState';
 
-/** Levels shown on each side of the price until the whole book is asked for. */
+/** Levels shown on each side of the price until more are asked for. */
 const NEAR = 5;
 /** The whole book is summed in bands this wide, in percentage points, so that it is about ten rows a side. */
 const BAND = 10;
 
 /**
- * The depth of a market with a book (issue #219), read from `GET /markets/{id}/book` and read again with the page's own
- * refresh: `tick` is whatever changes when the page reads the market again. Nothing is drawn for a market that has
- * no book.
+ * The order book of a market with a book (issue #219), read from `GET /markets/{id}/book` and read again with the
+ * page's own refresh: `tick` is whatever changes when the page reads the market again. Nothing is drawn for a market
+ * that has no book. It follows the outcome the trade ticket is on, and a click on a price goes to the ticket.
  */
 export function BookDepth({
   market,
@@ -37,6 +39,14 @@ export function BookDepth({
 }) {
   const [view, setView] = useState<BookView | null>(null);
   const [failed, setFailed] = useState(false);
+  const [outcome, setOutcome] = useState<OutcomeLabel>(() => ticketOutcome(market.id));
+
+  useEffect(() => {
+    setOutcome(ticketOutcome(market.id));
+    return listen(market.id, (m) => {
+      if (m.kind === 'outcome') setOutcome(m.outcome);
+    });
+  }, [market.id]);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -59,133 +69,184 @@ export function BookDepth({
       failed={failed}
       maker={makerInfo(market.makerState)}
       price={market.outcomes.find((o) => o.label === 'yes')?.price}
+      outcome={outcome}
+      onOutcome={setOutcome}
+      onPick={(side, level) => say({ kind: 'pick', marketId: market.id, outcome, side, level })}
     />
   );
 }
 
 /**
- * What is offered at each level, the maker's apart from other people's and the viewer's own, with the YES price
- * between what buyers can take and what sellers can sell into. A list of bars, one level a row, which holds at 360 px:
- * the nearest levels first and the whole book in bands of ten points on request. Read only and anonymous (only sums by
- * level, and "yours" for the viewer's own orders). Apart from the fetch so that every state can be drawn from data.
+ * A standard order book: asks above in red, one line for the spread and the last price, bids below in green; columns
+ * Price, Shares and Total (what is offered from the price out to that row). The bar behind a row is that total against
+ * the largest; its lighter part is the market maker's. A dot marks a level where the viewer has an order. Yes and No
+ * show the same book, the No side mirrored (price 100 - p, asks and bids swapped). Read only and anonymous: only sums
+ * by level, and "yours" for the viewer's own orders. Apart from the fetch so that every state can be drawn from data.
  */
 export function BookDepthView({
   view,
   failed,
   maker,
   price,
+  outcome = 'yes',
+  onOutcome,
+  onPick,
 }: {
   view: BookView | null;
   failed: boolean;
   maker: MakerStateInfo;
+  /** The YES price now, 0 to 1. */
   price?: number;
+  outcome?: OutcomeLabel;
+  onOutcome?: (outcome: OutcomeLabel) => void;
+  /** A click on a row's price: the side of the order that meets it, and the level in the shown outcome's price. */
+  onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
   const [whole, setWhole] = useState(false);
-  const rows = useMemo(() => (view ? depthRows(view.depth) : null), [view]);
-  const shown: DepthRows | null = rows && (whole ? groupRows(rows, BAND) : nearest(rows, NEAR));
-  const more = rows ? rows.asks.length > NEAR || rows.bids.length > NEAR : false;
-  const max = shown ? widest(shown) : 0n;
+  const { asks, bids, more, spread } = useMemo(() => {
+    const all = view ? depthRows(outcome === 'yes' ? view.depth : mirrorDepth(view.depth)) : { asks: [], bids: [] };
+    const drawn = whole ? groupRows(all, BAND) : nearest(all, NEAR);
+    return {
+      asks: cumulative(drawn.asks),
+      bids: cumulative(drawn.bids),
+      more: all.asks.length > NEAR || all.bids.length > NEAR,
+      spread: spreadPct(all),
+    };
+  }, [view, outcome, whole]);
+  const max = [...asks, ...bids].reduce((m, r) => (r.totalMicro > m ? r.totalMicro : m), 0n);
+  const last = price === undefined ? null : outcome === 'yes' ? price : 1 - price;
 
   return (
-    <Panel title="Book" aria-label="The book" className="mt-8">
-      {view && <MakerState state={maker} />}
-      {failed && !view && <p className="text-muted">The book could not be read. It tries again.</p>}
-      {!view && !failed && <p className="text-muted">Reading the book…</p>}
-      {shown && (
-        <>
-          <Side title="YES for sale" rows={[...shown.asks].reverse()} max={max} />
-          <div
-            className="my-1 flex items-baseline justify-between border-y border-rule bg-highlight px-2 py-1 font-semibold tabular-nums"
-            aria-label="The YES price now"
-          >
-            <span>YES now</span>
-            <span>{price === undefined ? '' : pct(price, true)}</span>
-          </div>
-          <Side title="YES wanted" rows={shown.bids} max={max} />
-          {shown.asks.length === 0 && shown.bids.length === 0 && (
-            <p className="mt-2 text-muted italic">Nothing is offered right now.</p>
-          )}
-          <Legend />
-          {more && (
-            <Button
-              variant="subtle"
-              size="md"
-              className="mt-2 w-full max-sm:min-h-11"
-              aria-pressed={whole}
-              onClick={() => setWhole((v) => !v)}
+    <section className="mt-8" aria-label="The book">
+      <div className="flex items-center justify-between gap-3">
+        <SectionHeading>Book</SectionHeading>
+        <div className="inline-flex border border-rule text-xs" role="group" aria-label="Show the book as">
+          {(['yes', 'no'] as const).map((o) => (
+            <button
+              key={o}
+              type="button"
+              aria-pressed={outcome === o}
+              onClick={() => onOutcome?.(o)}
+              className={cn(
+                'min-h-7 px-3 max-sm:min-h-9',
+                outcome === o ? 'bg-ink text-bg' : 'text-muted hover:text-ink',
+              )}
             >
-              {whole ? 'Show only the nearest levels' : 'Show the whole book'}
-            </Button>
-          )}
-        </>
-      )}
-    </Panel>
-  );
-}
-
-/** One side of the book: a title and its rows, in the order given. */
-function Side({ title, rows, max }: { title: string; rows: DepthRow[]; max: bigint }) {
-  return (
-    <section aria-label={title}>
-      <h4 className="mt-2 mb-0.5 text-[13px] text-muted">{title}</h4>
-      {rows.length === 0 ? (
-        <p className="py-1 text-[13px] text-faint italic">Nothing offered.</p>
-      ) : (
-        <ul className="m-0 list-none p-0">
-          {rows.map((row) => (
-            <Row key={row.key} row={row} max={max} />
+              {o === 'yes' ? 'Yes' : 'No'}
+            </button>
           ))}
-        </ul>
+        </div>
+      </div>
+      {view && <MakerState state={maker} className="mt-1" />}
+      {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
+      {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
+      {view && (
+        <div
+          className="mt-2 max-w-md text-xs tabular-nums"
+          role="table"
+          aria-label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+        >
+          <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
+            <span role="columnheader">Price</span>
+            <span role="columnheader" className="text-right">
+              Shares
+            </span>
+            <span role="columnheader" className="text-right">
+              Total
+            </span>
+          </div>
+          {[...asks].reverse().map((r) => (
+            <Row key={r.row.key} r={r} max={max} tone="ask" outcome={outcome} onPick={onPick} />
+          ))}
+          <div
+            role="row"
+            aria-label="Spread and last price"
+            className="flex h-[22px] items-center justify-between border-y border-rule bg-highlight px-2 text-muted"
+          >
+            <span>Spread {spread === null ? '–' : `${spread.toFixed(1)}%`}</span>
+            <span>Last {last === null ? '–' : pct(last, true)}</span>
+          </div>
+          {bids.map((r) => (
+            <Row key={r.row.key} r={r} max={max} tone="bid" outcome={outcome} onPick={onPick} />
+          ))}
+          {asks.length === 0 && bids.length === 0 && (
+            <p className="px-2 py-2 text-muted italic">Nothing is offered right now.</p>
+          )}
+        </div>
+      )}
+      {view && (
+        <p className="mt-1 px-2 text-[11px] text-faint">
+          Lighter part of a bar: the market maker. A dot: your own order.
+        </p>
+      )}
+      {view && more && (
+        <button
+          type="button"
+          aria-pressed={whole}
+          onClick={() => setWhole((v) => !v)}
+          className="mt-0.5 px-2 py-1 text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:min-h-9"
+        >
+          {whole ? 'Show less' : 'Show more'}
+        </button>
       )}
     </section>
   );
 }
 
-/** What a row says to a screen reader: its levels and who offers how much. */
-function describe(row: DepthRow): string {
-  const parts = [
-    row.makerTakenMicro + row.makerOpenMicro > 0n && `the maker ${shares(row.makerTakenMicro + row.makerOpenMicro, 1)}`,
-    row.othersMicro > 0n && `others ${shares(row.othersMicro, 1)}`,
-    row.yoursMicro > 0n && `yours ${shares(row.yoursMicro, 1)}`,
-  ].filter(Boolean);
-  const taken = row.makerTakenMicro > 0n ? ', the maker has traded here' : '';
-  return `${levelRangeLabel(row.from, row.to)}: ${parts.join(', ')} shares${taken}`;
-}
-
-function Row({ row, max }: { row: DepthRow; max: bigint }) {
-  const bar = barParts(row, max);
-  const part = (width: number, className: string) =>
-    width > 0 ? <span className={cn('h-full', className)} style={{ width: `${width}%` }} /> : null;
+function Row({
+  r,
+  max,
+  tone,
+  outcome,
+  onPick,
+}: {
+  r: CumulativeRow;
+  max: bigint;
+  tone: 'ask' | 'bid';
+  outcome: OutcomeLabel;
+  onPick?: (side: 'buy' | 'sell', level: number) => void;
+}) {
+  const { row } = r;
+  const bar = cumulativeBar(r, max);
+  const maker = row.makerTakenMicro + row.makerOpenMicro;
+  const label = levelRangeLabel(row.from, row.to);
+  const tip = `Market maker ${shares(maker, 1)} · Others ${shares(row.othersMicro, 1)} · Yours ${shares(row.yoursMicro, 1)}`;
+  const color = tone === 'ask' ? 'text-down' : 'text-up';
+  const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
+  // The price a click takes: for a band, the end nearest the price.
+  const level = tone === 'ask' ? row.from : row.to;
   return (
-    <li aria-label={describe(row)} className="grid min-h-7 grid-cols-[4.5rem_minmax(0,1fr)_3.75rem] items-center gap-2">
-      <span className="text-[13px] tabular-nums">{levelRangeLabel(row.from, row.to)}</span>
-      <span aria-hidden className="flex h-3.5 bg-rule-soft">
-        {part(bar.makerTaken, 'bg-subtle')}
-        {part(bar.makerOpen, 'bg-rule-strong')}
-        {part(bar.others, 'bg-accent/55')}
-        {part(bar.yours, 'bg-accent')}
+    <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2">
+      <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
+        <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
+          <span
+            className={cn('h-full opacity-[0.12]', tint)}
+            style={{ width: `${bar.width > 0 ? (bar.maker / bar.width) * 100 : 0}%` }}
+          />
+          <span className={cn('h-full flex-1 opacity-30', tint)} />
+        </span>
       </span>
-      <span aria-hidden className="text-right text-[13px] tabular-nums">
-        {shares(rowTotal(row), 1)}
+      <span role="cell" className="relative flex items-center gap-1">
+        {onPick ? (
+          <button
+            type="button"
+            className={cn('cursor-pointer hover:underline max-sm:min-h-[22px]', color)}
+            onClick={() => onPick(tone === 'ask' ? 'buy' : 'sell', level)}
+            aria-label={`${tone === 'ask' ? 'Buy' : 'Sell'} ${outcome.toUpperCase()} at ${levelRangeLabel(level, level)}`}
+          >
+            {label}
+          </button>
+        ) : (
+          <span className={color}>{label}</span>
+        )}
+        {row.yoursMicro > 0n && <span aria-label="your order" className="size-1.5 rounded-full bg-ink" />}
       </span>
-    </li>
-  );
-}
-
-function Legend() {
-  const key = (className: string, label: string) => (
-    <span className="inline-flex items-center gap-1">
-      <span aria-hidden className={cn('inline-block size-2.5', className)} />
-      {label}
-    </span>
-  );
-  return (
-    <Fine as="div" className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1">
-      {key('bg-rule-strong', 'Maker, untouched')}
-      {key('bg-subtle', 'Maker, traded here')}
-      {key('bg-accent/55', 'Others')}
-      {key('bg-accent', 'Yours')}
-      <span className="basis-full">Numbers are shares. A level is the YES price from which an order reaches it.</span>
-    </Fine>
+      <span role="cell" className="relative text-right" aria-label={tip}>
+        {shares(maker + row.othersMicro + row.yoursMicro, 1)}
+      </span>
+      <span role="cell" className="relative text-right">
+        {shares(r.totalMicro, 1)}
+      </span>
+    </div>
   );
 }

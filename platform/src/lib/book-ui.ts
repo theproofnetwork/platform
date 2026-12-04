@@ -31,7 +31,7 @@ function bookOf(b: number): Book {
 
 export const BOOK_UI: MakerUi = {
   label: 'Book (the LMSR in 0.1% steps)',
-  how: 'The LMSR cut into steps of 0.1%: the price is flat inside a step and the market holds the same cash as the LMSR at every step. Its depth follows from the creator’s collateral. Nothing is sold past 99% or below 1%, and one order takes at most 250 steps (25 points of price).',
+  how: 'The LMSR cut into steps of 0.1%: the price is flat inside a step and the market holds the same cash as the LMSR at every step. Its depth follows from the creator’s collateral. Nothing is sold past 99% or below 1%.',
   sizeLabel: 'liquidity b',
   tradeLines: (m) => [
     {
@@ -46,8 +46,7 @@ export const BOOK_UI: MakerUi = {
     'The collateral is the market maker’s most it can lose. A larger one makes the market deeper. When the market resolves, whatever the market maker has left after paying the winning shares comes back to you.',
   collateralDepth: false,
   // The largest number of shares the stake pays for, by the book's own integer price (the size is the market's `b`:
-  // the levels the server stored were built from it). An order past the last level, or past the cap of levels for
-  // one order, is not offered.
+  // the levels the server stored were built from it). An order past the last level is not offered.
   sharesForStake(board, index, stakeMicro, b) {
     const book = bookOf(b);
     const q: [bigint, bigint] = [BigInt(board[0]?.sharesMicro ?? 0), BigInt(board[1]?.sharesMicro ?? 0)];

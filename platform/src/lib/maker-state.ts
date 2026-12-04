@@ -37,21 +37,21 @@ export function describeMaker(state: MakerStateInfo): MakerStateText {
   switch (state.phase) {
     case 'stepped_back':
       return {
-        text: state.withdrawn > 0 ? `Maker has stepped back (${levels(state.withdrawn)})` : 'Maker has stepped back',
+        text: state.withdrawn > 0 ? `Stepped back (${levels(state.withdrawn)})` : 'Stepped back',
         tone: 'quiet',
         reason:
           'Orders that have rested for a while now give the depth near the price, so the maker took back its levels there that nobody had traded. Levels it has traded and the ends of the book stay.',
       };
     case 'returning':
       return {
-        text: 'Maker is coming back',
+        text: 'Coming back',
         tone: 'busy',
         reason:
           'The depth from people’s orders near the price dropped, so the maker offers its levels there again. Where taking them back at the old prices would cost too much, it offers them around today’s price. It steps back only after the depth has held for a while, so it does not flip back and forth.',
       };
     default:
       return {
-        text: 'Maker quotes the whole book',
+        text: 'Quoting the whole book',
         tone: 'ok',
         reason:
           state.mode === 'off'

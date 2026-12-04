@@ -156,6 +156,11 @@ cashAt(P, remaining - t)`), so a resting buy never pays more than its escrow; on
     resolve or a void closes every open order, returns every escrow to its owner, and then pays as before: afterwards the
     market holds no open order and no escrow. A pause refuses a new order and allows a cancel.
 
+12. A fade moves no money (#219). A book market whose maker took levels back or re-anchored still holds its pool, and what
+    its posted and held levels can lose at the worst never exceeds the maker's collateral `K`: the shelf is not a store, so
+    no ledger row is written for a fade, and resolve and void pay out of the same pool as before. The audit of a fade is
+    `book_fade_events`, which no balance reads. `money:check` reads every layered book against `K`.
+
 ## The money fuzz (#219)
 
 The pieces of the book market (the maker, limit orders, the fee, the redeem, a reversible fade) are tested one by one.

@@ -376,7 +376,9 @@ export async function fadedMarketIds(database: Executor = getDb()): Promise<stri
   const rows = await database
     .select({ id: markets.id })
     .from(markets)
-    .where(sql`${markets.maker} = 'book' and ${markets.status} = 'open' and ${like(markets.makerParams, `${FADE_PREFIX}%`)}`);
+    .where(
+      sql`${markets.maker} = 'book' and ${markets.status} = 'open' and ${like(markets.makerParams, `${FADE_PREFIX}%`)}`,
+    );
   return rows.map((r) => r.id);
 }
 

@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { listen, say } from '@/lib/ticket-link';
 import type { MarketJson, OutcomeLabel, PositionJson, QuoteJson } from '@/components/market-types';
 import { HelpMark } from '@/components/HelpMark';
 import { useOrder } from '@/components/orders';
@@ -176,7 +177,24 @@ export function TradeBox({
   const [amount, setAmount] = useState('');
   // A market with a book takes limit orders too (#219): Market or Limit, the limit form in `LimitOrderForm`.
   const [kind, setKind] = useState<OrderKind>('market');
+  // A click on a price in the book: the ticket takes that price (and side), as a new limit form.
+  const [fill, setFill] = useState<{ level: number; nonce: number } | null>(null);
   const limit = hasBook(market) && kind === 'limit';
+  // The book beside the ticket follows its outcome, and a click on a price there fills the ticket.
+  useEffect(() => {
+    say({ kind: 'outcome', marketId: market.id, outcome: side });
+  }, [market.id, side]);
+  useEffect(
+    () =>
+      listen(market.id, (m) => {
+        if (m.kind !== 'pick') return;
+        setSide(m.outcome);
+        setMode(m.side);
+        setKind('limit');
+        setFill((f) => ({ level: m.level, nonce: (f?.nonce ?? 0) + 1 }));
+      }),
+    [market.id],
+  );
   const [first, setFirst] = useState<{
     side: OutcomeLabel;
     title: string;
@@ -430,7 +448,8 @@ export function TradeBox({
         {limit && (
           <TabsContent value={mode}>
             <LimitOrderForm
-              key={`${market.id}:${mode}`}
+              key={`${market.id}:${mode}:${fill?.nonce ?? 0}`}
+              initialLevel={fill?.level}
               market={market}
               side={mode}
               outcome={side}

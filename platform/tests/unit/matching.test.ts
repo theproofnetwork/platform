@@ -664,7 +664,6 @@ class Model {
     if (taker.balance < cash + escrowNeeded) return false;
 
     // Write it.
-    let maker = 0n;
     for (const step of plan.steps) {
       if (step.kind === 'maker') {
         this.seen.maker += 1;
@@ -675,7 +674,6 @@ class Model {
         this.q[index] += signed;
         if (index === 0) taker.yes += signed;
         else taker.no += signed;
-        maker += cost;
       } else {
         const { legs, order } = step;
         this.seen[legs.kind] += 1;
