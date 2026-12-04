@@ -1315,6 +1315,8 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     isBot: a.isBot,
     official: a.isPlatform || a.isAdmin,
     banned: a.bannedAt !== null,
+    // The page shows it (#389), unless the person turned it off (#370), as the ranking does; not in the API's `Profile`.
+    institution: a.showInstitution ? a.institution : null,
     commentCount: counts.comments,
     submissionCount: counts.submissions,
     // The day it joined, not the moment (the review of #24).
