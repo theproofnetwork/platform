@@ -328,6 +328,21 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
 - **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 - **Not a shadow target.** A book market writes no `maker_shadow_fills` row: it has nothing to be compared with.
 
+### The book's depth view and the maker's admin panel (issue #219)
+
+A market that has a book (`hasBook`) shows its depth on the problem page: `BookDepth.tsx` reads `GET /markets/{id}/book` (the
+limit orders' route) with the page's own refresh and draws one bar a level: the maker's shares apart from other people's and
+the viewer's own, the maker's part that it has traded (between 50% and the price) shaded. It adds no route of its own for the
+depth. What the maker is doing (`MakerState.tsx`, the words in `lib/maker-state.ts`) and the shapes of everything the view
+reads are in `lib/book-view.ts`, so that a change in the fade engine's answer is one file. A level is a YES price in whole
+percent today and may be finer: only `lib/book-depth.ts` turns a level into a label.
+
+The admin panel (`BookAdmin.tsx`, under the market's other admin controls, which stay on the page for now) reads the
+platform's maker settings (`default_market_maker`, `book_fade`) and sets them through `PATCH /admin/settings`, and shows a
+book maker's exposure and reserve (`GET /admin/markets/{id}/book`, `server/book-exposure.ts`: the loss it carries and the
+worst case from here, `specs/market-maker.md` 3.4 and 7.1). The panel changes no market: a maker and its levels are fixed when a
+market opens (invariant 4), so the settings are all an admin can change.
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,

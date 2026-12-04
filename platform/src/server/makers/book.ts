@@ -1,5 +1,6 @@
 import { bForCollateral, buildBook, maxLossMicro, reach, type Book } from '@/lib/book';
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
+import { levelsOf } from '@/lib/book-levels';
 import { decodeBook, encodeBook } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
@@ -103,6 +104,11 @@ export const book: MarketMaker = {
     const q = state.q.slice();
     q[index] += microToFloat(sharesMicro);
     return { ...state, q };
+  },
+
+  levels(state, direction) {
+    const [yes, no] = sharesOf(state);
+    return levelsOf(bookOf(state), yes - no, direction);
   },
 
   valueMicro(state) {

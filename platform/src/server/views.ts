@@ -36,6 +36,7 @@ import {
   outcomes,
   positions,
   problems,
+  restingOrders,
   submissions,
   transfers,
   verificationEvidence,
@@ -56,6 +57,7 @@ import { microToFloat } from '@/lib/money';
 import { tradeFeeMicro } from '@/lib/fee';
 import { getMaker, type MarketMaker, type MakerState } from './makers';
 import { getTradeFeeBps } from './settings';
+import { makerHasBook, presentLimitOrder } from './limit-orders';
 import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
 import { numberOfRef } from '@/lib/problem-numbers';
@@ -349,6 +351,7 @@ function presentMarket(
     verifier: presentVerifier(v),
     dueAt: m.dueAt,
     maker: m.maker,
+    hasBook: makerHasBook(m.maker),
     b: m.b,
     collateralMicro: m.collateralMicro,
     gifted: m.collateralSponsorId !== null,
@@ -1746,6 +1749,51 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       priceBefore: order.priceBefore,
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
+    }),
+  );
+}
+
+/**
+ * An account's limit orders (issue #219), newest first: the ones resting now, the ones that are over, or all of them,
+ * in one market or in every market. The `orders` it was filled by are in `accountOrders`.
+ */
+export async function accountLimitOrders(
+  accountId: string,
+  q: { cursor?: string; limit: number; status: 'open' | 'closed' | 'all'; marketId?: string },
+  database: Db = getDb(),
+) {
+  const rows = await database
+    .select({
+      row: restingOrders,
+      market: markets,
+      problem: problems,
+      createdAtText: createdAtText(restingOrders.createdAt),
+    })
+    .from(restingOrders)
+    .innerJoin(markets, eq(markets.id, restingOrders.marketId))
+    .innerJoin(problems, eq(problems.id, markets.problemId))
+    .where(
+      and(
+        eq(restingOrders.accountId, accountId),
+        q.status === 'open'
+          ? eq(restingOrders.status, 'open')
+          : q.status === 'closed'
+            ? not(eq(restingOrders.status, 'open'))
+            : undefined,
+        q.marketId ? eq(restingOrders.marketId, q.marketId) : undefined,
+        before(restingOrders, q.cursor),
+      ),
+    )
+    .orderBy(desc(restingOrders.createdAt), desc(restingOrders.id))
+    .limit(q.limit + 1);
+  return page(
+    rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.row.id })),
+    q.limit,
+    ({ row, market, problem }) => ({
+      ...presentLimitOrder(row),
+      marketSlug: market.slug,
+      marketLabel: marketLabel(market.kind, market),
+      marketUrl: pageUrl(marketPath(problem, market.slug)),
     }),
   );
 }

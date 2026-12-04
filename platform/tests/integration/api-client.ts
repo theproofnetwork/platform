@@ -31,6 +31,7 @@ const ROUTES = [
   'markets/[id]/quote',
   'markets/[id]/orders',
   'markets/[id]/holders',
+  'markets/[id]/book',
   'markets/[id]/submissions',
   'markets/[id]/pause',
   'markets/[id]/resume',
@@ -102,6 +103,7 @@ const ROUTES = [
   'admin/institution-logos/[name]',
   'admin/settings',
   'admin/book-shadow',
+  'admin/markets/[id]/book',
 ];
 
 export const ROUTE_FILES = ROUTES;

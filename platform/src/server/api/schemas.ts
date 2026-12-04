@@ -492,6 +492,10 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
+    hasBook: z.boolean().meta({
+      description:
+        'Added 2026-12-04 (issue #219). Whether the market takes limit orders (`POST /markets/{id}/limit-orders`): its market maker is a book, with levels that resting orders are matched against. `false` for `lmsr`: limit orders are refused there with `limit_orders_unsupported`.',
+    }),
     b: z.number().meta({
       description:
         'The market maker’s size parameter (for `lmsr`, the liquidity parameter), in micro-units. Fixed at creation.',
@@ -1025,6 +1029,126 @@ export const Fill = Quote.extend({
   createdAt: Timestamp,
   replayed: z.boolean(),
 }).meta({ id: 'Fill' });
+
+// ---------------------------------------------------------------------------
+// limit orders and the book (issue #219)
+// ---------------------------------------------------------------------------
+
+const LimitLevel = z.number().int().min(1).max(99).meta({
+  description:
+    'Added 2026-12-04 (issue #219). A price in whole percent of the outcome traded, 1 to 99: a buy pays at most it, a sale takes at least it. A NO order at level `n` is the other side of a YES order at `100 − n`.',
+});
+
+export const LimitOrderRequest = z
+  .object({
+    outcome: OutcomeLabel,
+    side: z.enum(['buy', 'sell']),
+    sharesMicro: TradeSize.meta({
+      description:
+        'How many shares, positive for a sale too: at least 1 share (`1000000`). At most 2^53 − 1. A sale needs the shares free: held, and not in another open sale.',
+    }),
+    limitLevel: LimitLevel,
+    idempotencyKey: IdempotencyKey.optional().meta({
+      description: 'Retrying with the same key returns the original order. The header `Idempotency-Key` works too.',
+    }),
+  })
+  .meta({ id: 'LimitOrderRequest' });
+
+export const LimitOrder = z
+  .object({
+    id: Id,
+    marketId: Id,
+    outcome: OutcomeLabel,
+    side: z.enum(['buy', 'sell']),
+    limitLevel: LimitLevel,
+    sharesMicro: Micro.meta({ description: 'What was asked for.' }),
+    remainingMicro: Micro.meta({
+      description: 'What is still to fill. Kept when the order is cancelled: what was never filled.',
+    }),
+    filledMicro: Micro.meta({ description: '`sharesMicro − remainingMicro`: filled at once or since.' }),
+    escrowMicro: Micro.meta({
+      description:
+        'The cash held for an open buy, in the market maker’s account: `limitLevel` hundredths of a `$𝕚` for each share left, rounded up. `"0"` for a sale (its shares stay yours, not for sale elsewhere) and for an order that is no longer open.',
+    }),
+    status: z.enum(['open', 'filled', 'cancelled']),
+    closedFor: z.enum(['user', 'resolved', 'voided', 'fill_cap']).nullable().meta({
+      description:
+        'Once `cancelled`: `user` (you cancelled it), `resolved` or `voided` (the market ended; the escrow came back), `fill_cap` (it crossed more than 50 resting orders at once: those were filled, the rest was dropped). `null` otherwise.',
+    }),
+    createdAt: Timestamp,
+    closedAt: TimestampOrNull,
+  })
+  .meta({
+    id: 'LimitOrder',
+    description:
+      'Added 2026-12-04 (issue #219). A limit order on a market with a book (`hasBook`): what crosses the book is filled at once, at the price of what it meets; the rest rests at `limitLevel` until it is filled, cancelled, or the market ends.',
+  });
+
+export const LimitOrderResult = z
+  .object({
+    order: LimitOrder.meta({
+      description:
+        'As it is after placing: `open` (all or part of it rests), `filled` (all of it crossed), or `cancelled` with `closedFor: "fill_cap"`.',
+    }),
+    fill: Fill.nullable().meta({
+      description:
+        'The part that crossed the book at once, as the fill of a market order of that size (cost, fee, prices, redeemed pairs, balance and position after); `null` when nothing crossed. Resting orders are filled at their own price, so it can be better than the limit.',
+    }),
+    replayed: z.boolean().meta({ description: 'True when an idempotent retry returned the original order.' }),
+  })
+  .meta({ id: 'LimitOrderResult' });
+
+export const MyLimitOrder = LimitOrder.extend({
+  marketSlug: z.string(),
+  marketLabel: z.string(),
+  marketUrl: PageUrl,
+}).meta({ id: 'MyLimitOrder' });
+
+export const MyLimitOrderQuery = PageQuery.extend({
+  status: z.enum(['open', 'closed', 'all']).default('open').meta({
+    description: '`open`: resting now; `closed`: filled or cancelled; `all`. Newest first.',
+  }),
+  market: Ref.optional().meta({ description: 'Only this market’s orders: its id or slug.' }),
+});
+
+export const MyLimitOrders = z
+  .object({ items: z.array(MyLimitOrder), nextCursor: Cursor })
+  .meta({ id: 'MyLimitOrders' });
+
+export const BookLevel = z
+  .object({
+    level: z.number().int().min(1).max(99).meta({
+      description:
+        'The YES price in whole percent at which a limit order starts to meet these shares: a YES limit at this level (or a NO limit at `100 − level`) reaches them. The maker’s levels sit between two whole percents and are shown at the nearest one a counterparty’s limit can reach them from.',
+    }),
+    makerMicro: Micro.meta({ description: 'Shares the market maker offers here.' }),
+    othersMicro: Micro.meta({
+      description: 'Shares in other accounts’ resting orders here: a sum, never who they belong to.',
+    }),
+    ownMicro: Micro.meta({
+      description: 'Shares in your own resting orders here; `"0"` when not signed in.',
+    }),
+  })
+  .meta({ id: 'BookLevel' });
+
+export const Book = z
+  .object({
+    marketId: Id,
+    hasBook: z.boolean().meta({ description: 'Whether the market takes limit orders. `false`: both lists are empty.' }),
+    asks: z.array(BookLevel).meta({
+      description:
+        'Shares offered to a buyer of YES, cheapest level first: sell-YES and buy-NO orders, and the maker’s levels above its position. All in shares of one outcome: a share is a share of YES or of NO alike.',
+    }),
+    bids: z.array(BookLevel).meta({
+      description:
+        'Shares wanted by a seller of YES, dearest level first: buy-YES and sell-NO orders, and the maker’s levels at or below its position.',
+    }),
+  })
+  .meta({
+    id: 'Book',
+    description:
+      'Added 2026-12-04 (issue #219). A market’s depth by level in YES terms, as a snapshot: the maker’s size and the others’ apart, your own marked, and no account named. Levels with nothing are left out.',
+  });
 
 export const Tape = z
   .object({
@@ -2274,6 +2398,11 @@ export const AdminSettingsRequest = z
         description: `The share of the fees a market's creator gets on top of its loss repaid, in basis points: 100 = 1%. A whole number from ${CREATOR_FEE_SHARE_BPS.min} to ${CREATOR_FEE_SHARE_BPS.max} (50%); 0 gives the creator its loss back and no more. Stored on each market when it opens: it changes only the markets opened after.`,
         example: 0,
       }),
+    bookFade: z.enum(['off', 'auto']).optional().meta({
+      description:
+        'Added 2026-12-04 (issue #219). Whether a book market’s maker may step back from the levels near the price when people’s resting orders give the depth (`specs/market-maker.md` 7.1): `off` (the default) or `auto`. Applies to every book market, now.',
+      example: 'off',
+    }),
   })
   .strict()
   .meta({
@@ -2286,17 +2415,60 @@ export const AdminSettings = z
     defaultMarketMaker: z.string(),
     tradeFeeBps: z.number().int(),
     creatorFeeShareBps: z.number().int(),
+    bookFade: z.enum(['off', 'auto']).meta({ description: 'Whether a book maker may step back (issue #219).' }),
     allowed: z
       .object({
         defaultMarketMaker: z.array(z.string()).meta({ description: 'The market makers there are.' }),
         tradeFeeBps: BpsRange,
         creatorFeeShareBps: BpsRange,
+        bookFade: z.array(z.enum(['off', 'auto'])),
       })
       .meta({ description: 'What each setting may be set to: the dashboard builds its fields from this.' }),
     updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),
     updatedBy: z.string().nullable().meta({ description: 'The handle of the admin who made that change.' }),
   })
   .meta({ id: 'AdminSettings' });
+
+// -- what a book maker stands to lose (issue #219) -----------------------------
+
+export const AdminMarketBook = z
+  .object({
+    marketId: Id,
+    slug: z.string(),
+    status: z.string(),
+    collateralMicro: Micro.meta({
+      description: 'What the creator (or the treasury) put in as the maker’s collateral.',
+    }),
+    maxLossMicro: Micro.meta({
+      description: 'The most the maker can ever lose, `b · ln 2`, rounded up. The collateral covers it.',
+    }),
+    positionMicro: Micro.meta({
+      description: 'Net YES shares the maker has sold, `q_yes − q_no`; negative when it has sold more NO.',
+    }),
+    cashMicro: Micro.meta({
+      description:
+        'What the maker holds for that position, the pairs set aside: the chord of the stored levels at the position, rounded up.',
+    }),
+    lossMicro: Micro.meta({
+      description: 'What the maker loses if the worse outcome wins now: `|position| − cash`. Negative: it is ahead.',
+    }),
+    reserveMicro: Micro.meta({
+      description:
+        'The most it can lose from here, whatever is traded next: the loss it carries plus what the levels it still posts could add. One reserve for both sides, at most `maxLossMicro`.',
+    }),
+    postedMicro: Micro.meta({
+      description: 'What its posted levels could add to the loss: `reserve − max(loss, 0)`.',
+    }),
+    levels: z.object({
+      total: z.number().int().meta({ description: 'Levels in the book.' }),
+      traded: z.number().int().meta({ description: 'Levels the position has entered, filled in whole or in part.' }),
+    }),
+  })
+  .meta({
+    id: 'AdminMarketBook',
+    description:
+      'Added 2026-12-04 (issue #219). A book market’s exposure and reserve (`specs/market-maker.md` 3.4, 7.1), computed from its share counts and stored levels: a snapshot, nothing is written.',
+  });
 
 // -- book shadow mode (issue #219) --------------------------------------------
 

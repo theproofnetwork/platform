@@ -34,10 +34,12 @@ const DEFAULTS = {
   defaultMarketMaker: 'lmsr',
   tradeFeeBps: 0,
   creatorFeeShareBps: 0,
+  bookFade: 'off',
   allowed: {
     defaultMarketMaker: ['lmsr', 'book'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
+    bookFade: ['off', 'auto'],
   },
   updatedAt: null,
   updatedBy: null,

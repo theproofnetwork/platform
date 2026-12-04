@@ -20,11 +20,18 @@ import { DEFAULT_MAKER_TYPE, isMakerType, makerTypes } from './makers';
  * - `trade_fee_bps`: the fee on the cash of every trade, in basis points (`lib/fee.ts`). 0 until it is set.
  * - `creator_fee_share_bps`: the share of the fees a market's creator gets on top of its loss repaid, at most 50%.
  *   Stored on a market when it opens, so a change touches only the markets opened after it.
+ * - `book_fade`: `off` or `auto` (issue #219, `specs/market-maker.md` 7.1): whether a book's maker may step back from the
+ *   levels near the price when people's resting orders give the depth. `off` until an admin sets it. Applies to every
+ *   book market, now. The fade engine reads it.
  */
 
 export const DEFAULT_MARKET_MAKER_KEY = 'default_market_maker';
 export const TRADE_FEE_BPS_KEY = 'trade_fee_bps';
 export const CREATOR_FEE_SHARE_BPS_KEY = 'creator_fee_share_bps';
+export const BOOK_FADE_KEY = 'book_fade';
+
+export const BOOK_FADE_MODES = ['off', 'auto'] as const;
+export type BookFadeMode = (typeof BOOK_FADE_MODES)[number];
 
 async function valueOf(database: Executor, key: string): Promise<unknown> {
   const [row] = await database.select({ value: settings.value }).from(settings).where(eq(settings.key, key));
@@ -38,6 +45,9 @@ export const isTradeFeeBps = (value: unknown): value is number =>
   wholeBetween(value, TRADE_FEE_BPS.min, TRADE_FEE_BPS.max);
 export const isCreatorFeeShareBps = (value: unknown): value is number =>
   wholeBetween(value, CREATOR_FEE_SHARE_BPS.min, CREATOR_FEE_SHARE_BPS.max);
+
+export const isBookFadeMode = (value: unknown): value is BookFadeMode =>
+  typeof value === 'string' && (BOOK_FADE_MODES as readonly string[]).includes(value);
 
 /** The type of maker a market opened now gets. */
 export async function getDefaultMarketMaker(database: Executor = getDb()): Promise<string> {
@@ -57,15 +67,23 @@ export async function getCreatorFeeShareBps(database: Executor = getDb()): Promi
   return isCreatorFeeShareBps(value) ? value : CREATOR_FEE_SHARE_BPS.default;
 }
 
+/** Whether the book's maker may step back from levels that people's orders cover (`off` until an admin says `auto`). */
+export async function getBookFade(database: Executor = getDb()): Promise<BookFadeMode> {
+  const value = await valueOf(database, BOOK_FADE_KEY);
+  return isBookFadeMode(value) ? value : 'off';
+}
+
 export interface SettingsView {
   defaultMarketMaker: string;
   tradeFeeBps: number;
   creatorFeeShareBps: number;
+  bookFade: BookFadeMode;
   /** What each setting may be set to. */
   allowed: {
     defaultMarketMaker: string[];
     tradeFeeBps: { min: number; max: number };
     creatorFeeShareBps: { min: number; max: number };
+    bookFade: BookFadeMode[];
   };
   /** When any setting last changed; `null` while none ever has (every setting has its default). */
   updatedAt: Date | null;
@@ -85,10 +103,12 @@ export async function getSettings(database: Db = getDb()): Promise<SettingsView>
     defaultMarketMaker: await getDefaultMarketMaker(database),
     tradeFeeBps: await getTradeFeeBps(database),
     creatorFeeShareBps: await getCreatorFeeShareBps(database),
+    bookFade: await getBookFade(database),
     allowed: {
       defaultMarketMaker: makerTypes(),
       tradeFeeBps: { min: TRADE_FEE_BPS.min, max: TRADE_FEE_BPS.max },
       creatorFeeShareBps: { min: CREATOR_FEE_SHARE_BPS.min, max: CREATOR_FEE_SHARE_BPS.max },
+      bookFade: [...BOOK_FADE_MODES],
     },
     updatedAt: last?.updatedAt ?? null,
     updatedBy: last?.handle ?? null,
@@ -99,6 +119,7 @@ export interface SettingsPatch {
   defaultMarketMaker?: string;
   tradeFeeBps?: number;
   creatorFeeShareBps?: number;
+  bookFade?: BookFadeMode;
 }
 
 function refuse(message: string): never {
@@ -134,6 +155,12 @@ export async function updateSettings(
       refuse(`creatorFeeShareBps is a whole number from ${CREATOR_FEE_SHARE_BPS.min} to ${CREATOR_FEE_SHARE_BPS.max}`);
     }
     changes.push([CREATOR_FEE_SHARE_BPS_KEY, patch.creatorFeeShareBps]);
+  }
+  if (patch.bookFade !== undefined) {
+    if (!isBookFadeMode(patch.bookFade)) {
+      refuse(`bookFade is one of ${BOOK_FADE_MODES.join(', ')}, not "${patch.bookFade}"`);
+    }
+    changes.push([BOOK_FADE_KEY, patch.bookFade]);
   }
   if (changes.length > 0) {
     // Together: a request that sets several sets all or none.

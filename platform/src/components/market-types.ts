@@ -57,6 +57,8 @@ export interface MarketJson {
   dueAt: string;
   /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
   maker: string;
+  /** Whether it takes limit orders and has a depth to show: its maker is a book (#219). The API always sends it. */
+  hasBook?: boolean;
   b: number;
   collateralMicro: string;
   gifted: boolean;
