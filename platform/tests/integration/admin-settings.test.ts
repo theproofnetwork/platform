@@ -113,7 +113,7 @@ describe('admin settings (issue #408)', () => {
       expect(res.status, JSON.stringify(bad)).toBe(400);
     }
     // A type nobody registered, with a message that lists the ones there are; a wrong shape is a 400 too.
-    const unknown = await patch(root.token, { defaultMarketMaker: 'ladder' });
+    const unknown = await patch(root.token, { defaultMarketMaker: 'order-book' });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.message).toContain('lmsr');
     for (const bad of [1, null, '', ['lmsr']]) {

@@ -769,11 +769,11 @@ export const orders = pgTable(
 );
 
 /**
- * Shadow mode of the ladder (issue #219, `specs/market-maker.md` section 9 step 6): for every fill of an LMSR market,
- * what the ladder would have charged for the same trade, stored next to what the LMSR did charge. A record, never read
+ * Shadow mode of the book (issue #219, `specs/market-maker.md` section 9 step 6): for every fill of an LMSR market,
+ * what the book would have charged for the same trade, stored next to what the LMSR did charge. A record, never read
  * by the engine and never part of the money: no balance, ledger row or position depends on it
- * (`server/ladder-shadow.ts`). Written in the fill's own transaction under the market's lock, only while
- * `LADDER_SHADOW` is on.
+ * (`server/book-shadow.ts`). Written in the fill's own transaction under the market's lock, only while
+ * `BOOK_SHADOW` is on.
  */
 export const makerShadowFills = pgTable(
   'maker_shadow_fills',
@@ -786,14 +786,14 @@ export const makerShadowFills = pgTable(
       .references(() => markets.id, { onDelete: 'cascade' }),
     /** The fill's number in its market (`markets.order_count` after it): the order the fills happened in, under the lock. */
     seq: integer('seq').notNull(),
-    /** The net YES position `shares(YES) − shares(NO)` before the fill, in micro-shares: where on the ladder it started. */
+    /** The net YES position `shares(YES) − shares(NO)` before the fill, in micro-shares: where on the book it started. */
     positionMicro: money('position_micro').notNull(),
     /** What the LMSR charged, signed as `orders.cost_micro`. */
     lmsrCostMicro: money('lmsr_cost_micro').notNull(),
-    /** What the ladder would have charged; null when the fill goes past the ladder's last rung (it could not take it). */
-    ladderCostMicro: money('ladder_cost_micro'),
-    /** SHA-256 of the market's rungs as built from its `b` (`server/ladder-shadow.ts`): rows with another hash are not comparable. */
-    ladderHash: text('ladder_hash').notNull(),
+    /** What the book would have charged; null when the fill goes past the book's last level (it could not take it). */
+    bookCostMicro: money('book_cost_micro'),
+    /** SHA-256 of the market's levels as built from its `b` (`server/book-shadow.ts`): rows with another hash are not comparable. */
+    bookHash: text('book_hash').notNull(),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex('maker_shadow_fills_market_seq_key').on(t.marketId, t.seq)],
@@ -1056,7 +1056,8 @@ export const submissions = pgTable(
       .on(t.createdAt, t.id)
       .where(sql`status in ('queued', 'verifying')`),
     index('submissions_account_id_idx').on(t.accountId),
-    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
+    // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without
+    // a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
       .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
       .where(sql`status not in ('couldnt_finish', 'stalled')`),

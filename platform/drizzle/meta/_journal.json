@@ -365,13 +365,6 @@
       "when": 1796407117289,
       "tag": "0051_market_makers_and_fees",
       "breakpoints": true
-    },
-    {
-      "idx": 52,
-      "version": "7",
-      "when": 1796407886491,
-      "tag": "0052_ladder_shadow_fills",
-      "breakpoints": true
     }
   ]
 }

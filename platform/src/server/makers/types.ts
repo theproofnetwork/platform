@@ -3,7 +3,7 @@ import type { MakerUi } from '@/lib/maker-ui';
 /**
  * A market maker (issue #408): what prices a market's orders and holds its money. Every market has one, named by
  * `markets.maker`; the engine asks `getMaker(market.maker)` and never knows which it got. The LMSR is the first
- * (`lmsr.ts`); a ladder and an order book are meant to follow (#219).
+ * (`lmsr.ts`); the book of #219 and an order book are meant to follow.
  *
  * What a maker is and is not responsible for:
  *
@@ -35,7 +35,8 @@ import type { MakerUi } from '@/lib/maker-ui';
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
- * (`checkDescriptorMatchesMaker`); the LMSR's maths is imported by its own files alone (`tests/unit/maker-imports.test.ts`).
+ * (`checkDescriptorMatchesMaker`); the LMSR's maths is imported by its own files alone
+ * (`tests/unit/maker-imports.test.ts`).
  */
 
 /**
@@ -61,8 +62,8 @@ export interface MarketMaker {
   /** What the pages show for it: the same descriptor `lib/maker-ui.ts` holds for the browser. */
   readonly ui: MakerUi;
   /**
-   * Whether the ladder's shadow mode (issue #219, `server/ladder-shadow.ts`) stores what the ladder would have charged for each
-   * fill of a market of this type: the ladder reproduces the LMSR, so only the LMSR sets it.
+   * Whether the book's shadow mode (issue #219, `server/book-shadow.ts`) stores what the book would have charged for
+   * each fill of a market of this type: the book reproduces the LMSR, so only the LMSR sets it.
    */
   readonly shadowed?: boolean;
 

@@ -20,7 +20,7 @@ import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
-import { recordShadowFill } from './ladder-shadow';
+import { recordShadowFill } from './book-shadow';
 import { getMaker, type MakerState, type MarketMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
@@ -66,7 +66,7 @@ import { requireCurrent } from './verifier-deprecation';
  * pair of ledger rows, so the sum of all balances is exactly what was granted
  * and never moves, and the maker never goes negative.
  *
- * A fill of an LMSR market also writes a shadow row, what the ladder would have charged (`ladder-shadow.ts`, issue
+ * A fill of an LMSR market also writes a shadow row, what the book would have charged (`book-shadow.ts`, issue
  * #219): a record in the same transaction that moves no money and that a failure cannot take the trade with it.
  *
  * ## Lock order
@@ -262,8 +262,8 @@ export function requireMarketGift(available: boolean): void {
 }
 
 /**
- * The most a creator may put in: `MAX_MARKET_COLLATERAL_MICRO` (issue #386). An operator who raises the default above it
- * doesn't close the door on everyone: the default is then the most too.
+ * The most a creator may put in: `MAX_MARKET_COLLATERAL_MICRO` (issue #386). An operator who raises the default above
+ * it doesn't close the door on everyone: the default is then the most too.
  */
 export function maxMarketCollateralMicro(): bigint {
   const least = marketCollateralMicro();
@@ -701,7 +701,8 @@ async function runTrade(
     // The pairs the account holds once this is filled are redeemed, at 1 each, in this transaction (issue #218).
     const pairsMicro = redeemedBy(held, side, sharesMicro);
     const payoutMicro = redeemPays(pairsMicro);
-    // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds them).
+    // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds
+    // them).
     requireBalance(account, priced.costMicro + feeMicro, payoutMicro, feeMicro);
 
     await tx
@@ -726,9 +727,9 @@ async function runTrade(
       })
       .returning();
 
-    // Shadow mode of the ladder (issue #219): what the ladder would have charged for this fill, stored beside the LMSR's.
+    // Shadow mode of the book (issue #219): what the book would have charged for this fill, stored beside the LMSR's.
     // A record, written under the lock held here and never read back by the engine; it cannot fail the trade
-    // (`ladder-shadow.ts`).
+    // (`book-shadow.ts`).
     if (board.maker.shadowed) {
       await recordShadowFill(tx, {
         orderId: order.id,
@@ -759,8 +760,8 @@ async function runTrade(
     let balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });
     if (feeMicro > 0n) {
-      // The fee goes from the trader to the maker's account, into the market's pot (`fee_pot_micro`, counted apart from the
-      // pool, which the maker's price and state never see): one pair of rows, so the books still add up.
+      // The fee goes from the trader to the maker's account, into the market's pot (`fee_pot_micro`, counted apart from
+      // the pool, which the maker's price and state never see): one pair of rows, so the books still add up.
       balanceAfterMicro = await credit(tx, accountId, -feeMicro, 'fee', { orderId: order.id, marketId });
       await credit(tx, market.makerAccountId, feeMicro, 'fee', { orderId: order.id, marketId });
     }

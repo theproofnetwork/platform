@@ -265,7 +265,7 @@ the same for every maker.
 | `TradingWidget.tsx`, `carry-stake.ts`: `m.b`                                                            | `b` is the LMSR's                                                                 | `curveOf(m)`.                                                                                                                                            | `maker-ui`                                                                                 |
 | `MarketContract.tsx`: the "Liquidity b" row                                                             | Every market has a liquidity `b`                                                  | The row is the descriptor's `sizeLabel`, and absent when it is `null`.                                                                                   | `maker-ui` (details), unchanged text for the LMSR                                          |
 | `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
-| `engine.ts`: the ladder’s shadow row of a fill (`server/ladder-shadow.ts`, #219)                        | The LMSR’s share counts and its cost, to compare with the ladder                  | Only for `lmsr` markets; a record, no money (see "The ladder in shadow mode").                                                                           | `ladder-shadow` (nothing moves, a failure is contained), `ladder-order`                    |
+| `engine.ts`: the book’s shadow row of a fill (`server/book-shadow.ts`, #219)                            | The LMSR’s share counts and its cost, to compare with the book                    | Only for `lmsr` markets; a record, no money (see "The book in shadow mode").                                                                             | `book-shadow` (nothing moves, a failure is contained), `book-order`                        |
 | `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
 | `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
 | The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
@@ -281,27 +281,28 @@ needs nothing to support it: the engine adds it to the order and writes it as a 
 pot, `markets.fee_pot_micro`, which sits in the maker's account beside its pool. `creatorPayout` is the one function that
 says who gets the pot when a market resolves; a void gives every fee back.
 
-### The ladder in shadow mode (issue #219)
+### The book in shadow mode (issue #219)
 
-`specs/market-maker.md` (PR #398) replaces the LMSR by a ladder of rungs that holds the LMSR's cash at every knot and at
-least it in between. Before a ladder holds a credit, every fill of an LMSR market also stores what the ladder would have
-charged for it (`maker_shadow_fills`: the market, the fill's number in it, the net YES position before it, the LMSR's cost,
-the ladder's cost, and a hash of the rungs it was priced from). It is a record: it moves no balance and writes no ledger
-row, position or price, nothing in the engine reads it, and the ladder's cost is a function of the share counts alone
-(`lib/ladder-order.ts`: exact integer arithmetic on the rungs of `lib/ladder.ts`, rounded once per order, up, as the LMSR's
-maker rounds).
+`specs/market-maker.md` (PR #398) replaces the LMSR by a book of levels that holds the LMSR's cash at every level
+boundary and at least it in between. Before a book holds a credit, every fill of an LMSR market also stores what the
+book would have charged for it (`maker_shadow_fills`: the market, the fill's number in it, the net YES position before
+it, the LMSR's cost, the book's cost, and a hash of the levels it was priced from). It is a record: it moves no balance
+and writes no ledger row, position or price, nothing in the engine reads it, and the book's cost is a function of the
+share counts alone (`lib/book-order.ts`: exact integer arithmetic on the levels of `lib/book.ts`, rounded once per
+order, up, as the LMSR's maker rounds). The book was called the ladder in #219, its levels rungs and its level
+boundaries knots.
 
 - **Same transaction, same lock.** The row is written in the fill's transaction under the market lock the engine already
   holds, so the rows come in the order of the fills. It takes no lock of its own, so the lock order is unchanged.
 - **It cannot fail a trade.** The computation is caught, and the insert runs in a savepoint, so that a database error (the
   table missing because the app was deployed before its migration, a row there already) rolls back the row and not the trade.
-  A failure is logged (`ladder shadow failed; the trade went on`) with a count since the process started.
-- **A switch, per deploy.** `LADDER_SHADOW=1` or `0`; unset, it is on outside production (development, tests) and off in production.
-- **Past the last rung.** The ladder ends at 99%; a fill that ends past it is stored with no ladder cost and counted.
-- **The read.** `GET /api/v1/admin/ladder-shadow` (admin scope, read-only) lists each market: its fills, what each maker
+  A failure is logged (`book shadow failed; the trade went on`) with a count since the process started.
+- **A switch, per deploy.** `BOOK_SHADOW=1` or `0`; unset, it is on outside production (development, tests) and off in production.
+- **Past the last level.** The book ends at 99%; a fill that ends past it is stored with no book cost and counted.
+- **The read.** `GET /api/v1/admin/book-shadow` (admin scope, read-only) lists each market: its fills, what each maker
   charged in all, the difference, and the lowest the running difference reached, which the lemma keeps at or above minus one
   micro-unit per fill. The dashboard can show it. A market whose shadow was switched on late, or which went past the last
-  rung, compares only the fills that have a ladder cost (`orders`, `fills` and `beyondLadder` say so).
+  level, compares only the fills that have a book cost (`orders`, `fills` and `beyondBook` say so).
 
 ### Uploaded exports (issue #33)
 
