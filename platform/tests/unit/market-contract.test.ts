@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ContractBody, MarketContract, reportHref } from '@/app/problems/[slug]/MarketContract';
 import type { MarketJson } from '@/components/market-types';
+import { imagePackageUrl } from '@/lib/image-link';
 
 const COMMIT = 'a'.repeat(40);
 const VCOMMIT = 'b'.repeat(40);
@@ -169,5 +170,86 @@ describe('a market’s contract', () => {
     expect(html).toMatch(/<button type="button" aria-haspopup="dialog" aria-expanded="false"[^>]*>Contract<\/button>/);
     // Its content is mounted only once opened.
     expect(html).not.toContain(TREE);
+  });
+});
+
+/** The content of the `n`th row (from 0) of the contract with this label; a label can come twice, challenge then verifier. */
+function row(html: string, label: string, n = 0): string {
+  const rows = [...html.matchAll(new RegExp(`<dt[^>]*>${label}</dt><dd[^>]*>(.*?)</dd>`, 'g'))];
+  return rows[n]?.[1] ?? '';
+}
+
+describe('#227: what the contract names, it links', () => {
+  const SAVED = '<a href="/problems/100/source?challenge=c" class="underline">saved copy</a> · ';
+
+  it('F-227-AC1: the challenge’s Repository and Commit rows link our saved copy first and the original second', () => {
+    const html = renderToStaticMarkup(createElement(ContractBody, { market }));
+    const repository = row(html, 'Repository');
+    const commit = row(html, 'Commit');
+    expect(repository).toContain(`${SAVED}<a href="https://github.com/o/challenges"`);
+    expect(commit).toContain(`${SAVED}<a href="https://github.com/o/challenges/commit/${COMMIT}"`);
+    for (const r of [repository, commit]) {
+      expect(r.indexOf('saved copy')).toBeLessThan(r.indexOf('original source ↗'));
+      // The original is marked and says so on hover.
+      expect(r).toMatch(/title="The original on GitHub\.[^"]*">original source ↗<\/a>/);
+    }
+    // The Source row keeps both, as before.
+    expect(row(html, 'Source')).toContain(`${SAVED}<a href="${market.challenge.sourceUrl}"`);
+  });
+
+  it('F-227-AC1: the verifier’s rows have no saved copy to link, and no repository means no saved-copy link', () => {
+    const html = renderToStaticMarkup(createElement(ContractBody, { market }));
+    expect(row(html, 'Repository', 1)).not.toContain('saved copy');
+    expect(row(html, 'Commit', 1)).not.toContain('saved copy');
+    expect(row(html, 'Repository', 1)).toContain('href="https://github.com/o/verifiers"');
+    const bare = {
+      ...market,
+      challenge: { ...market.challenge, sourceUrl: null, locator: { git: null, params: {} }, snapshot: null },
+    };
+    expect(renderToStaticMarkup(createElement(ContractBody, { market: bare }))).not.toContain('saved copy');
+  });
+
+  it('F-227-AC2: an image on ghcr.io links its package page on GitHub', () => {
+    const html = renderToStaticMarkup(createElement(ContractBody, { market }));
+    const image = row(html, 'Image');
+    expect(image).toContain(IMAGE);
+    expect(image).toMatch(
+      /<a href="https:\/\/github\.com\/orgs\/theproofnetwork\/packages\/container\/package\/lean"[^>]*>package page ↗<\/a>/,
+    );
+  });
+
+  it('F-227-AC2: an image on another registry has no link', () => {
+    for (const image of [
+      `docker.io/library/lean@sha256:${'f'.repeat(64)}`,
+      `quay.io/theproofnetwork/lean@sha256:${'f'.repeat(64)}`,
+      `ghcr.io.evil.example/theproofnetwork/lean@sha256:${'f'.repeat(64)}`,
+    ]) {
+      const other = { ...market, verifier: { ...market.verifier, locator: { ...market.verifier.locator, image } } };
+      const html = renderToStaticMarkup(createElement(ContractBody, { market: other }));
+      expect(row(html, 'Image'), image).not.toContain('<a ');
+      expect(row(html, 'Image'), image).toContain(image);
+    }
+  });
+
+  it('F-227-AC2: the package page is at github.com/orgs/<org>/packages/container/package/<name>', () => {
+    const digest = `@sha256:${'f'.repeat(64)}`;
+    const page = (name: string) => `https://github.com/orgs/theproofnetwork/packages/container/package/${name}`;
+    expect(imagePackageUrl(`ghcr.io/theproofnetwork/lean-build${digest}`)).toBe(page('lean-build'));
+    expect(imagePackageUrl('ghcr.io/theproofnetwork/lean-check')).toBe(page('lean-check'));
+    // A tag is not part of the package's name; a name of several segments is one name, its slashes encoded.
+    expect(imagePackageUrl(`ghcr.io/theproofnetwork/lean-check:v2${digest}`)).toBe(page('lean-check'));
+    expect(imagePackageUrl(`ghcr.io/theproofnetwork/tools/lean${digest}`)).toBe(page('tools%2Flean'));
+    for (const not of [
+      `docker.io/theproofnetwork/lean${digest}`,
+      `ghcr.io/theproofnetwork${digest}`,
+      `ghcr.io//lean${digest}`,
+      `ghcr.io/theproofnetwork/../lean${digest}`,
+      `ghcr.io/theproofnetwork/a//b${digest}`,
+      `http://ghcr.io/theproofnetwork/lean${digest}`,
+      'ghcr.io/theproofnetwork/lean@sha256:short',
+      `xghcr.io/theproofnetwork/lean${digest}`,
+      '',
+    ])
+      expect(imagePackageUrl(not), not).toBeNull();
   });
 });

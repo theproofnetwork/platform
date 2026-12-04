@@ -1195,6 +1195,33 @@ export async function listTags(
 }
 
 /**
+ * The tags that can still be chosen under a list's filter, each with how many problems it would leave (#336): the
+ * home page's Tag list once tags are chosen as "and". It is counted under the filter the list reads (`marketWhere`:
+ * the status and the search with its words and the chosen tags, which it holds as `tag:` terms), by problems, so the
+ * count is the number of problems the list shows after this tag is added, and a tag that no problem of the list has is
+ * not here. One query: the problems with a market that matches, then their tags.
+ *
+ * With words in the search, the problems counted are those whose challenges contain them (the full-text index): what
+ * the list shows when it reads by keyword, and what `countMarkets` counts. When the list ranks by meaning
+ * (`SEARCH_DEFAULT_MODE`) it shows the best matches of an index with no fixed set, which can't be counted before the
+ * click; the count is then the keyword one.
+ */
+export async function listTagFacets(
+  q: Pick<MarketListFilter, 'status' | 'q'>,
+  opts: { limit: number },
+  database: Db = getDb(),
+): Promise<{ tag: string; problems: number }[]> {
+  const result = await database.execute<{ tag: string; problems: number }>(sql`
+    select t.tag, count(*)::int as problems
+    from ${problems} p cross join lateral unnest(p.tags) as t(tag)
+    where p.id in (select ${markets.problemId} from ${marketsFrom(q)} where ${marketWhere(q) ?? sql`true`})
+    group by t.tag
+    order by problems desc, t.tag
+    limit ${opts.limit}`);
+  return result.rows;
+}
+
+/**
  * Whether a fill is an agent's (#262): sent with an API key, or by an agent's own account. Says nothing about whose
  * it is: the tape stays anonymous.
  */

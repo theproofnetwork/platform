@@ -21,8 +21,27 @@ function gitCommit(): string {
   }
 }
 
+/**
+ * The newest tag `v…` before this commit and how far after it (`lib/release.ts`), stamped as
+ * `process.env.GIT_DESCRIBE` for the header's version. Needs the tags: the deploy workflows check out the whole
+ * history (`fetch-depth: 0`); with none, the short commit stands in, and with no git, `unknown`.
+ */
+function gitDescribe(): string {
+  try {
+    return execFileSync('git', ['describe', '--tags', '--match', 'v[0-9]*', '--long', '--always', '--dirty'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig({
-  define: { 'process.env.GIT_COMMIT': JSON.stringify(gitCommit()) },
+  define: {
+    'process.env.GIT_COMMIT': JSON.stringify(gitCommit()),
+    'process.env.GIT_DESCRIBE': JSON.stringify(gitDescribe()),
+  },
   plugins: [
     vinext(),
     cloudflare({

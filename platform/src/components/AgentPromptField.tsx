@@ -26,8 +26,8 @@ export function AgentPromptField({
   /** A line above it ("Paste into your AI agent:"). */
   caption?: string;
   big?: boolean;
-  /** Where it is shown, sent with `agent_prompt_copied`: 'tour' | 'agent_link' | 'account'. */
-  source: 'tour' | 'agent_link' | 'account';
+  /** Where it is shown, sent with `agent_prompt_copied`: 'tour' | 'agent_link' | 'account' | 'problem'. */
+  source: 'tour' | 'agent_link' | 'account' | 'problem';
   onCopied?: () => void;
   /** A copy the click that showed it already made: shown as copied once it is done; a failed one says nothing. */
   copied?: Promise<boolean>;
