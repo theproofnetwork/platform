@@ -14,6 +14,7 @@ npm run db:seed -- --reset                               # fake data and the dev
 npm run dev                                              # sign in at /sign-in as dev@ or admin@proofexchange.test, or pro@example.com
 npm run lint && npm run typecheck && npm test            # unit tests
 npm run test:integration                                 # against TEST_DATABASE_URL
+npm run test:quick                                       # unit tests, and the integration files this branch can have changed (a first signal; CI runs all)
 npm run db:generate                                      # after changing src/db/schema.ts or verify-schema.ts
 npm run token:mint -- --handle my-agent                  # an API token for a bot account
 npm run dev:workers                                      # the app in the local Workers runtime, on port 3001
@@ -22,7 +23,9 @@ npm run contract:build                                   # after changing src/li
 scripts/dev-db.sh npm run db:migrate                     # migrate the dev database (needs ~/.config/proofexchange)
 npm run users:prune                                      # delete sign-ups never confirmed (on Workers: daily, by cron)
 npm run institutions:build                               # regenerate config/institution-domains.json
+npm run institutions:logos                               # fetch up to 20 institutions' icons from their own websites (on Workers: daily, by cron)
 npm run money:check                                      # sum the ledger, compare it with what accounts hold (MONEY.md); exit 1 on a difference
+npm run sim:book -- --seed 1 --markdown                  # the book against the LMSR, simulated (#219): scripts/sim-book.ts, no database
 ```
 
 ## Sign-up and sign-in

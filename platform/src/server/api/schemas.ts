@@ -490,7 +490,7 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `ladder` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in steps of 0.1%, issue #219: a flat price inside a step, an order that would go past 99% or below 1%, or take a piece of more than 250 levels, refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
     hasBook: z.boolean().meta({
       description:
@@ -1002,6 +1002,10 @@ export const Quote = z
       description:
         'Added 2026-12-04. What the closed pairs pay you, paid in the same order on top of `costMicro`: exactly 1 `$𝕚` a pair (1 micro-unit per micro-pair), with no fee and no effect on the price. The same cash as selling the shares you held would pay, to within a micro-unit.',
     }),
+    maxSharesMicro: Micro.nullable().meta({
+      description:
+        'Added 2026-12-04 (issue #219). The largest order of this kind (the same outcome, buying or selling as `sharesMicro` does) that the market maker still takes from here, signed like `sharesMicro`, so that a larger one is refused with `invalid_size` and says this size in `details.maxSharesMicro`. `null` for a market maker that takes any size (`lmsr`); for a `book` market it is what is left up to 99% (buying) or down to 1% (selling), or what 250 levels reach from here, whichever is less.',
+    }),
   })
   .meta({ id: 'Quote' });
 
@@ -1021,14 +1025,16 @@ export const OrderRequest = TradeRequest.extend({
   }),
 }).meta({ id: 'OrderRequest' });
 
-export const Fill = Quote.extend({
-  orderId: Id,
-  url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
-  balanceAfterMicro: Micro,
-  positionAfterMicro: Micro,
-  createdAt: Timestamp,
-  replayed: z.boolean(),
-}).meta({ id: 'Fill' });
+export const Fill = Quote.omit({ maxSharesMicro: true })
+  .extend({
+    orderId: Id,
+    url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
+    balanceAfterMicro: Micro,
+    positionAfterMicro: Micro,
+    createdAt: Timestamp,
+    replayed: z.boolean(),
+  })
+  .meta({ id: 'Fill' });
 
 // ---------------------------------------------------------------------------
 // limit orders and the book (issue #219)
@@ -2421,38 +2427,3 @@ export const AdminSettings = z
   })
   .meta({ id: 'AdminSettings' });
 
-// -- ladder shadow mode (issue #219) --------------------------------------------
-
-export const AdminLadderShadowMarket = z
-  .object({
-    marketId: Id,
-    slug: z.string(),
-    status: z.string(),
-    orders: z.number().int().meta({ description: 'The fills the market has had, shadowed or not.' }),
-    fills: z.number().int().meta({ description: 'The fills with a shadow row.' }),
-    beyondLadder: z.number().int().meta({
-      description: 'Fills the ladder could not have taken (past its last rung, 99%): shadowed without a ladder cost.',
-    }),
-    lmsrMicro: Micro.meta({
-      description: 'What the LMSR charged in all, over the fills the ladder took (signed: sales negative).',
-    }),
-    ladderMicro: Micro.meta({ description: 'What the ladder would have charged for the same fills.' }),
-    differenceMicro: Micro.meta({
-      description:
-        '`ladderMicro − lmsrMicro`: what the ladder would hold more than the LMSR. Never below the rounding of the orders.',
-    }),
-    lowestRunningMicro: Micro.meta({
-      description:
-        'The lowest the running difference was after any fill. At least minus one micro-unit for each fill (rounding) if the ladder keeps the LMSR’s cash, as the spec’s bridge lemma says.',
-    }),
-  })
-  .meta({ id: 'AdminLadderShadowMarket' });
-
-export const AdminLadderShadow = z
-  .object({
-    enabled: z.boolean().meta({ description: 'Whether fills are being shadowed now (`LADDER_SHADOW` on the server).' }),
-    items: z.array(AdminLadderShadowMarket).meta({
-      description: 'Markets with a shadow, the one with the lowest running difference first; at most 200.',
-    }),
-  })
-  .meta({ id: 'AdminLadderShadow' });

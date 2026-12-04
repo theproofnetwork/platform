@@ -1,6 +1,6 @@
 {
-  "id": "ceb182b9-fc0c-48b7-a0a7-f0c42cf17331",
-  "prevId": "baeb302d-b2b5-40a1-a288-9c24b3ccef81",
+  "id": "4adba18b-f558-4818-9c1b-ccedb7376048",
+  "prevId": "6ec36191-fafd-4a6e-aad2-e3c71a2506e3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1880,6 +1880,125 @@
       },
       "isRLSEnabled": false
     },
+    "public.institution_logos": {
+      "name": "institution_logos",
+      "schema": "",
+      "columns": {
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mime": {
+          "name": "mime",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bytes": {
+          "name": "bytes",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "etag": {
+          "name": "etag",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_modified": {
+          "name": "last_modified",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fetched_at": {
+          "name": "fetched_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "not_found_at": {
+          "name": "not_found_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "not_found_reason": {
+          "name": "not_found_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blocked": {
+          "name": "blocked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "blocked_reason": {
+          "name": "blocked_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blocked_at": {
+          "name": "blocked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blocked_by": {
+          "name": "blocked_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "institution_logos_blocked_by_accounts_id_fk": {
+          "name": "institution_logos_blocked_by_accounts_id_fk",
+          "tableFrom": "institution_logos",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "blocked_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.invites": {
       "name": "invites",
       "schema": "",
@@ -2189,117 +2308,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.maker_shadow_fills": {
-      "name": "maker_shadow_fills",
-      "schema": "",
-      "columns": {
-        "order_id": {
-          "name": "order_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "market_id": {
-          "name": "market_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seq": {
-          "name": "seq",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position_micro": {
-          "name": "position_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lmsr_cost_micro": {
-          "name": "lmsr_cost_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "ladder_cost_micro": {
-          "name": "ladder_cost_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "ladder_hash": {
-          "name": "ladder_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "maker_shadow_fills_market_seq_key": {
-          "name": "maker_shadow_fills_market_seq_key",
-          "columns": [
-            {
-              "expression": "market_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "maker_shadow_fills_order_id_orders_id_fk": {
-          "name": "maker_shadow_fills_order_id_orders_id_fk",
-          "tableFrom": "maker_shadow_fills",
-          "tableTo": "orders",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "maker_shadow_fills_market_id_markets_id_fk": {
-          "name": "maker_shadow_fills_market_id_markets_id_fk",
-          "tableFrom": "maker_shadow_fills",
-          "tableTo": "markets",
-          "columnsFrom": [
-            "market_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },

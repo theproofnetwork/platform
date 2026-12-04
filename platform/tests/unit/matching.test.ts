@@ -1,8 +1,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { ladderForCollateral, reach, type Ladder } from '@/lib/ladder';
-import { levelsOf } from '@/lib/ladder-levels';
-import { orderCostMicro } from '@/lib/ladder-order';
+import { bookForCollateral, reach, type Book } from '@/lib/book';
+import { levelsOf } from '@/lib/book-levels';
+import { orderCostMicro } from '@/lib/book-order';
 import {
   MAX_FILLS_PER_ORDER,
   SelfCrossError,
@@ -31,7 +31,7 @@ import {
 
 const NUM_RUNS = 200;
 const UNIT = 1_000_000n;
-const LADDER = ladderForCollateral(100n * UNIT);
+const LADDER = bookForCollateral(100n * UNIT);
 const REACH = reach(LADDER);
 
 const outcomeArb = fc.constantFrom<Outcome>('yes', 'no');
@@ -597,7 +597,7 @@ class Model {
   private readonly total: bigint;
 
   constructor(
-    private readonly ladder: Ladder,
+    private readonly ladder: Book,
     shares: bigint,
   ) {
     // Each of the five accounts holds `shares` YES and `shares` NO, bought as pairs from the maker (a pair is 1 credit):

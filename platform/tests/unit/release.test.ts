@@ -51,6 +51,21 @@ describe('the version shown in the header (#366)', () => {
     expect(html).toMatch(/max-sm:hidden[^>]*>v0\.2\.0</);
   });
 
+  it('F-221-V1: the mark leads to GitHub and the version to the changelog', () => {
+    const html = renderToStaticMarkup(createElement(ReleaseLink, { release: releaseFrom('v0.2.0-4-g1a2b3c4') }));
+    const links = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]);
+    expect(links).toHaveLength(2);
+    // The mark: the commit it is on; the version: what changed in it.
+    expect(links[0]).toContain(`href="${REPOSITORY_URL}/commit/1a2b3c4"`);
+    expect(links[1]).toContain('href="/changelog"');
+    expect(html).toMatch(/<a [^>]*href="\/changelog"[^>]*>v0\.2\.0\+4<\/a>/);
+  });
+
+  it('F-221-V2: with no version there is no link to the changelog from the header', () => {
+    const html = renderToStaticMarkup(createElement(ReleaseLink, { release: releaseFrom('1a2b3c4') }));
+    expect(html).not.toContain('/changelog');
+  });
+
   it('F-366-V6: with no version, the mark alone, linking to the repository', () => {
     const html = renderToStaticMarkup(createElement(ReleaseLink, { release: releaseFrom('1a2b3c4') }));
     expect(html).toContain(`href="${REPOSITORY_URL}"`);

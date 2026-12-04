@@ -79,7 +79,7 @@ async function openBook(handle = 'creator') {
     shorter: await balanceOf(shorter.id),
     cash: await balanceOf(cash.id),
   };
-  const m = await makeMarket(creator.id, `book-${handle}`, `book-${handle}`, 'ladder');
+  const m = await makeMarket(creator.id, `book-${handle}`, `book-${handle}`, 'book');
   await market(holder.id, m, 'yes', 20n * M);
   await market(shorter.id, m, 'no', 20n * M);
   return { creator, m, holder, shorter, cash, starts };

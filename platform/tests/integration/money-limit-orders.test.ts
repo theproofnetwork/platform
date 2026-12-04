@@ -44,7 +44,7 @@ describe('money with limit orders (issue #219)', () => {
           await resetDatabase();
           n += 1;
           const creator = await makeTrader('creator', 5_000n * M);
-          const m = await makeMarket(creator.id, `prop-${n}`, `prop-${n}`, 'ladder');
+          const m = await makeMarket(creator.id, `prop-${n}`, `prop-${n}`, 'book');
           const people = [];
           for (let i = 0; i < 4; i += 1) people.push(await makeTrader(`p${i}`));
           const granted = await totalBalance();

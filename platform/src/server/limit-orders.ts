@@ -285,7 +285,19 @@ function walkBook(board: Board, open: readonly RestingRow[], accountId: string, 
   let priceBefore = maker.prices(board.state)[index];
   let priceAfter = priceBefore;
   if (makerShares !== 0n) {
-    const priced = maker.quote(board.state, index, makerShares);
+    let priced;
+    try {
+      priced = maker.quote(board.state, index, makerShares);
+    } catch (err) {
+      // The maker refuses the piece of the order it was asked to price; the order is what the caller sent, so say its size.
+      if (err instanceof EngineError && err.code === 'invalid_size' && err.details) {
+        throw new EngineError(err.code, err.message, {
+          ...err.details,
+          sharesMicro: (sign * order.sizeMicro).toString(),
+        });
+      }
+      throw err;
+    }
     makerCostMicro = priced.costMicro;
     priceBefore = priced.priceBefore;
     priceAfter = priced.priceAfter;
@@ -309,7 +321,7 @@ type OrderStep = Extract<Plan['steps'][number], { kind: 'order' }>;
 const ordersOnly = (plan: Plan): OrderStep[] => plan.steps.filter((s): s is OrderStep => s.kind === 'order');
 
 /** What a market order must have met when it is done: all of it, within the fill cap. */
-function requireWhole(walk: Walk, order: BookOrder): void {
+function requireWhole(board: Board, walk: Walk, order: BookOrder): void {
   if (walk.plan.stopped === 'cap') {
     throw new EngineError(
       'too_many_fills',
@@ -318,6 +330,8 @@ function requireWhole(walk: Walk, order: BookOrder): void {
     );
   }
   if (walk.plan.remainingMicro > 0n) {
+    // Past the end of the book the maker's own refusal says how much it still takes and where that ends (clause 5).
+    board.maker.quote(board.state, walk.index, (order.action === 'buy' ? 1n : -1n) * order.sizeMicro);
     throw new EngineError('invalid_size', 'the book has nothing more to offer that far: it ends at 99% and 1%', {
       sharesMicro: order.sizeMicro.toString(),
       availableMicro: walk.plan.filledMicro.toString(),
@@ -354,7 +368,7 @@ export async function bookQuote(
   const open = await openOrdersOf(ex, market.id);
   // Anyone not signed in meets every order; a signed-in account is told when it would meet its own.
   const walk = walkBook(board, open, accountId ?? NOBODY, order);
-  requireWhole(walk, order);
+  requireWhole(board, walk, order);
   if (walk.costMicro === 0n) {
     throw new EngineError('invalid_size', 'too small a trade: it would cost 0 $𝕚', {
       sharesMicro: sharesMicro.toString(),
@@ -380,6 +394,7 @@ export async function bookQuote(
     requireHeld(free[side], sharesMicro);
     pairsMicro = redeemedBy(free, side, sharesMicro);
   }
+  const end = board.maker.limit?.(board.state, index, order.action);
   return {
     marketId: market.id,
     outcomeId: board.rows[index].id,
@@ -391,6 +406,8 @@ export async function bookQuote(
     priceAfter: walk.priceAfter,
     redeemedPairsMicro: pairsMicro,
     redeemPayoutMicro: redeemPays(pairsMicro),
+    // What the maker alone still takes in one order of this kind (`MarketMaker.limit`); resting orders only add to it.
+    maxSharesMicro: end ? end.sharesMicro : null,
   };
 }
 
@@ -445,7 +462,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   const open = await openOrdersOf(tx, market.id);
   const walk = walkBook(board, open, accountId, order);
   const { plan } = walk;
-  if (rest === null) requireWhole(walk, order);
+  if (rest === null) requireWhole(board, walk, order);
   // The guard on one transaction: an order that would meet more is refused whole, never cut short (no rest on a crossing book).
   if (plan.stopped === 'cap') {
     throw new EngineError(

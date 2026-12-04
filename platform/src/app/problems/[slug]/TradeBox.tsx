@@ -58,7 +58,8 @@ export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string;
 /**
  * What the quote says besides the amount, before the order (#408): the fee (a buy pays it on top, a sell has it taken
  * off: the amount above says which) and with it what a buy pays in all, with a "?" where the maker says what the fee
- * does; and where the trade takes the price, for a maker whose price a trade moves.
+ * does; where the trade takes the price, for a maker whose price a trade moves; and, for a maker that ends (the book),
+ * the most it takes of an order like this one.
  */
 export function QuoteExtras({
   quote,
@@ -75,6 +76,7 @@ export function QuoteExtras({
   closesAll: boolean;
 }) {
   const fee = BigInt(quote.feeMicro ?? '0');
+  const room = quote.maxSharesMicro == null ? null : BigInt(quote.maxSharesMicro);
   return (
     <>
       {fee > 0n && (
@@ -93,6 +95,12 @@ export function QuoteExtras({
             </p>
           )}
         </>
+      )}
+      {room !== null && (
+        <p className="mt-1 flex justify-between" data-testid="trade-limit">
+          <span>Most in one order</span>
+          <span className="font-mono">{sharesText(room < 0n ? -room : room, 2)} shares</span>
+        </p>
       )}
       {ui.priceImpact && (
         <p className="mt-1 flex justify-between" data-testid="price-impact">

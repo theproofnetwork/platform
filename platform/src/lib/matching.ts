@@ -21,7 +21,7 @@
  * ## The order of matching
  *
  * Price first, then time: the best price of the other side first, and at one price the older order (the lower `seq`)
- * first. The maker's own standing offers, the **book** (`lib/ladder.ts`), are merged into that walk by price. At the
+ * first. The maker's own standing offers, the **book** (`lib/book.ts`), are merged into that walk by price. At the
  * same price a resting order goes before the maker's level (a real order that has rested must not be passed by a
  * machine), so the maker takes only what is strictly better than every order left. A level is compared with an order
  * exactly, as the fractions they are. A fill never moves the maker's position except for what it takes from the book

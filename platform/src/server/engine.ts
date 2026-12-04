@@ -19,7 +19,6 @@ import { unitsToMicro } from '@/lib/money';
 import { redeemedBy, redeemPays } from '@/lib/redeem';
 import { EngineError } from './errors';
 import * as events from './events';
-import { recordShadowFill } from './ladder-shadow';
 import { bookQuote, bookTrade } from './limit-orders';
 import { getMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
@@ -88,9 +87,6 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  * `b` is fixed at creation and never changes. Every movement is a balanced
  * pair of ledger rows, so the sum of all balances is exactly what was granted
  * and never moves, and the maker never goes negative.
- *
- * A fill of an LMSR market also writes a shadow row, what the ladder would have charged (`ladder-shadow.ts`, issue
- * #219): a record in the same transaction that moves no money and that a failure cannot take the trade with it.
  *
  * ## Lock order
  *
@@ -233,7 +229,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
-  // What the maker freezes besides `b` (the ladder's rungs, as integers, #219) is stored with the market.
+  // What the maker freezes besides `b` (the book's levels, as integers, #219) is stored with the market.
   const { b, params } = getMaker(makerType).open(collateralMicro);
   // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
   const creatorFeeShareBps = await getCreatorFeeShareBps(database);
@@ -458,7 +454,15 @@ export async function quote(
     requireHeld(held[side], sharesMicro);
     pairsMicro = redeemedBy(held, side, sharesMicro);
   }
-  return { ...priced, feeMicro, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
+  // For a maker that ends (the book): the largest order of this kind it still takes, so that a page can say it (#219).
+  const end = board.maker.limit?.(board.state, index, sharesMicro > 0n ? 'buy' : 'sell');
+  return {
+    ...priced,
+    feeMicro,
+    redeemedPairsMicro: pairsMicro,
+    redeemPayoutMicro: redeemPays(pairsMicro),
+    maxSharesMicro: end ? end.sharesMicro : null,
+  };
 }
 
 /** A key names one order: another order with it is a mistake, not a retry. */
@@ -608,22 +612,6 @@ async function runTrade(
         via,
       })
       .returning();
-
-    // Shadow mode of the ladder (issue #219): what the ladder would have charged for this fill, stored beside the LMSR's.
-    // A record, written under the lock held here and never read back by the engine; it cannot fail the trade
-    // (`ladder-shadow.ts`).
-    if (board.maker.shadowed) {
-      await recordShadowFill(tx, {
-        orderId: order.id,
-        marketId,
-        seq: market.orderCount + 1,
-        b: market.b,
-        sharesBefore: [board.rows[0].sharesMicro, board.rows[1].sharesMicro],
-        index,
-        sharesMicro,
-        lmsrCostMicro: priced.costMicro,
-      });
-    }
 
     const afterState = board.maker.apply(board.state, index, sharesMicro);
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;

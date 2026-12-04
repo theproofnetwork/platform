@@ -5,12 +5,11 @@ import { redirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { FilterBar, type FilterField } from '@/components/FilterBar';
 import { TableSkeleton } from '@/components/Skeleton';
-import { EmptyState, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
+import { EmptyState } from '@/components/ui';
 import { hrefWith, nameMatches } from '@/lib/filters';
 import {
   compareInstitutionsPath,
   DEFAULT_INSTITUTION_SORT,
-  institutionPath,
   institutionsPath,
   INSTITUTION_SORT_PHRASES,
   isInstitutionSort,
@@ -21,8 +20,9 @@ import { institutionsShare } from '@/lib/ranking-share';
 import { viewerFromHeaders } from '@/server/auth';
 import { shareMetadata } from '@/server/share-metadata';
 import { pageUrl } from '@/server/site';
+import { institutionLogoNames } from '@/server/institution-logos';
 import { institutionRanking } from '@/server/institution-stats';
-import { Gain } from './Gain';
+import { InstitutionsTable, type InstitutionColumn } from './InstitutionsTable';
 import { RankingSwitch } from './RankingSwitch';
 
 export const dynamic = 'force-dynamic';
@@ -45,7 +45,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 }
 
 /** The columns that rank, in order, with what each heading says and means. */
-const COLUMNS: { sort: InstitutionSort; phrase: string; label: string; title: string }[] = [
+const COLUMNS: InstitutionColumn[] = [
   {
     sort: 'total',
     phrase: 'total gain',
@@ -158,81 +158,25 @@ async function Board({
   find: string | null;
   href: (patch: { sort?: InstitutionSort; order?: 'asc' | 'desc' }) => string;
 }) {
-  const [viewer, all] = await Promise.all([viewerFromHeaders(await headers()), institutionRanking(sort, order)]);
+  const [viewer, all, logos] = await Promise.all([
+    viewerFromHeaders(await headers()),
+    institutionRanking(sort, order),
+    institutionLogoNames(),
+  ]);
   const yours = viewer?.account.institution ?? null;
   // Searched after they are ranked, so an institution found keeps its place.
   const rows = find ? all.filter((r) => nameMatches(find, r.name)) : all;
   if (rows.length === 0)
     return <EmptyState>{find ? `No institution matches “${find}”.` : 'No institution to rank yet.'}</EmptyState>;
   return (
-    <ScrollArea>
-      <Table>
-        <thead>
-          <tr>
-            <Th numeric className="w-10">
-              #
-            </Th>
-            <Th className="pl-4">Institution</Th>
-            <Th numeric className="pl-5" title="How many traders are from it">
-              Traders
-            </Th>
-            {COLUMNS.map((c) => {
-              const on = c.sort === sort;
-              return (
-                <Th
-                  key={c.sort}
-                  numeric
-                  className="pl-5 whitespace-nowrap"
-                  aria-sort={on ? (order === 'desc' ? 'descending' : 'ascending') : undefined}
-                >
-                  <Link
-                    href={on ? href({ order: order === 'desc' ? 'asc' : 'desc' }) : href({ sort: c.sort })}
-                    title={c.title}
-                    className={on ? 'text-ink underline' : 'hover:underline'}
-                  >
-                    {c.label}
-                    <span aria-hidden="true" className="ml-0.5 inline-block w-2.5 text-[10px]">
-                      {on ? (order === 'desc' ? '▼' : '▲') : ''}
-                    </span>
-                  </Link>
-                </Th>
-              );
-            })}
-          </tr>
-        </thead>
-        <TableBody>
-          {rows.map((r) => {
-            const you = r.name === yours;
-            return (
-              <tr
-                key={r.name}
-                className={you ? 'bg-highlight font-semibold' : undefined}
-                aria-current={you ? 'true' : undefined}
-              >
-                <Td numeric>{r.rank}</Td>
-                <Td className="pl-4 font-serif text-[15px]">
-                  <Link href={institutionPath(r.name)} className="hover:underline">
-                    {r.name}
-                  </Link>
-                  {you && <span className="ml-2 font-sans text-xs font-normal text-muted">yours</span>}
-                </Td>
-                <Td numeric className="pl-5">
-                  {r.traders}
-                </Td>
-                <Td numeric className="pl-5">
-                  <Gain micro={r.gainMicro} />
-                </Td>
-                <Td numeric className="pl-5">
-                  <Gain micro={r.averageGainMicro} />
-                </Td>
-                <Td numeric className="pl-5">
-                  {r.proofs}
-                </Td>
-              </tr>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </ScrollArea>
+    <InstitutionsTable
+      rows={rows}
+      columns={COLUMNS}
+      sort={sort}
+      order={order}
+      yours={yours}
+      href={href}
+      logos={logos}
+    />
   );
 }

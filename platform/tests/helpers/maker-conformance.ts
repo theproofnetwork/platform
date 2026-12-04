@@ -31,7 +31,8 @@ function states(): bigint[][] {
 
 /**
  * What the maker quotes, or `null` when it refuses the order: clause 5 of the contract lets a maker say `invalid_size`
- * for an order it cannot take (the ladder ends at its last rung). Anything else it throws is a failure.
+ * for an order it cannot take (the book ends at its last level and takes only so many levels for one order).
+ * Anything else it throws is a failure.
  */
 function offered(impl: MarketMaker, state: MakerState, index: number, size: bigint): MakerQuote | null {
   try {
@@ -166,7 +167,7 @@ export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): voi
     const state = impl.stateOf(b, shares);
     const p = impl.yesPrice(state);
     const where = `${impl.type}, shares ${shares}`;
-    // A maker whose page has no closed forms (`UNPRICED`, the ladder's) says nothing of its curve: no trade is staged.
+    // A maker whose page has no closed forms (`UNPRICED`, the book's) says nothing of its curve: no trade is staged.
     const priced = curve !== UNPRICED;
 
     if (priced) {

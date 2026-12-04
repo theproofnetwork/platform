@@ -4,7 +4,7 @@ import type { MakerUi } from '@/lib/maker-ui';
 /**
  * A market maker (issue #408): what prices a market's orders and holds its money. Every market has one, named by
  * `markets.maker`; the engine asks `getMaker(market.maker)` and never knows which it got. The LMSR is the first
- * (`lmsr.ts`); a ladder and an order book are meant to follow (#219).
+ * (`lmsr.ts`); the book of #219 and an order book are meant to follow.
  *
  * What a maker is and is not responsible for:
  *
@@ -33,9 +33,11 @@ import type { MakerUi } from '@/lib/maker-ui';
  *    always be paid, and the creator loses at most its collateral.
  * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
  *    pays exactly `K`.
- * 5. **A refusal is an `EngineError` of code `invalid_size`.** A maker that cannot take an order (the ladder ends at its
- *    last rung, 99%) says so by throwing it from `quote`, and nothing is written. Every maker must take a small order
- *    from the opening state (`tests/helpers/maker-conformance.ts` checks it).
+ * 5. **A refusal is an `EngineError` of code `invalid_size`.** A maker that cannot take an order (the book ends at its
+ *    last level, 99%, and takes a piece of only so many levels for one order) says so by throwing it from `quote`,
+ *    and nothing is written. The refusal names the largest order of that kind that works (`limit`, in the message and
+ *    in `details.maxSharesMicro`). Every maker must take a small order from the opening state
+ *    (`tests/helpers/maker-conformance.ts` checks it).
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
@@ -51,7 +53,7 @@ export interface MakerState {
   b: number;
   /**
    * What the maker froze when the market opened (`markets.maker_params`, set from `open`'s `params`), for a maker that
-   * has something besides `b`: the ladder's rungs. Opaque to everything but the maker; a state that has none is priced
+   * has something besides `b`: the book's levels. Opaque to everything but the maker; a state that has none is priced
    * from `b` alone.
    */
   params?: string | null;
@@ -70,11 +72,6 @@ export interface MarketMaker {
   readonly type: string;
   /** What the pages show for it: the same descriptor `lib/maker-ui.ts` holds for the browser. */
   readonly ui: MakerUi;
-  /**
-   * Whether the ladder's shadow mode (issue #219, `server/ladder-shadow.ts`) stores what the ladder would have charged for each
-   * fill of a market of this type: the ladder reproduces the LMSR, so only the LMSR sets it.
-   */
-  readonly shadowed?: boolean;
 
   /**
    * The size parameter a market opens with for the collateral its creator puts in; stored as `markets.b` and never
@@ -93,11 +90,18 @@ export interface MarketMaker {
   yesPrice(state: MakerState): number;
   /** What `sharesMicro` more shares (negative: fewer) of outcome `index` cost, and the prices around it. */
   quote(state: MakerState, index: number, sharesMicro: bigint): MakerQuote;
+  /**
+   * For a maker that ends or caps an order (the book: at 99% and 1%, and at so many levels for one order): the
+   * largest order of one kind (outcome `index`, a buy or a sell) that `quote` still takes from this state, signed like
+   * `sharesMicro`, and the price of the outcome after it. A larger order is refused with `invalid_size` and says this
+   * size. Absent for a maker that takes any size (the LMSR).
+   */
+  limit?(state: MakerState, index: number, direction: 'buy' | 'sell'): { sharesMicro: bigint; priceAfter: number };
   /** The state after the order. */
   apply(state: MakerState, index: number, sharesMicro: bigint): MakerState;
 
   /**
-   * The maker's standing offers from this state, for a maker that has them (the ladder, issue #219): what an order meets
+   * The maker's standing offers from this state, for a maker that has them (the book, issue #219): what an order meets
    * in the direction it moves the position, best price first, in YES terms (`lib/matching.ts` `MakerLevel`): `up` for
    * a buy of YES or a sale of NO, `down` for a sale of YES or a buy of NO. A market takes limit orders only when its
    * maker has this: resting orders are merged into those levels by price, and what is left of an order for the maker is
