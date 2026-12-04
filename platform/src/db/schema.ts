@@ -716,6 +716,89 @@ export const outcomes = pgTable(
 );
 
 /**
+ * A limit order (issue #219, `specs/market-maker.md` sections 4 and 9 step 8, `lib/matching.ts`): an offer to buy or sell
+ * `outcome` at `limit_ticks` or better, in a market whose maker is the book. It meets the resting orders and the
+ * book's levels that cross it when it comes (`engine.placeLimitOrder`) and rests with what is left. Matching is by price,
+ * then by `seq`, which a fill never changes.
+ *
+ * Its money is held, not spent. A buy puts `⌈limit × remaining / 100⌉` in escrow, in the market's maker account
+ * (`escrow_micro`, counted apart from the pool and the fee pot, `MONEY.md`); a sell locks `remaining` shares of its
+ * outcome in the account's own position, which it may not sell or redeem while the order rests. A fill pays out of the
+ * escrow; a cancel, and a market that resolves or is voided, give what is left back, in the same transaction.
+ * `limit_ticks` is in ticks of the order's own outcome (hundredths of a credit for a share); the book is priced in YES,
+ * where a NO order is the complementary price (`lib/matching.ts`). A closed order keeps `remaining_micro` (what was never
+ * filled) and holds no escrow. Written only by the engine, under the market's lock.
+ */
+export const restingOrders = pgTable(
+  'resting_orders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    outcome: text('outcome', { enum: ['yes', 'no'] }).notNull(),
+    side: text('side', { enum: ['buy', 'sell'] }).notNull(),
+    /** Whole ticks of the order's own outcome: a price from 1 to 99 hundredths of a credit a share. */
+    limitTicks: smallint('limit_ticks').notNull(),
+    sizeMicro: money('size_micro').notNull(),
+    /** Micro-shares not yet filled. Kept when the order is cancelled: what was never filled. */
+    remainingMicro: money('remaining_micro').notNull(),
+    /** Cash held for a buy while it is open, in the maker's account; 0 for a sell and for a closed order. */
+    escrowMicro: money('escrow_micro')
+      .notNull()
+      .default(sql`0`),
+    status: text('status', { enum: ['open', 'filled', 'cancelled'] })
+      .notNull()
+      .default('open'),
+    /** Why a cancelled order was cancelled: by its owner, by the market ending, or its rest dropped at the fill cap. */
+    closedFor: text('closed_for', { enum: ['user', 'resolved', 'voided', 'fill_cap'] }),
+    /** Time priority: assigned as it is written, under the market's lock, so a lower number is older. */
+    seq: bigint('seq', { mode: 'bigint' }).generatedAlwaysAsIdentity().notNull(),
+    idempotencyKey: text('idempotency_key'),
+    via: text('via', { enum: ['web', 'api'] }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    closedAt: timestamp('closed_at', { withTimezone: true, mode: 'date' }),
+  },
+  (t) => [
+    check('resting_orders_outcome', sql`${t.outcome} in ('yes', 'no')`),
+    check('resting_orders_side', sql`${t.side} in ('buy', 'sell')`),
+    check('resting_orders_status', sql`${t.status} in ('open', 'filled', 'cancelled')`),
+    check('resting_orders_limit', sql`${t.limitTicks} between 1 and 99`),
+    check('resting_orders_size', sql`${t.sizeMicro} > 0 and ${t.remainingMicro} between 0 and ${t.sizeMicro}`),
+    // Filled is nothing left; an open order has something left, and a cancelled one may or may not.
+    check(
+      'resting_orders_filled',
+      sql`(${t.status} = 'filled') = (${t.remainingMicro} = 0) or ${t.status} = 'cancelled'`,
+    ),
+    check('resting_orders_closed', sql`(${t.status} = 'open') = (${t.closedAt} is null)`),
+    check('resting_orders_closed_for', sql`(${t.status} = 'cancelled') = (${t.closedFor} is not null)`),
+    // The escrow is exactly what the money model says: a function of what is left, nothing once closed.
+    check(
+      'resting_orders_escrow',
+      sql`${t.escrowMicro} = case when ${t.status} = 'open' and ${t.side} = 'buy' then (${t.limitTicks} * ${t.remainingMicro} + 99) / 100 else 0 end`,
+    ),
+    // The matcher reads a market's open orders, in the order they came; a person's open ones are listed and counted.
+    index('resting_orders_open_market_idx')
+      .on(t.marketId, t.seq)
+      .where(sql`${t.status} = 'open'`),
+    index('resting_orders_open_account_idx')
+      .on(t.accountId, t.marketId)
+      .where(sql`${t.status} = 'open'`),
+    index('resting_orders_account_created_idx').on(t.accountId, t.createdAt),
+    uniqueIndex('resting_orders_seq_key').on(t.seq),
+    // A retried order returns the first one rather than placing it twice.
+    uniqueIndex('resting_orders_account_idempotency_key')
+      .on(t.accountId, t.idempotencyKey)
+      .where(sql`idempotency_key is not null`),
+  ],
+);
+
+/**
  * Fills, one row per accepted trade. `shares_micro` and `cost_micro` are both
  * signed: a sell is a trade with negative shares and negative cost.
  */
@@ -752,6 +835,12 @@ export const orders = pgTable(
       .default(sql`0`),
     priceBefore: doublePrecision('price_before').notNull(),
     priceAfter: doublePrecision('price_after').notNull(),
+    /**
+     * The limit order this row is the fill of, for the account whose order was resting (issue #219): a trade with
+     * a resting order is two rows, the incoming order's, which is the tape's, and one for each resting order it met.
+     * Null for the row of an incoming order, so that the tape shows each trade once.
+     */
+    restingOrderId: uuid('resting_order_id').references(() => restingOrders.id, { onDelete: 'set null' }),
     idempotencyKey: text('idempotency_key'),
     /** How the order arrived: `web` for a session, `api` for an API key. A record, never read by the engine. */
     via: text('via', { enum: ['web', 'api'] }),
@@ -894,7 +983,9 @@ export const positions = pgTable(
  * `refund`: what a voided market gives back, to its traders and its creator (issue #16). `redeem`: a YES and a NO
  * share paid out as 1 credit from the market's pool, the pool's half negative (issue #218). `fee`: a trade's fee, the
  * trader's half negative, paid into the market's fee pot; and what the pot pays out when the market resolves, to its
- * creator and to the treasury, the maker's half negative (issue #408).
+ * creator and to the treasury, the maker's half negative (issue #408). `escrow`: cash a limit order holds, from its
+ * account into the market's maker account when it rests, and back when it is cancelled or its market ends (issue
+ * #219); a fill is paid out of it as `trade`.
  */
 export const ledgerReason = pgEnum('ledger_reason', [
   'grant',
@@ -906,6 +997,7 @@ export const ledgerReason = pgEnum('ledger_reason', [
   'transfer',
   'redeem',
   'fee',
+  'escrow',
 ]);
 
 /**
@@ -1568,3 +1660,4 @@ export type PendingMarket = typeof pendingMarkets.$inferSelect;
 export type Outcome = typeof outcomes.$inferSelect;
 export type Submission = typeof submissions.$inferSelect;
 export type Comment = typeof comments.$inferSelect;
+export type RestingOrder = typeof restingOrders.$inferSelect;

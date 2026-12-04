@@ -1,3 +1,4 @@
+import type { MakerLevel } from '@/lib/matching';
 import type { MakerUi } from '@/lib/maker-ui';
 
 /**
@@ -94,6 +95,15 @@ export interface MarketMaker {
   quote(state: MakerState, index: number, sharesMicro: bigint): MakerQuote;
   /** The state after the order. */
   apply(state: MakerState, index: number, sharesMicro: bigint): MakerState;
+
+  /**
+   * The maker's standing offers from this state, for a maker that has them (the ladder, issue #219): what an order meets
+   * in the direction it moves the position, best price first, in YES terms (`lib/matching.ts` `MakerLevel`): `up` for
+   * a buy of YES or a sale of NO, `down` for a sale of YES or a buy of NO. A market takes limit orders only when its
+   * maker has this: resting orders are merged into those levels by price, and what is left of an order for the maker is
+   * priced by `quote`, in the order the steps happen. A maker without it (the LMSR, a curve with no levels) refuses them.
+   */
+  levels?(state: MakerState, direction: 'up' | 'down'): MakerLevel[];
 
   /** What the maker's pool is worth in this state, as a float in micro-units, before any rounding. */
   valueMicro(state: MakerState): number;

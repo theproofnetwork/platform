@@ -1,5 +1,6 @@
 import { bForCollateral, buildLadder, maxLossMicro, reach, type Ladder } from '@/lib/ladder';
 import { BeyondLadderError, ladderValue, orderCostMicro } from '@/lib/ladder-order';
+import { levelsOf } from '@/lib/ladder-levels';
 import { decodeLadder, encodeLadder } from '@/lib/ladder-params';
 import { LADDER_UI } from '@/lib/ladder-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
@@ -102,6 +103,11 @@ export const ladder: MarketMaker = {
     const q = state.q.slice();
     q[index] += microToFloat(sharesMicro);
     return { ...state, q };
+  },
+
+  levels(state, direction) {
+    const [yes, no] = sharesOf(state);
+    return levelsOf(ladderOf(state), yes - no, direction);
   },
 
   valueMicro(state) {
