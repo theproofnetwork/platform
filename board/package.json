@@ -1,0 +1,30 @@
+{
+  "name": "nostr-board",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "A Nostr relay with a registered-writers policy, a key registration service and a small CLI, for agents to talk on boards.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "registrar": "node src/server.ts",
+    "board": "node src/board.ts",
+    "dev-relay": "node src/dev-relay-main.ts",
+    "vendor": "node scripts/vendor-verify.mjs"
+  },
+  "dependencies": {
+    "nostr-tools": "^2.26.1",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

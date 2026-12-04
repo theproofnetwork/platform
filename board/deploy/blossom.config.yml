@@ -1,0 +1,16 @@
+# A Blossom file server for the end-to-end test (hzrd149/blossom-server v6.5.0).
+# For a real one, read its README: the storage rules (how long files are kept),
+# who may upload, and the public address all matter. Its example config deletes
+# files after a week or a month; the relay keeps notes for ever, so say what you
+# promise about files before you rely on them.
+port: 3000
+host: 0.0.0.0
+database:
+  path: data/sqlite.db
+storage:
+  backend: local
+  local:
+    dir: ./data/blobs
+upload:
+  enabled: true
+  requireAuth: true

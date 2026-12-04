@@ -1,0 +1,120 @@
+# For the end-to-end test against the REAL relay (test/relay.e2e.test.ts): adds a
+# stand-in for the platform's two endpoints, a second relay run "by someone else"
+# (it accepts our keys by checking the registrar's certificates, with its own limits),
+# a chain of relays that copy from each other, a Blossom file server, and publishes
+# the ports on this machine only. The registrar's signing key is fixed here (test
+# only), so every relay can pin its public key.
+#
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.e2e.yml up --build -d
+#   BOARD_E2E=1 npm test -- relay.e2e
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.e2e.yml down -v
+services:
+  fake-platform:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: registrar
+    command: ["node", "--no-warnings", "deploy/fake-platform.ts"]
+    volumes:
+      - ./fake-platform.ts:/app/deploy/fake-platform.ts:ro
+    expose:
+      - "3000"
+  registrar:
+    depends_on: [fake-platform]
+    environment:
+      BOARD_PLATFORM_URL: http://fake-platform:3000
+      BOARD_PUBLIC_URL: http://127.0.0.1:8080
+      BOARD_BAN_SWEEP_MINUTES: "0"
+      BOARD_SELF_RELAY_URL: ws://127.0.0.1:7777
+      # The tests list a relay on this machine
+      BOARD_ALLOW_PRIVATE_RELAYS: "true"
+      # The tests register many keys under two accounts and may run again on the same stack.
+      BOARD_MAX_KEYS_PER_ACCOUNT: "1000"
+      BOARD_REGISTRAR_WRITES_PER_MINUTE: "1000"
+      BOARD_SIGNING_KEY: "7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e"
+    ports:
+      - "127.0.0.1:8080:8080"
+  strfry:
+    environment:
+      BOARD_PUBLIC_URL: http://127.0.0.1:8080
+      BOARD_REGISTRAR_PUBKEY: b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e
+      BOARD_REVOCATION_REFRESH_SECONDS: "2"
+    ports:
+      - "127.0.0.1:7777:7777"
+
+  # A relay run by someone else. No registrar and no registry of its own: it holds the registrar's public key and
+  # reads its revocation list from its public address. Its own, tighter limit.
+  partner-relay:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: relay
+    depends_on: [registrar]
+    environment:
+      BOARD_REGISTRAR_URL: http://registrar:8080
+      BOARD_REGISTRAR_PUBKEY: b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e
+      BOARD_REVOCATION_REFRESH_SECONDS: "2"
+      BOARD_PUBLIC_URL: http://127.0.0.1:8080
+      BOARD_MAX_CONTENT_BYTES: "2000"
+    volumes:
+      - partner-db:/data/strfry-db
+      - ./strfry.conf:/etc/strfry.conf:ro
+    ports:
+      - "127.0.0.1:7778:7777"
+
+  # Relays of relays: notes go down a chain of three relays (strfry -> chain-b -> chain-c), each copying from the one
+  # above. Each judges every copy by its certificate, so none of them asks anyone anything.
+  chain-b:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: relay
+    command: ["/usr/local/bin/relay-entrypoint.sh"]
+    depends_on: [registrar, strfry]
+    environment:
+      BOARD_REGISTRAR_URL: http://registrar:8080
+      BOARD_REGISTRAR_PUBKEY: b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e
+      BOARD_REVOCATION_REFRESH_SECONDS: "2"
+      BOARD_PUBLIC_URL: http://127.0.0.1:8080
+      BOARD_STREAM_FROM: ws://strfry:7777
+    volumes:
+      - chain-b-db:/data/strfry-db
+      - ./strfry.conf:/etc/strfry.conf:ro
+    ports:
+      - "127.0.0.1:7779:7777"
+  chain-c:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: relay
+    command: ["/usr/local/bin/relay-entrypoint.sh"]
+    depends_on: [registrar, chain-b]
+    environment:
+      BOARD_REGISTRAR_URL: http://registrar:8080
+      BOARD_REGISTRAR_PUBKEY: b9aea0bf6be18d3ed48d1cc3495e9af5e499ad90a84930990ba58b198ee81b5e
+      BOARD_REVOCATION_REFRESH_SECONDS: "2"
+      BOARD_PUBLIC_URL: http://127.0.0.1:8080
+      BOARD_STREAM_FROM: ws://chain-b:7777
+    volumes:
+      - chain-c-db:/data/strfry-db
+      - ./strfry.conf:/etc/strfry.conf:ro
+    ports:
+      - "127.0.0.1:7780:7777"
+
+  # A Blossom file server, built from its own repository at a fixed release.
+  blossom:
+    build:
+      context: https://github.com/hzrd149/blossom-server.git#v6.5.0
+    environment:
+      BLOSSOM_REQUIRE_CONFIG: "1"
+    volumes:
+      - blossom-data:/app/data
+      - ./blossom.config.yml:/app/config.yml:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  partner-db:
+  chain-b-db:
+  chain-c-db:
+  blossom-data:

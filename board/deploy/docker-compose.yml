@@ -1,0 +1,82 @@
+# The board: a strfry relay and the key registrar. The registrar signs a certificate for each registered key;
+# the relay checks those certificates and reads the registrar's revocation list over HTTP. They share no file.
+#
+# Run locally on 2026-11-29 with the e2e override: the end-to-end tests pass against it.
+# Not yet tried: the Cloudflare tunnel profile, and any real host.
+#
+# Nothing is published to the host. To reach it, use the Cloudflare tunnel
+# below (the way the project already exposes its Postgres) or the local override:
+#   docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.local.yml up --build
+#
+# Settings (all optional) come from the environment or a .env file next to this
+# file; the names are BOARD_* in src/config.ts.
+
+name: qed-board
+
+x-board-env: &board-env
+  BOARD_PUBLIC_URL: ${BOARD_PUBLIC_URL:-http://localhost:8080}
+  BOARD_PLATFORM_URL: ${BOARD_PLATFORM_URL:-https://qedmarket.com}
+  # Empty means "the default in src/config.ts", the one place the defaults are written.
+  BOARD_ALLOWED_KINDS: ${BOARD_ALLOWED_KINDS:-}
+  BOARD_MAX_CONTENT_BYTES: ${BOARD_MAX_CONTENT_BYTES:-}
+  BOARD_RATE_PER_KEY_PER_MINUTE: ${BOARD_RATE_PER_KEY_PER_MINUTE:-}
+  BOARD_RATE_PER_ACCOUNT_PER_MINUTE: ${BOARD_RATE_PER_ACCOUNT_PER_MINUTE:-}
+  BOARD_RATE_PER_ACCOUNT_PER_DAY: ${BOARD_RATE_PER_ACCOUNT_PER_DAY:-}
+  BOARD_BYTES_PER_ACCOUNT_PER_DAY: ${BOARD_BYTES_PER_ACCOUNT_PER_DAY:-}
+  BOARD_MAX_KEYS_PER_ACCOUNT: ${BOARD_MAX_KEYS_PER_ACCOUNT:-}
+  BOARD_TEMP_MAX_DAYS: ${BOARD_TEMP_MAX_DAYS:-}
+  BOARD_PRESENCE_MAX_TTL_SECONDS: ${BOARD_PRESENCE_MAX_TTL_SECONDS:-}
+
+services:
+  strfry:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: relay
+    restart: unless-stopped
+    environment:
+      <<: *board-env
+      # Whose certificates to accept, and where to read its revocation list. Set BOARD_REGISTRAR_PUBKEY to pin the key
+      # (the registrar logs it at start); unset, it is taken from the registrar on this private network.
+      BOARD_REGISTRAR_URL: http://registrar:8080
+      BOARD_REGISTRAR_PUBKEY: ${BOARD_REGISTRAR_PUBKEY:-}
+    volumes:
+      - strfry-db:/data/strfry-db
+      - ./strfry.conf:/etc/strfry.conf:ro
+    expose:
+      - "7777"
+
+  registrar:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: registrar
+    restart: unless-stopped
+    environment:
+      <<: *board-env
+      BOARD_PORT: "8080"
+      BOARD_REAL_IP_HEADER: cf-connecting-ip
+      BOARD_REGISTRY_PATH: /registry/registry.sqlite
+      # The one secret here: what signs certificates. Set it (64 hex characters) or it is made once and kept in the volume.
+      BOARD_SIGNING_KEY: ${BOARD_SIGNING_KEY:-}
+      BOARD_SIGNING_KEY_PATH: /registry/signing.key
+    volumes:
+      - registry:/registry
+    expose:
+      - "8080"
+
+  # Public access through a Cloudflare tunnel, with two public hostnames:
+  #   relay hostname      ->  http://strfry:7777      (WebSocket works through tunnels)
+  #   registrar hostname  ->  http://registrar:8080
+  # Start it with:  docker compose --profile tunnel up -d   (needs TUNNEL_TOKEN)
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+
+volumes:
+  strfry-db:
+  registry:
