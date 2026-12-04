@@ -47,6 +47,7 @@ const market: MarketJson = {
   maker: 'lmsr',
   b: 144269504,
   collateralMicro: '100000000',
+  gifted: false,
   creatorFeeShareBps: 0,
   outcomes: [],
   volumeMicro: '0',

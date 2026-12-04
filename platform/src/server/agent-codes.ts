@@ -12,6 +12,7 @@ import { ApiError } from './api/errors';
 import { clientIp } from './api/http';
 import { isUserBanned, requireUserNotBanned } from './bans';
 import { browserSignInUrl, revokeUnprovenAccess } from './better-auth';
+import { refuseDeletedAddress } from './deletion';
 import { institutionFor } from './invites';
 import { sendMail } from './mail';
 import { userForEmail } from './onboarding';
@@ -143,6 +144,8 @@ export async function requestAgentCode(rawEmail: string, database: Database = ge
       `accounts are open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
     );
   }
+  // As at sign-up: an address whose account was deleted makes no new one (#360).
+  await refuseDeletedAddress(email, database);
   const budget = await consume(`agent-code-mail:${email}`, MAIL_BUDGET);
   if (!budget.allowed) {
     throw new ApiError(

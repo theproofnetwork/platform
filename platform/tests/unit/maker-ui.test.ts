@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MarketJson, QuoteJson } from '@/components/market-types';
+import { FEE_POT_TIP } from '@/lib/fee';
+import { money } from '@/lib/format';
 import { LMSR_UI } from '@/lib/lmsr-ui';
 import {
   curveOf,
@@ -24,9 +26,8 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh() {}, push() {} }),
   usePathname: () => '/problems/100',
 }));
-const { Depth } = await import('@/app/problems/[slug]/Depth');
 const { MarketDetails, marketDetails } = await import('@/app/problems/[slug]/MarketDetails');
-const { QuoteExtras } = await import('@/app/problems/[slug]/TradeBox');
+const { QuoteExtras, TradeLines } = await import('@/app/problems/[slug]/TradeBox');
 const { CollateralField } = await import('@/app/create/CollateralField');
 const { Cost } = await import('@/app/create/CreateLive');
 const { sharesForStake } = await import('@/components/quote');
@@ -39,12 +40,13 @@ const { sharesForStake } = await import('@/components/quote');
 
 const UNIT = 1_000_000n;
 
-/** A type with no depth block, no price line and no size parameter: the page shows only what is the same for all. */
+/** A type with no collateral line, no fee tip, no price line and no size parameter: the page shows only what is the same for all. */
 const FAKE_UI: MakerUi = {
   label: 'Order book (fake)',
   how: 'Orders meet one another.',
   sizeLabel: null,
-  depth: false,
+  tradeLines: () => [],
+  feeTip: null,
   priceImpact: false,
   collateralNote: 'FAKE-NOTE: the collateral backs the book.',
   collateralDepth: false,
@@ -105,15 +107,16 @@ describe('the pages follow the maker type (issue #408)', () => {
 
   it('F-408-ui-unknown: a type the page was not built for shows no block of its own, and offers no trade', () => {
     const ui = makerUi('from-the-future');
-    expect([ui.label, ui.depth, ui.priceImpact, ui.collateralDepth, ui.sizeLabel]).toEqual([
+    expect([ui.label, ui.feeTip, ui.priceImpact, ui.collateralDepth, ui.sizeLabel]).toEqual([
       'from-the-future',
-      false,
+      null,
       false,
       false,
       null,
     ]);
+    expect(ui.tradeLines({ collateralMicro: '100000000', b: 144269504 })).toEqual([]);
     expect(sharesForStake(market({ maker: 'from-the-future' }), 0, 10n * UNIT)).toBe(0n);
-    expect(html(createElement(Depth, { market: market({ maker: 'from-the-future' }), several: false }))).toBe('');
+    expect(html(createElement(TradeLines, { market: market({ maker: 'from-the-future' }), ui }))).toBe('');
   });
 
   it('F-408-ui-details: the market page says its maker, the size parameter that maker has, and the creator’s share of the fees', () => {
@@ -135,13 +138,24 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(marketDetails(market({ maker: 'fake-book' }), false)).not.toMatch(/liquidity b/i);
   });
 
-  it('F-408-ui-depth: the depth block is the LMSR’s, and a type without one has none', () => {
-    expect(html(createElement(Depth, { market: market(), several: false }))).toContain('one share moves the odds');
+  it('F-408-ui-trade-lines: the trade box shows the LMSR’s collateral with its number, and a maker without one shows no line', () => {
+    const lm = html(createElement(TradeLines, { market: market(), ui: makerUi('lmsr') }));
+    expect(lm).toContain('Collateral');
+    expect(lm).toContain(money(100n * UNIT, 0));
+    // How far a share moves the odds is not on the line: only what the collateral is.
+    expect(lm).not.toContain('one share moves');
+    const [line] = makerUi('lmsr').tradeLines(market());
+    expect(line.tip).toContain('the most it can lose');
+    expect(line.tip).toContain('A larger one is a deeper market');
+    expect(line.tip).not.toMatch(/one share|a buy of|move less/);
+    // A maker with no market-maker collateral (a book) has no such line, whatever its market says.
     registerMakerUi('fake-book', FAKE_UI);
-    expect(html(createElement(Depth, { market: market({ maker: 'fake-book' }), several: false }))).toBe('');
+    expect(html(createElement(TradeLines, { market: market({ maker: 'fake-book' }), ui: makerUi('fake-book') }))).toBe(
+      '',
+    );
   });
 
-  it('F-408-ui-trade-box: the fee is said before the trade, on top of a buy and out of a sell; the price line is the maker’s', () => {
+  it('F-408-ui-trade-box: the fee is said before the trade, as "Fee" with a "?" where the maker says what it does; the price line is the maker’s', () => {
     const quote: QuoteJson = {
       marketId: 'm1',
       outcome: 'yes',
@@ -153,7 +167,9 @@ describe('the pages follow the maker type (issue #408)', () => {
     };
     const lmsrUi = makerUi('lmsr');
     const buy = html(createElement(QuoteExtras, { quote, mode: 'buy', side: 'yes', ui: lmsrUi, closesAll: false }));
-    expect(buy).toContain('Fee, on top');
+    // Just "Fee", for a buy as for a sell: the order summary says which way it goes.
+    expect(buy).toMatch(/>Fee<button[^>]*aria-label="About the fee"/);
+    expect(buy).not.toContain('on top');
     expect(buy).toContain('0.05');
     expect(buy).toContain('You pay in all');
     expect(buy).toContain('5.05');
@@ -169,8 +185,12 @@ describe('the pages follow the maker type (issue #408)', () => {
         closesAll: false,
       }),
     );
-    expect(sell).toContain('Fee, already taken off');
+    expect(sell).toMatch(/>Fee<button[^>]*aria-label="About the fee"/);
+    expect(sell).not.toContain('already taken off');
     expect(sell).not.toContain('You pay in all');
+    // The "?" says one line, which is the maker's.
+    expect(lmsrUi.feeTip).toBe(FEE_POT_TIP);
+    expect(FEE_POT_TIP).not.toContain('\n');
 
     // No fee, nothing about one; a quote from before fees has no field at all.
     const bare = html(
@@ -196,7 +216,9 @@ describe('the pages follow the maker type (issue #408)', () => {
 
     // A second type with no price line: the fee line stays (it is the platform's), the price line goes.
     const fake = html(createElement(QuoteExtras, { quote, mode: 'buy', side: 'yes', ui: FAKE_UI, closesAll: false }));
-    expect(fake).toContain('Fee, on top');
+    // A maker whose fee goes into no pot that refunds a collateral shows the fee without the "?".
+    expect(fake).toContain('>Fee<');
+    expect(fake).not.toContain('About the fee');
     expect(fake).not.toContain('Yes price');
   });
 
@@ -228,12 +250,13 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(fake).not.toContain('One share moves the odds');
     expect(fake).not.toContain('You put all of it at risk');
 
-    const cost = (maker: string, tradeFeeBps: number, creatorFeeShareBps: number) =>
+    const cost = (maker: string, tradeFeeBps: number, creatorFeeShareBps: number, giftAvailable = false) =>
       html(
         createElement(Cost, {
           collateralMicro: (100n * UNIT).toString(),
           balanceMicro: (1000n * UNIT).toString(),
           short: false,
+          giftAvailable,
           maker,
           tradeFeeBps,
           creatorFeeShareBps,
@@ -249,6 +272,11 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(withFee).toContain('25% of the rest is yours');
     expect(withFee).toContain('what is left goes to the platform');
     expect(cost('lmsr', 100, 0)).not.toContain('is yours');
+    // A market the platform pays for (a free creation) has no creator's loss or share to tell: the fees go to the platform.
+    const gift = cost('lmsr', 100, 2500, true);
+    expect(gift).toContain('a fee of 1%');
+    expect(gift).toContain('the fees go to the platform');
+    expect(gift).not.toContain('is yours');
   });
 });
 
@@ -266,23 +294,14 @@ describe('F-408-ui-second-maker: what a page computes follows the maker, not the
 
   const hyper = (over: Partial<MarketJson> = {}) => market({ maker: HYPERBOLIC_TYPE, b: 200_000_000, ...over });
 
-  it('the depth block and its hover say what this maker’s collateral does', () => {
-    const lm = html(createElement(Depth, { market: market(), several: false }));
-    expect(lm).toContain('0.17</span> points');
-    const hy = html(createElement(Depth, { market: hyper(), several: false }));
-    // 4 · (¼)^1.5 / s per share at 50% with s = 200: a quarter of a point, not the LMSR's 0.17.
-    expect(hy).toContain('0.25</span> points');
-    expect(hy).not.toContain('0.17');
-  });
-
-  it('the hover is the maker’s sentence, and a small buy moves the price as its curve says', async () => {
-    const { depthHint } = await import('@/app/problems/[slug]/Depth');
-    expect(depthHint(market())).toContain('b · ln 2, with b = 144');
-    const hint = depthHint(hyper());
-    expect(hint).toContain('FAKE-HYP-ABOUT: the collateral is half of s = 200.');
-    expect(hint).not.toContain('ln 2');
-    // 10 units on YES from 50% with s = 200: d = 2c(c+R)/(2c+R) = 19.09, price ½(1 + d/√(d² + 200²)) = 54.8%.
-    expect(hint).toContain('takes them to 54.8%');
+  it('the trade box’s collateral line is this maker’s: its amount, and its sentence on hover', () => {
+    expect(html(createElement(TradeLines, { market: market(), ui: makerUi('lmsr') }))).toContain(money(100n * UNIT, 0));
+    const ui = makerUi(HYPERBOLIC_TYPE);
+    expect(html(createElement(TradeLines, { market: hyper(), ui }))).toContain(money(100n * UNIT, 0));
+    const [line] = ui.tradeLines(hyper());
+    expect(line.tip).toBe('FAKE-HYP-ABOUT: the collateral is half of s = 200.');
+    expect(line.tip).not.toContain('ln 2');
+    expect(makerUi('lmsr').tradeLines(market())[0].tip).toContain('b · ln 2, with b = 144');
   });
 
   it('the create page’s depth text and its risk line are this maker’s', () => {

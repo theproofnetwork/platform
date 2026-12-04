@@ -42,6 +42,7 @@ function market(id: string, over: Partial<MarketJson> = {}): MarketJson {
     maker: 'lmsr',
     b: 100,
     collateralMicro: '0',
+    gifted: false,
     creatorFeeShareBps: 0,
     outcomes: [],
     volumeMicro: '0',

@@ -1,22 +1,24 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { Suspense } from 'react';
+import { notFound, redirect } from 'next/navigation';
+import { cache, Suspense } from 'react';
 import { BlockSkeleton, LinesSkeleton } from '@/components/Skeleton';
-import { AccountTick } from '@/components/AccountHandle';
 import { Markdown } from '@/components/Markdown';
-import { Badge, Button, RuledList, SectionHeading } from '@/components/ui';
-import { ago, day } from '@/lib/format';
+import { Button, RuledList, SectionHeading } from '@/components/ui';
+import { ago } from '@/lib/format';
 import { problemPath } from '@/lib/links';
 import { viewerFromHeaders } from '@/server/auth';
 import { sendableMicro } from '@/server/transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { BAN_REASON_MAX, findBan } from '@/server/bans';
 import { listAccountComments } from '@/server/comments';
-import { findProfile, profilePositions, readerOf } from '@/server/views';
+import { formerHolderOf } from '@/server/handles';
+import { userPath } from '@/lib/paths';
+import { findProfile, profilePositions, readerOf, type ProfileView } from '@/server/views';
 import { BanControl } from './BanControl';
-import { ProfilePositions } from './Positions';
+import { MARKETS_SHOWN, OpenPositions, ResolvedPositions } from './Positions';
+import { ProfileFold, ProfileWho } from './ProfileSections';
 import { SendMoney } from '@/components/SendMoney';
 import { TitleText } from '@/components/TitleText';
 
@@ -36,97 +38,115 @@ async function find(params: Props['params']) {
   return { viewer, profile: await findProfile(decodeURIComponent((await params).handle), readerOf(viewer)) };
 }
 
+/** Their positions, read once for the Markets section and the fold, which both show some of them (#389). */
+const heldBy = cache((id: string) => profilePositions(id));
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { profile } = await find(params);
-  return profile ? { title: `${profile.displayName} (@${profile.handle}) · qedmarket` } : {};
+  if (!profile) return {};
+  // A deleted account (#360) is not something to find through a search engine.
+  return {
+    title: `${profile.displayName} (@${profile.handle}) · qedmarket`,
+    ...(profile.deleted && { robots: { index: false } }),
+  };
 }
 
 /**
- * Someone's public profile: who they are, whether an agent, their exact
- * positions grouped by problem with the resolved ones apart (issue #47), and
- * what they have written, newest first. What `GET /api/v1/accounts/{handle}`,
- * its `/positions` and its `/comments` return; never a balance. A signed-in
- * viewer can send them money from here (`POST /api/v1/me/transfers`, issue #70), unless transfers are paused (#285). Comments are
- * paged with plain links, so it works without JavaScript.
+ * Someone's public profile, in three groups (#389): who they are (name, whether an agent, institution, links), what
+ * they did (the markets they hold a position in, exact shares per problem (issue #47), then what they have written,
+ * newest first), and the rest folded: more markets, their resolved positions, and for a signed-in viewer sending them money
+ * (`POST /api/v1/me/transfers`, issue #70, unless transfers are paused, #285) and for an admin the ban (#80). What
+ * `GET /api/v1/accounts/{handle}`, its `/positions` and its `/comments` return; never a balance, and never how
+ * many trades or markets (#78). Comments are paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const { viewer, profile } = await find(params);
-  if (!profile) notFound();
+  if (!profile) {
+    // A handle its person has changed (#360) leads to their current one, whatever page of comments was asked for.
+    // Temporary (307, `redirect`'s default), never `permanentRedirect`: they can change the handle again, and once
+    // the 90 days they hold the old one are over somebody else can take it, so a browser or a search engine must
+    // not remember "old becomes new" for good. Nothing has streamed yet, so this is a real redirect, not a refresh tag.
+    const former = await formerHolderOf(decodeURIComponent((await params).handle));
+    if (former) {
+      const cursor = (await searchParams).cursor;
+      const first = Array.isArray(cursor) ? cursor[0] : cursor;
+      redirect(`${userPath(former.handle)}${first ? `?cursor=${encodeURIComponent(first)}` : ''}`);
+    }
+    notFound();
+  }
   const raw = (await searchParams).cursor;
   const cursor = (Array.isArray(raw) ? raw[0] : raw) || undefined;
   const base = `/u/${encodeURIComponent(profile.handle)}`;
-  const other = viewer !== null && viewer.account.id !== profile.id;
 
   // Who it is shows once the profile is found, which decides a 404; the rest streams in, each part when read (#289).
 
   return (
     <main>
-      <div className="mt-2 text-center">
-        <h1 className="mb-1 inline-flex items-baseline gap-2 text-[30px] leading-tight font-normal max-sm:text-2xl">
-          {profile.isBot && <Badge className="self-center">agent</Badge>}
-          {profile.displayName}
-          <AccountTick official={profile.official} />
-          {profile.banned && (
-            <Badge tone="down" className="self-center">
-              banned
-            </Badge>
-          )}
-        </h1>
-        <div className="font-mono text-[13px] text-muted">
-          @{profile.handle} · joined {day(profile.createdAt)} · {count(profile.commentCount, 'comment')} ·{' '}
-          {count(profile.submissionCount, 'proof')} submitted
-        </div>
-      </div>
-
-      {/* A signed-in trader can send this one money (issue #70); never themselves, and not while transfers are
-          paused (issue #285). */}
-      {!cursor && other && TRANSFERS_ENABLED && (
-        <Suspense fallback={<BlockSkeleton className="mx-auto mt-6 h-10 max-w-sm" />}>
-          <Send viewer={viewer} handle={profile.handle} />
-        </Suspense>
-      )}
-      {/* Admins only, and never on their own profile: they can't ban themselves (issue #80). */}
-      {other && viewer.isAdmin && (
-        <Suspense fallback={null}>
-          <Ban handle={profile.handle} />
-        </Suspense>
-      )}
+      <ProfileWho profile={profile} />
 
       {/* On the first page of comments only: the later pages are for reading back. */}
       {!cursor && (
         <Suspense fallback={<BlockSkeleton className="mt-10 h-40 w-full" />}>
-          <Positions id={profile.id} />
+          <Markets id={profile.id} />
         </Suspense>
       )}
 
       <section className="mt-10">
-        <SectionHeading className="mb-2">Comments</SectionHeading>
+        <SectionHeading className="mb-2">
+          Comments
+          {profile.commentCount > 0 && (
+            <span className="ml-2 font-sans text-[13px] text-faint">{profile.commentCount.toLocaleString('en')}</span>
+          )}
+        </SectionHeading>
         <Suspense key={cursor ?? ''} fallback={<LinesSkeleton lines={6} className="mt-3" />}>
           <Comments id={profile.id} cursor={cursor} base={base} />
         </Suspense>
       </section>
+
+      <Suspense fallback={null}>
+        <More viewer={viewer} profile={profile} first={!cursor} />
+      </Suspense>
     </main>
   );
 }
 
 type FoundViewer = NonNullable<Awaited<ReturnType<typeof find>>['viewer']>;
 
-async function Send({ viewer, handle }: { viewer: FoundViewer; handle: string }) {
-  // What the viewer may send: only earned money (issue #70, decided on #97).
-  const sendable = await sendableMicro(viewer.account);
-  return <SendMoney to={handle} sendableMicro={sendable.toString()} className="mx-auto mt-6 max-w-sm" />;
+async function Markets({ id }: { id: string }) {
+  return <OpenPositions open={(await heldBy(id)).open.slice(0, MARKETS_SHOWN)} />;
 }
 
-async function Ban({ handle }: { handle: string }) {
-  const ban = await findBan(handle);
+/**
+ * The folded rest (#389), nothing when there is none: the markets past the first few; their resolved positions; sending them money, to a signed-in
+ * trader but never themselves, and not while transfers are paused (issue #285), and only earned money (issue #70,
+ * decided on #97); and for an admin, never on their own profile, the ban (issue #80: they can't ban themselves).
+ * The later pages of comments have only the ban.
+ */
+async function More({ viewer, profile, first }: { viewer: FoundViewer | null; profile: ProfileView; first: boolean }) {
+  // A deleted account (#360) can be neither sent money nor banned: nobody is there to receive or to be told.
+  const other = viewer !== null && viewer.account.id !== profile.id && !profile.deleted ? viewer : null;
+  const [held, sendable, ban] = await Promise.all([
+    first ? heldBy(profile.id) : null,
+    first && other && TRANSFERS_ENABLED ? sendableMicro(other.account) : null,
+    other?.isAdmin ? findBan(profile.handle) : null,
+  ]);
+  const resolved = held?.resolved ?? [];
+  const rest = held?.open.slice(MARKETS_SHOWN) ?? [];
+  const what = [
+    rest.length > 0 && 'more markets',
+    resolved.length > 0 && 'resolved markets',
+    sendable !== null && 'send money',
+    ban && 'admin',
+  ].filter(Boolean);
+  if (what.length === 0) return null;
   return (
-    ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />
+    <ProfileFold what={what.join(', ')}>
+      <OpenPositions open={rest} heading="More markets" id="more-markets" />
+      {resolved.length > 0 && <ResolvedPositions resolved={resolved} />}
+      {sendable !== null && <SendMoney to={profile.handle} sendableMicro={sendable.toString()} className="max-w-sm" />}
+      {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
+    </ProfileFold>
   );
-}
-
-async function Positions({ id }: { id: string }) {
-  const held = await profilePositions(id);
-  return <ProfilePositions open={held.open} resolved={held.resolved} />;
 }
 
 async function Comments({ id, cursor, base }: { id: string; cursor: string | undefined; base: string }) {
@@ -175,8 +195,4 @@ async function Comments({ id, cursor, base }: { id: string; cursor: string | und
       )}
     </>
   );
-}
-
-function count(n: number, noun: string): string {
-  return `${n.toLocaleString('en')} ${noun}${n === 1 ? '' : 's'}`;
 }

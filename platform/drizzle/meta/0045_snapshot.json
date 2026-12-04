@@ -1,6 +1,6 @@
 {
-  "id": "769365b9-4e38-42f8-8f17-de4529dc1bb7",
-  "prevId": "e0e6db37-2655-4bc0-af2b-65e672ccb685",
+  "id": "6111c9ba-e116-406c-9a70-f4e6147ac149",
+  "prevId": "d40b0509-a40c-4655-ad21-39e52524fcb0",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -114,6 +114,77 @@
         "account_ban_events_reason": {
           "name": "account_ban_events_reason",
           "value": "(\"account_ban_events\".\"action\" = 'banned') = (\"account_ban_events\".\"reason\" is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.account_links": {
+      "name": "account_links",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "account_links_account_id_accounts_id_fk": {
+          "name": "account_links_account_id_accounts_id_fk",
+          "tableFrom": "account_links",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "account_links_account_id_kind_pk": {
+          "name": "account_links_account_id_kind_pk",
+          "columns": [
+            "account_id",
+            "kind"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "account_links_value_length": {
+          "name": "account_links_value_length",
+          "value": "char_length(\"account_links\".\"value\") between 1 and 320"
         }
       },
       "isRLSEnabled": false
@@ -259,6 +330,18 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "deletion_requested_at": {
+          "name": "deletion_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -273,6 +356,21 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_handle_lower_idx": {
+          "name": "accounts_handle_lower_idx",
+          "columns": [
+            {
+              "expression": "lower(\"handle\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -353,6 +451,10 @@
         "accounts_max_open_runs_not_negative": {
           "name": "accounts_max_open_runs_not_negative",
           "value": "\"accounts\".\"max_open_runs\" >= 0"
+        },
+        "accounts_deleted_was_requested": {
+          "name": "accounts_deleted_was_requested",
+          "value": "\"accounts\".\"deleted_at\" is null or \"accounts\".\"deletion_requested_at\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -1304,6 +1406,32 @@
       },
       "isRLSEnabled": false
     },
+    "public.deleted_emails": {
+      "name": "deleted_emails",
+      "schema": "",
+      "columns": {
+        "email_hash": {
+          "name": "email_hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.events": {
       "name": "events",
       "schema": "",
@@ -1532,6 +1660,112 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.handle_history": {
+      "name": "handle_history",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "handle_lower": {
+          "name": "handle_lower",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reserved_until": {
+          "name": "reserved_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "handle_history_handle_idx": {
+          "name": "handle_history_handle_idx",
+          "columns": [
+            {
+              "expression": "handle_lower",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "handle_history_account_idx": {
+          "name": "handle_history_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "handle_history_account_id_accounts_id_fk": {
+          "name": "handle_history_account_id_accounts_id_fk",
+          "tableFrom": "handle_history",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "handle_history_reserved_after_change": {
+          "name": "handle_history_reserved_after_change",
+          "value": "\"handle_history\".\"reserved_until\" > \"handle_history\".\"changed_at\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.invites": {
@@ -2478,27 +2712,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "maker": {
-          "name": "maker",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'lmsr'"
-        },
-        "fee_pot_micro": {
-          "name": "fee_pot_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        },
-        "creator_fee_share_bps": {
-          "name": "creator_fee_share_bps",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "resolved_outcome_id": {
           "name": "resolved_outcome_id",
           "type": "uuid",
@@ -2822,14 +3035,6 @@
           "name": "markets_kind",
           "value": "\"markets\".\"kind\" in ('solved_by')"
         },
-        "markets_fee_pot_not_negative": {
-          "name": "markets_fee_pot_not_negative",
-          "value": "\"markets\".\"fee_pot_micro\" >= 0"
-        },
-        "markets_creator_fee_share": {
-          "name": "markets_creator_fee_share",
-          "value": "\"markets\".\"creator_fee_share_bps\" between 0 and 5000"
-        },
         "markets_pause_has_reason": {
           "name": "markets_pause_has_reason",
           "value": "(\"markets\".\"paused_at\" is null) = (\"markets\".\"pause_reason\" is null)"
@@ -2889,20 +3094,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "redeemed_micro": {
-          "name": "redeemed_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
-        },
-        "fee_micro": {
-          "name": "fee_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "0"
         },
         "price_before": {
           "name": "price_before",
@@ -3055,16 +3246,7 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "orders_redeemed_not_negative": {
-          "name": "orders_redeemed_not_negative",
-          "value": "\"orders\".\"redeemed_micro\" >= 0"
-        },
-        "orders_fee_not_negative": {
-          "name": "orders_fee_not_negative",
-          "value": "\"orders\".\"fee_micro\" >= 0"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.outcomes": {
@@ -3213,12 +3395,6 @@
         "slug": {
           "name": "slug",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "collateral_micro": {
-          "name": "collateral_micro",
-          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },
@@ -4016,58 +4192,6 @@
           ]
         }
       },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.settings": {
-      "name": "settings",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "value": {
-          "name": "value",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "settings_updated_by_accounts_id_fk": {
-          "name": "settings_updated_by_accounts_id_fk",
-          "tableFrom": "settings",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -7072,9 +7196,7 @@
         "settlement",
         "adjustment",
         "refund",
-        "transfer",
-        "redeem",
-        "fee"
+        "transfer"
       ]
     },
     "public.market_status": {

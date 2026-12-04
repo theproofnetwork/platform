@@ -130,6 +130,15 @@ export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): voi
   expect(impl.ui, `${impl.type}: the maker carries the descriptor the pages read`).toBe(ui);
   const { b } = impl.open(100n * UNIT);
   const curve = ui.curve(b);
+
+  // The trade box's extra lines are a label, an amount and one line of hover each; a maker with none shows none. The
+  // "?" next to the fee is one line, or absent.
+  for (const line of ui.tradeLines({ collateralMicro: (100n * UNIT).toString(), b })) {
+    expect(line.label, `${impl.type}: a trade line has a label`).not.toBe('');
+    expect(() => BigInt(line.valueMicro), `${impl.type}: a trade line's amount is in micro-units`).not.toThrow();
+    expect(line.tip, `${impl.type}: a trade line says what it is, in one line`).toMatch(/^[^\n]+$/);
+  }
+  if (ui.feeTip !== null) expect(ui.feeTip, `${impl.type}: the fee tip is one line`).toMatch(/^[^\n]+$/);
   for (const shares of states().filter((s) => s[0] > 0n || s[1] > 0n)) {
     const state = impl.stateOf(b, shares);
     const p = impl.yesPrice(state);

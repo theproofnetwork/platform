@@ -110,10 +110,10 @@ export function lossShare(winnerAt: number): number {
   return Math.max(0, Math.log(2 * winnerAt) / Math.LN2);
 }
 
-/** What the LMSR's collateral means for trading: the pages' Depth block and the create page's slider. */
+/** What the LMSR's collateral means for trading: the create page's slider, and the hover on the trade box's collateral line. */
 export const LMSR_DEPTH: DepthModel = {
   about: (sizeMicro) =>
-    `The market maker’s collateral: the most it can lose, b · ln 2, with b = ${Math.round(sizeMicro / 1_000_000)}. A larger one is a deeper market, and the odds move less per trade.`,
+    `The market maker’s collateral: the most it can lose, b · ln 2, with b = ${Math.round(sizeMicro / 1_000_000)}. A larger one is a deeper market.`,
   pointsPerShare,
   priceAfterBuy,
   lossShare,

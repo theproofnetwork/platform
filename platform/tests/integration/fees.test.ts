@@ -5,7 +5,16 @@ import { quote, resolve, trade, voidMarket } from '@/server/engine';
 import { checkMoney } from '@/server/money-check';
 import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { api, personWithToken } from './api-client';
-import { balanceOf, closePool, db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpers';
+import {
+  balanceOf,
+  closePool,
+  db,
+  givenGiftTreasury,
+  makeMarket,
+  makeTrader,
+  resetDatabase,
+  totalBalance,
+} from './helpers';
 
 /**
  * Issue #408: the trade fee. `f · min(a, 1 − a) · shares` on the cash of a trade, on top of a buy's cost and out of a
@@ -235,6 +244,50 @@ describe('the trade fee (issue #408)', () => {
     const share = pot / 2n;
     expect(await balanceOf(creator.id)).toBe(1000n * M - K + remainder + share);
     expect(await treasuryBalance()).toBe(pot - share);
+    await expectBooksAdd(granted);
+  });
+
+  it('F-408-fee-gift: a market the treasury funded (a free creation, #381) pays its remainder and its fees to the treasury, not to its creator; a void gives every fee back', async () => {
+    const creator = await makeTrader('creator');
+    const alice = await makeTrader('alice');
+    await givenGiftTreasury(2n);
+    await configure(500, 5000);
+    const m = await makeMarket(creator.id, 'gift-fees');
+    const opened = await marketRow(m.marketId);
+    expect(opened.collateralSponsorId).not.toBeNull();
+    expect(await balanceOf(creator.id)).toBe(1000n * M);
+    const granted = await totalBalance();
+    for (let i = 0; i < 4; i += 1) {
+      await trade(alice.id, m.marketId, m.yes, 50n * M, MAX, null, db);
+      await trade(alice.id, m.marketId, m.yes, -50n * M, MAX, null, db);
+    }
+    const pot = (await marketRow(m.marketId)).feePotMicro;
+    expect(pot).toBeGreaterThan(5n * M);
+    const treasuryBefore = await treasuryBalance();
+    const remainder = (await balanceOf(opened.makerAccountId)) - pot;
+    expect(await resolve(m.marketId, 'no', null, db)).toBe(true);
+    // The creator paid nothing and is paid nothing: the funder gets the remainder and all of the pot.
+    expect(await balanceOf(creator.id)).toBe(1000n * M);
+    expect(await treasuryBalance()).toBe(treasuryBefore + remainder + pot);
+    await expectBooksAdd(granted);
+  });
+
+  it('F-408-fee-gift-void: voiding a market the treasury funded gives the treasury its collateral and every trader its fees back', async () => {
+    const creator = await makeTrader('creator');
+    const alice = await makeTrader('alice');
+    const admin = await makeTrader('admin', 0n);
+    await db.update(accounts).set({ isAdmin: true }).where(eq(accounts.id, admin.id));
+    await givenGiftTreasury(2n);
+    await configure(500, 5000);
+    const m = await makeMarket(creator.id, 'gift-void');
+    const granted = await totalBalance();
+    const treasuryBefore = await treasuryBalance();
+    await trade(alice.id, m.marketId, m.yes, 50n * M, MAX, null, db);
+    await trade(alice.id, m.marketId, m.yes, -20n * M, MAX, null, db);
+    await voidMarket(m.marketId, admin.id, 'test', db);
+    expect(await balanceOf(alice.id)).toBe(1000n * M);
+    expect(await balanceOf(creator.id)).toBe(1000n * M);
+    expect(await treasuryBalance()).toBe(treasuryBefore + K);
     await expectBooksAdd(granted);
   });
 

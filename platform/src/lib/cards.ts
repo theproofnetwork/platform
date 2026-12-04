@@ -90,11 +90,22 @@ export function challengeForecasts(card: CardJson): { now: Forecast | null; dayA
   };
 }
 
-/** A price change worth an arrow: at least half a percentage point. */
+/** A price change worth showing: at least half a percentage point. */
 export function priceChange(m: CardMarket): number | null {
   if (m.yesDayAgo === null) return null;
   const d = m.yes - m.yesDayAgo;
   return Math.abs(d) >= 0.005 ? d : null;
+}
+
+/** A YES price move in percentage points, unsigned, one decimal at most: `3`, `1.5`. */
+export function pointsAbs(d: number): string {
+  const pts = Math.round(Math.abs(d) * 1000) / 10;
+  return Number.isInteger(pts) ? String(pts) : pts.toFixed(1);
+}
+
+/** The same, signed as on a ticker: `+3`, `−1.5`. */
+export function pointsLabel(d: number): string {
+  return `${d > 0 ? '+' : '−'}${pointsAbs(d)}`;
 }
 
 /** The sum of the markets' volumes. */
@@ -124,10 +135,15 @@ export function cardVerifier(v: {
 }
 
 /**
- * How a challenge card shows 𝔼's move (`shift` days, later positive): later is
- * ▼ red, since a later expected solve date means the prices sank; earlier ▲
- * green (the user, on #77).
+ * How a challenge card shows 𝔼's move (`shift` days, later positive): signed
+ * days, `+3d`, `−3d` or `±0d`, with no arrow (a red ▼ on every card read as
+ * all markets falling). Its colour is `shiftTone`: later red, earlier green,
+ * none grey (the user, on #382).
  */
-export function shiftArrow(shift: number): 'up' | 'down' | null {
-  return shift > 0 ? 'down' : shift < 0 ? 'up' : null;
+export function shiftLabel(shift: number): string {
+  return shift > 0 ? `+${shift}d` : shift < 0 ? `−${-shift}d` : '±0d';
+}
+
+export function shiftTone(shift: number): 'later' | 'earlier' | 'same' {
+  return shift > 0 ? 'later' : shift < 0 ? 'earlier' : 'same';
 }

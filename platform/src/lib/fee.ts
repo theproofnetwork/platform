@@ -7,6 +7,12 @@
  * the creator at the end, up to what the creator put in, to the creator's share of the rest, and to the treasury.
  */
 
+/**
+ * What the "?" next to "Fee" in the trade box says, in one line, for a market that has a collateral: where a fee goes and
+ * what it does for the collateral. A maker's descriptor (`MakerUi.feeTip`) says it, or says nothing.
+ */
+export const FEE_POT_TIP = 'Fees go into the market’s pot, which refunds the market’s collateral over time.';
+
 /** The fee in basis points (1 bp = 0.01%): 0 until an admin sets it, at most 5%. */
 export const TRADE_FEE_BPS = { default: 0, min: 0, max: 500 } as const;
 

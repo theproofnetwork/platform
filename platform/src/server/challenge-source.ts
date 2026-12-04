@@ -2,8 +2,18 @@ import { and, asc, eq, gt, isNotNull, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { challenges, verifiers, type Challenge, type Verifier } from '@/db/schema';
 import { parametersOf, valueOf } from '@/lib/contract/parameters';
-import { blobUrl, excerptDeclaration, fullStatement, lineCount, modulePath, type Statement } from '@/lib/statement';
+import {
+  blobUrl,
+  excerptDeclaration,
+  fullStatement,
+  lineCount,
+  modulePath,
+  resolveImports,
+  type Statement,
+  type StatementImport,
+} from '@/lib/statement';
 import type { Db } from './ledger';
+import { loadSaved } from './sources';
 
 /**
  * The challenge's statement as Lean source, for the market page: the
@@ -41,6 +51,8 @@ export async function challengeStatement(
   const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
   // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
   const totalLines = challenge.sourceLines ?? lineCount(source);
+  // The two are different numbers under one link, so the page says which it shows (#385).
+  const linesOf = challenge.sourceLines === null ? 'module' : 'repository';
   const copiedAt = challenge.createdAt.toISOString();
   // The file explorer of the saved copy opens it there (#148); GitHub's is only the original.
   const filePath = modulePath(moduleName);
@@ -50,10 +62,30 @@ export async function challengeStatement(
     module: moduleName,
     commit,
     totalLines,
+    linesOf,
     copiedAt,
     bundleSha256: challenge.bundleSha256,
     filePath,
   };
+}
+
+/**
+ * What the challenge's module imports, each with its file in the saved copy when the copy holds it (#227), so the
+ * statement box can link the definitions the theorem is stated with. Read from the module file the snapshot kept
+ * (`challenges.source`), like the statement; whether a module is "in" the copy comes from the copy's own file tree
+ * (`loadSaved`), never from GitHub. Only an exact `Foo/Bar.lean` counts, so Mathlib and Lean, which the copy
+ * doesn't hold, stay plain. A copy that can't be read just leaves every import plain: the box still shows.
+ */
+export async function challengeImports(challenge: Challenge, options: { db?: Db } = {}): Promise<StatementImport[]> {
+  const { source } = challenge;
+  if (source === null) return [];
+  let paths: string[] = [];
+  try {
+    paths = (await loadSaved({ of: 'challenge', row: challenge }, options.db)).files.map((f) => f.path);
+  } catch {
+    // Plain text, as when the copy has no such file.
+  }
+  return resolveImports(source, paths);
 }
 
 /**

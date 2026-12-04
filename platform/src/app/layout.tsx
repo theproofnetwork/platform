@@ -4,6 +4,7 @@ import { Analytics } from '@/components/Analytics';
 import { ConfirmBanner } from '@/components/ConfirmBanner';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
+import { StatsBanner } from '@/components/StatsBanner';
 import { TermsBanner } from '@/components/TermsBanner';
 import { termsPrompt } from '@/lib/terms';
 import { viewerFromHeaders } from '@/server/auth';
@@ -60,6 +61,11 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   return (
     <html lang="en">
       <body>
+        {/* The site's numbers read the database too, so they stream in behind the frame with no placeholder: no room
+            is held for a bar that may not come (none when no number is worth showing, or it was closed, #372). */}
+        <Suspense fallback={null}>
+          <StatsBanner />
+        </Suspense>
         {/* The banners need the viewer, a read of the database: they follow the frame rather than hold it (#289). */}
         <Suspense fallback={null}>
           <ViewerBanners />

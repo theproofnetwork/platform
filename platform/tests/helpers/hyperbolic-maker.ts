@@ -1,3 +1,4 @@
+import { FEE_POT_TIP } from '@/lib/fee';
 import type { MakerUi } from '@/lib/maker-ui';
 import { registerMakerUi, unregisterMakerUi } from '@/lib/maker-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
@@ -108,7 +109,9 @@ export const HYPERBOLIC_UI: MakerUi = {
   label: 'Hyperbolic maker (fake)',
   how: 'FAKE-HYP-HOW: an algebraic curve prices every trade.',
   sizeLabel: 'curvature s',
-  depth: true,
+  // It has a collateral (half of s), so it says so in the trade box, in its own words; its fee goes the same way.
+  tradeLines: (m) => [{ label: 'Collateral', valueMicro: m.collateralMicro, tip: HYPERBOLIC_DEPTH.about(m.b) }],
+  feeTip: FEE_POT_TIP,
   priceImpact: true,
   collateralNote: 'FAKE-HYP-NOTE: half of the curvature is the most the maker can lose.',
   collateralDepth: true,

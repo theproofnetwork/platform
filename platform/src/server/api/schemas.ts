@@ -11,11 +11,13 @@ import {
 import { CHECK_MARK_PROBLEM, hasCheckMark, verifierNameProblem } from '@/lib/names';
 import { MARKET_SORTS } from '@/lib/query';
 import { RANKING_SORTS } from '@/lib/ranking';
+import { STATS_PERIODS } from '@/lib/site-stats';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { CREATOR_FEE_SHARE_BPS, TRADE_FEE_BPS } from '@/lib/fee';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
+import { isBlankLink, LINK_KINDS, LINK_SITES, parseProfileLink, type LinkKind } from '@/lib/profile-links';
 import { REACTIONS, REACTORS_SHOWN } from '@/lib/reactions';
 import { STEP_STATUSES } from '@/lib/run-progress';
 import { RunResult } from '@/lib/runner';
@@ -306,7 +308,7 @@ export const VerifierList = z
     items: z.array(VerifierDetail),
     marketCollateralMicro: Micro.meta({
       description:
-        'What opening a market costs its creator by default, and the least it may cost: the collateral (`POST /markets`). It fixes `b`; a creator may put in more, up to `maxMarketCollateralMicro`.',
+        'What opening a market costs its creator by default, and the least it may cost: the collateral (`POST /markets`). It fixes `b`; a creator may put in more, up to `maxMarketCollateralMicro`. A market gift covers this amount, not more.',
     }),
     maxMarketCollateralMicro: Micro.meta({
       description:
@@ -428,13 +430,13 @@ export const VoidRequest = MarketActionRequest.extend({
 const VoidPlanFields = {
   refunds: z
     .array(z.object({ accountId: Id, handle: z.string(), refundMicro: Micro }))
-    .meta({ description: 'Each account that paid in net (buys minus sells), and gets it back.' }),
+    .meta({ description: 'Net trading refunds and the treasury’s collateral refund for a gift market.' }),
   clawbacks: z.array(z.object({ accountId: Id, handle: z.string(), owedMicro: Micro, collectedMicro: Micro })).meta({
     description:
       'Each account that took out more than it paid in: it pays that back, as far as its balance goes (`collectedMicro`).',
   }),
   creatorMicro: Micro.meta({
-    description: 'What the creator gets back: its collateral, plus or minus its own trades.',
+    description: 'What the creator gets back for its trades and any collateral it posted.',
   }),
   shortfallMicro: Micro.meta({
     description: 'What the clawbacks can’t collect, which the treasury pays so that every refund is whole.',
@@ -494,8 +496,9 @@ export const Market = z
         'The market maker’s size parameter (for `lmsr`, the liquidity parameter), in micro-units. Fixed at creation.',
     }),
     collateralMicro: Micro.meta({
-      description: 'What the creator paid in: the market maker’s maximum loss, `b · ln 2`.',
+      description: 'The market maker’s maximum loss, `b · ln 2`, paid by the creator or the treasury.',
     }),
+    gifted: z.boolean().meta({ description: 'The treasury funded this market’s collateral.' }),
     creatorFeeShareBps: z.number().int().meta({
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
@@ -753,14 +756,92 @@ export const RankedInstitutions = z
     items: z.array(
       z.object({
         name: z.string(),
-        traders: z.number().int().meta({ description: 'Its accounts on the ranking.' }),
+        traders: z.number().int().meta({
+          description: 'Its accounts on the ranking, including those who hide their institution (#370).',
+        }),
       }),
     ),
   })
   .meta({
     id: 'RankedInstitutions',
     description:
-      'The institutions with a board on the ranking: those an account shows (#370), with how many show it, the most first. One only hidden accounts are from has no board and isn’t listed.',
+      'The institutions with a board on the ranking: those an account shows (#370), with how many accounts are from it, the most first. `traders` counts every account from it, those who hide their institution too. One only hidden accounts are from has no board and isn’t listed.',
+  });
+
+export const SiteStatsQuery = z.object({
+  period: z.enum(STATS_PERIODS).default('7d').meta({
+    description:
+      'What to count over: the last `24h`, `7d` or `30d` (rolling windows ending now), or `all` time. Default `7d`.',
+  }),
+});
+
+const Count = z.number().int().min(0);
+
+export const SiteStats = z
+  .object({
+    period: z.enum(STATS_PERIODS),
+    since: TimestampOrNull.meta({ description: 'The start of the period; `null` for `all`.' }),
+    generatedAt: Timestamp.meta({
+      description: 'When these were counted. An answer is kept for a minute, so this may be up to a minute old.',
+    }),
+    accounts: z.object({
+      total: Count.meta({
+        description:
+          'Every account, people and agents: not the house’s (nor a market’s maker), not the platform’s own, not an admin’s. An account is made when its address is confirmed.',
+      }),
+      people: Count,
+      agents: Count.meta({ description: 'AI agents’ own accounts.' }),
+      new: Count.meta({ description: 'Accounts made in the period.' }),
+      newPeople: Count,
+      newAgents: Count,
+    }),
+    institutions: z.object({
+      shown: Count.meta({
+        description:
+          'The institutions shown on the site and the ranking (#343), as `GET /ranking/institutions` lists them.',
+      }),
+    }),
+    trading: z.object({
+      volumeMicro: Micro.meta({
+        description:
+          'What was traded in the period: every fill by the size of its cost, buys and sales alike, as a market’s volume counts it.',
+      }),
+      trades: Count.meta({ description: 'Fills in the period.' }),
+      activeTraders: Count.meta({
+        description: 'Accounts that made a fill in the period; not the platform’s own or an admin’s.',
+      }),
+      activeAgents: Count.meta({
+        description: 'Of the active traders, the AI agents’ own accounts.',
+      }),
+      allTimeVolumeMicro: Micro,
+      allTimeTrades: Count,
+    }),
+    markets: z.object({
+      open: Count.meta({ description: 'Trading now: open and before their due date.' }),
+      opened: Count.meta({ description: 'Opened in the period.' }),
+      resolved: Count.meta({ description: 'Resolved in the period.' }),
+      problemsSolved: Count.meta({
+        description: 'Problems with a market that resolved in the period because a proof was accepted.',
+      }),
+    }),
+    proofs: z.object({
+      submitted: Count.meta({ description: 'Submitted in the period, whatever the verdict.' }),
+      accepted: Count.meta({ description: 'Accepted (passed) in the period.' }),
+      allTimeSubmitted: Count,
+      allTimeAccepted: Count,
+    }),
+    comments: z.object({
+      count: Count.meta({ description: 'Written in the period; those an admin removed are left out.' }),
+    }),
+    liveVisitors: Count.nullable().meta({
+      description:
+        'People on the site this moment, from the analytics (kept half a minute), whatever the period. `null` when the platform has no such number: it is not configured, or the analytics did not answer in time.',
+    }),
+  })
+  .meta({
+    id: 'SiteStats',
+    description:
+      'Numbers for the whole site in one period (#372): no name and no count belongs to a person. For `all`, “in the period” and “all time” are the same. The counts are kept for a minute.',
   });
 
 export const HistoryQuery = z.object({
@@ -828,6 +909,10 @@ export const CreateMarketRequest = z
       description:
         'What you put in as the market maker’s collateral, in micro-units: its most possible loss, `b · ln 2`, so `b = collateral / ln 2` and a larger one is a deeper market (one share or one unit moves the odds less). By default and at least `marketCollateralMicro` (`GET /verifiers`); at most `maxMarketCollateralMicro`; never more than your balance. You put all of it at risk and get back what the maker did not lose when the market resolves. Otherwise `invalid_collateral` or `insufficient_balance`.',
     }),
+    requireGift: z.boolean().optional().meta({
+      description:
+        'Set to true to open the market only if a free creation is available. If unavailable, the request fails with market_gift_unavailable and the creator pays nothing.',
+    }),
   })
   .refine((v) => (v.challenge ? 1 : 0) + (v.newChallenge ? 1 : 0) === 1, {
     message: 'give exactly one of challenge, newChallenge',
@@ -852,7 +937,7 @@ export const PendingMarket = z
     slug: z.string().nullable(),
     collateralMicro: Micro.meta({
       description:
-        'What opening it charges the creator, when it opens: the `collateralMicro` they asked for, else the usual collateral.',
+        'The creator’s maximum charge while checking (the `collateralMicro` they asked for, else the usual collateral), or what they actually paid once opened: nothing for a market gift.',
     }),
     market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
     createdAt: Timestamp,
@@ -879,6 +964,17 @@ export const TradeRequest = z
   })
   .meta({ id: 'QuoteRequest' });
 
+// A fill's prices are those of the outcome traded, not always YES's (issue #384): a NO buy takes the NO price up
+// and the YES price down. The fields keep their values, which agents rely on; the web pages show YES.
+const OutcomePriceBefore = Price.meta({
+  description:
+    'The price of `outcome` before the trade, as a probability. For `no` it is the NO price, 1 − the YES price: a NO buy takes it up and YES down.',
+});
+const OutcomePriceAfter = Price.meta({
+  description:
+    'The price of `outcome` after the trade, as a probability. For `no` it is the NO price, 1 − the YES price.',
+});
+
 export const Quote = z
   .object({
     marketId: Id,
@@ -891,8 +987,8 @@ export const Quote = z
       description:
         'Added 2026-12-04 (issue #408). The trade fee, never negative: paid on top of `costMicro` for a buy, taken out of what a sell receives. It is `f · min(a, 1 − a) · shares`, rounded up, with `f` the `trade_fee_bps` setting as a fraction (100 bps = 1%) and `a` the average price `costMicro / sharesMicro`, so a trade at a price near 0 or 1 pays little. `"0"` while the fee is 0 and on the shares an order only redeems. It does not move the price. A buy needs `costMicro + feeMicro`; a sell receives `−costMicro − feeMicro`. `maxCostMicro` limits `costMicro` alone.',
     }),
-    priceBefore: Price,
-    priceAfter: Price,
+    priceBefore: OutcomePriceBefore,
+    priceAfter: OutcomePriceAfter,
     redeemedPairsMicro: Micro.meta({
       description:
         'Added 2026-12-04. The YES and NO pairs this order closes, in micro-shares of each outcome: all the pairs you would hold once it is filled, so buying the side opposite to one you hold closes as many pairs as it buys, up to your holding. `"0"` when none, and in a quote asked for without credentials. A pair is closed in the order itself, so `positionAfterMicro` is already without it and a position is never shown as a YES and a NO together.',
@@ -942,8 +1038,8 @@ export const Tape = z
         }),
         sharesMicro: Micro,
         costMicro: Micro,
-        priceBefore: Price,
-        priceAfter: Price,
+        priceBefore: OutcomePriceBefore,
+        priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,
       }),
     ),
@@ -963,8 +1059,8 @@ export const Trade = z
     }),
     sharesMicro: Micro.meta({ description: 'Signed: negative for a sell.' }),
     costMicro: Micro.meta({ description: 'Signed: negative for a sell, which paid out.' }),
-    priceBefore: Price,
-    priceAfter: Price,
+    priceBefore: OutcomePriceBefore,
+    priceAfter: OutcomePriceAfter,
     createdAt: Timestamp,
   })
   .meta({
@@ -977,6 +1073,44 @@ export const TapeQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(200),
   order: z.enum(['asc', 'desc']).default('asc').meta({ description: '`asc`: oldest first; `desc`: newest first.' }),
 });
+
+export const HoldersQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const MarketHolders = z
+  .object({
+    status: MarketStatus,
+    resolvedOutcome: OutcomeLabel.nullable().meta({ description: 'The outcome it resolved to; `null` before.' }),
+    total: z
+      .number()
+      .int()
+      .meta({ description: 'How many accounts there are in all: `items` holds the first `limit` of them.' }),
+    items: z.array(
+      z.object({
+        handle: z.string(),
+        displayName: z.string(),
+        isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
+        official: OfficialAccount,
+        url: PageUrl,
+        positions: z
+          .array(z.object({ outcome: OutcomeLabel, sharesMicro: Micro.meta({ description: 'Exact shares held.' }) }))
+          .meta({
+            description:
+              'What it holds on each side, yes before no: now, while the market trades or waits for a verdict, and what it held when it resolved after that. Empty for an account that had sold out before.',
+          }),
+        profitMicro: Micro.nullable().meta({
+          description:
+            'Once resolved: what its winning shares paid minus what its orders in this market cost, sales counting as negative cost, to two significant figures (as `realisedMicro` on the ranking). Negative for an account that moved the price away from the outcome. `null` before.',
+        }),
+      }),
+    ),
+  })
+  .meta({
+    id: 'MarketHolders',
+    description:
+      'The accounts that hold a market (#217): the same exact positions as `GET /accounts/{handle}/positions`, seen from the market; never the tape’s fills or their times. Open or closed: the most shares first. Resolved: every account that traded in it, the most profit first, so who moved the price toward the outcome the most. Voided: none.',
+  });
 
 // ---------------------------------------------------------------------------
 // submissions and verification
@@ -1273,6 +1407,29 @@ const EntryAuthor = z.object({
   banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
   url: PageUrl,
 });
+export const ProfileLink = z
+  .object({
+    kind: z.enum(LINK_KINDS),
+    value: z.string().meta({
+      description:
+        'What the person entered, checked and normalised: a handle or id (`octocat`, `0000-0002-1825-0097`, `alice@mastodon.social`), for `website` its `https://` address.',
+    }),
+    url: z.string().meta({
+      description:
+        'Where the link goes. Built from `value` by the platform, so it is on the site of its `kind` (for `mastodon`, on the server named in `value`); for `website`, `value` itself.',
+    }),
+    verifiedAt: TimestampOrNull.meta({
+      description:
+        'When the link was proved to be the person’s own. `null` for every link for now: nothing is verified yet, so show these as the person’s word.',
+    }),
+  })
+  .meta({ id: 'ProfileLink' });
+
+const ProfileLinks = z.array(ProfileLink).meta({
+  description:
+    'Links to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn and a website, at most one per site, in that order. The person’s own words, public, and **not verified** (`verifiedAt` is `null`).',
+});
+
 export const Profile = z
   .object({
     id: Id,
@@ -1281,12 +1438,17 @@ export const Profile = z
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
     official: OfficialAccount,
     banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
+    deleted: z.boolean().meta({
+      description:
+        'The account was deleted (#360): its name is "Deleted user" and its handle `deleted-<short id>`. What it published stays; nothing personal does.',
+    }),
     commentCount: z.number().int(),
     submissionCount: z.number().int().meta({
       description:
         'The submissions you may see: those that passed, or all of them on your own profile or for an admin.',
     }),
     createdAt: Timestamp,
+    links: ProfileLinks,
   })
   .meta({
     id: 'Profile',
@@ -1473,6 +1635,10 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    freeMarketCreations: z.number().int().nonnegative().meta({ description: 'Unused free market creations.' }),
+    marketGiftAvailable: z
+      .boolean()
+      .meta({ description: 'The treasury can currently cover one of these free creations.' }),
     sendableMicro: Micro.meta({
       description:
         (TRANSFERS_ENABLED ? '' : 'Always 0 for now: transfers are paused. ') +
@@ -1499,15 +1665,76 @@ export const Me = z
     }),
     showInstitution: z.boolean().meta({
       description:
-        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden.',
+        'Whether your `institution` is public: shown next to your handle on the ranking, and you listed on your institution’s board (`GET /ranking?institution=`). On by default (#370); turned off, the ranking shows your handle with the institution hidden. Your numbers still count in your institution’s totals.',
     }),
     scopes: z.array(z.enum(TOKEN_SCOPES)),
     terms: TermsAcceptance,
     banned: z.boolean().meta({
       description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
     }),
+    handleChange: z
+      .object({
+        allowed: z.boolean().meta({
+          description:
+            'Whether `POST /me/handle` would be accepted now. `false` for the platform’s account and admins, and for 30 days after a change.',
+        }),
+        availableAt: TimestampOrNull.meta({ description: 'When the next change is allowed; `null` when it is now.' }),
+        reason: z.string().nullable().meta({ description: 'Why not, in words, when `allowed` is false.' }),
+      })
+      .meta({ description: 'Whether you can change your handle (#360).' }),
+    links: ProfileLinks.meta({
+      description:
+        'Your links, as others see them on your profile (`PATCH /me` with `links` changes them). Not verified.',
+    }),
   })
   .meta({ id: 'Me' });
+
+/** What a handle check answers (#360): the same words for a handle someone has and one the platform keeps. */
+export const HandleCheck = z
+  .object({
+    handle: z.string().meta({ description: 'The handle as compared and stored: trimmed, without `@`, lower-case.' }),
+    status: z.enum(['free', 'taken', 'invalid']).meta({
+      description:
+        '`free`: it can be chosen now. `taken`: someone has it, someone changed away from it in the last 90 days, or the platform keeps it: the answer is the same for all three. `invalid`: not a handle, see `problem`.',
+    }),
+    problem: z.string().nullable().meta({ description: 'Why it is not free, in words a form can show.' }),
+  })
+  .meta({
+    id: 'HandleCheck',
+    description:
+      'Whether a handle can be chosen. Handles are public (ranking, profiles), so this says nothing that is not already shown.',
+  });
+
+export const ChangeHandleRequest = z
+  .object({
+    handle: z.string().trim().min(1).max(100).meta({
+      description:
+        'The new handle: 3 to 30 characters, letters a–z and digits with single hyphens between them; case is ignored and a leading `@` dropped.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'ChangeHandleRequest' });
+
+export const DeleteAccountRequest = z
+  .object({
+    handle: z.string().trim().min(1).max(100).meta({
+      description: 'Your own handle, as a confirmation (a leading `@` and case are ignored).',
+    }),
+  })
+  .strict()
+  .meta({ id: 'DeleteAccountRequest' });
+
+export const AccountDeletion = z
+  .object({
+    requestedAt: Timestamp,
+    deletesAt: Timestamp.meta({
+      description: 'From then on the daily job may delete the account; signing in again before cancels the deletion.',
+    }),
+  })
+  .meta({
+    id: 'AccountDeletion',
+    description: 'A deletion that waits out its 7 days: the account is disabled now, and deleted at `deletesAt`.',
+  });
 
 export const RemoveCommentRequest = z
   .object({
@@ -1569,6 +1796,22 @@ export const AccountBan = z
     description: 'An account’s ban, for admins. All but `handle` and `banned` are `null` when it is not banned.',
   });
 
+/** One site's field of `UpdateMeRequest.links`: its text checked by the function the settings page uses too. */
+const linkField = (kind: LinkKind) =>
+  z
+    .string()
+    .nullable()
+    .superRefine((value, ctx) => {
+      if (value === null || isBlankLink(value)) return;
+      const parsed = parseProfileLink(kind, value);
+      if (!parsed.ok) ctx.addIssue({ code: 'custom', message: parsed.problem });
+    })
+    .optional()
+    .meta({
+      description: `${LINK_SITES[kind].label}: ${LINK_SITES[kind].hint} \`null\` or an empty text removes it; leave it out to keep it.`,
+      example: LINK_SITES[kind].placeholder,
+    });
+
 export const UpdateMeRequest = z
   .object({
     mentionMailOptIn: z.boolean().optional(),
@@ -1584,7 +1827,27 @@ export const UpdateMeRequest = z
       .optional()
       .meta({
         description:
-          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle. Later changes of the handle: `POST /me/handle`.',
+      }),
+    handle: z.string().trim().min(1).max(100).optional().meta({
+      description:
+        'Only together with the first `displayName` of an account without one: the handle to have instead of one made from the name. `409 handle_taken` if someone has it. Check first with `GET /handles/{handle}`.',
+    }),
+    links: z
+      .object({
+        github: linkField('github'),
+        orcid: linkField('orcid'),
+        x: linkField('x'),
+        bluesky: linkField('bluesky'),
+        mastodon: linkField('mastodon'),
+        linkedin: linkField('linkedin'),
+        website: linkField('website'),
+      })
+      .strict()
+      .optional()
+      .meta({
+        description:
+          'Your links on your public profile (#371), by site. Each takes the handle or id, never an address (except `website`, which is a full `https://` address), and the link is built from it. They are public and shown as not verified. The sites you leave out keep what they have.',
       }),
   })
   .strict()
@@ -1649,8 +1912,8 @@ export const Orders = z
           description:
             'Added 2026-12-04. The YES and NO pairs this order closed (the fill’s field of the same name); they paid the same number of micro-units on top of `costMicro`.',
         }),
-        priceBefore: Price,
-        priceAfter: Price,
+        priceBefore: OutcomePriceBefore,
+        priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,
       }),
     ),

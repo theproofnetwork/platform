@@ -137,8 +137,9 @@ export function SellDialog({
                 </span>
               </KeyValue>
             )}
+            {/* The quote's prices are those of the outcome sold, not YES's (#384): the label says so. */}
             {quote && (
-              <KeyValue label="Price">
+              <KeyValue label={`${label} price`}>
                 <span>
                   {pct(quote.priceBefore, true)} → {pct(quote.priceAfter, true)}
                 </span>

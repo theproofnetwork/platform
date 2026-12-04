@@ -5,6 +5,7 @@ import type { MarketJson } from '@/components/market-types';
 import { CopyNote, OriginalLink } from '@/components/OurCopy';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger, Fine } from '@/components/ui';
 import { money } from '@/lib/format';
+import { imagePackageUrl } from '@/lib/image-link';
 import { makerUi } from '@/lib/maker-ui';
 import { problemSourcePath } from '@/lib/source-view';
 import { TitleText } from '@/components/TitleText';
@@ -37,6 +38,10 @@ export function ContractBody({ market }: { market: MarketJson }) {
   const { challenge, verifier } = market;
   const git = challenge.locator.git;
   const vgit = verifier.locator.git;
+  // The challenge repository's rows link our saved copy first and GitHub's original second (#227): the original
+  // can be changed or deleted by its owner (#148), the copy can't.
+  const copy = problemSourcePath(market.problem, '', challenge.id);
+  const imagePage = imagePackageUrl(verifier.locator.image);
   // The size parameter is the market maker's (issue #408): a type with none has no such row.
   const { sizeLabel } = makerUi(market.maker);
   return (
@@ -60,7 +65,10 @@ export function ContractBody({ market }: { market: MarketJson }) {
           <Row label="Created">
             <Mono>{utc(market.createdAt)}</Mono>
           </Row>
-          <Row label="Collateral">{money(market.collateralMicro)}</Row>
+          <Row label="Collateral">
+            {money(market.collateralMicro)}
+            {market.gifted && ' (funded by the platform)'}
+          </Row>
           {sizeLabel && (
             <Row label={`${sizeLabel[0].toUpperCase()}${sizeLabel.slice(1)}`}>
               <Mono>{market.b}</Mono>
@@ -82,10 +90,12 @@ export function ContractBody({ market }: { market: MarketJson }) {
           {git && (
             <>
               <Row label="Repository">
-                <Mono>{git.repoUrl.replace(/^https:\/\//, '')}</Mono> <OriginalLink href={git.repoUrl} />
+                <Mono>{git.repoUrl.replace(/^https:\/\//, '')}</Mono>{' '}
+                <CopyAndOriginal copy={copy} original={git.repoUrl} />
               </Row>
               <Row label="Commit">
-                <Mono>{git.commit}</Mono> <OriginalLink href={`${git.repoUrl}/commit/${git.commit}`} />
+                <Mono>{git.commit}</Mono>{' '}
+                <CopyAndOriginal copy={copy} original={`${git.repoUrl}/commit/${git.commit}`} />
               </Row>
             </>
           )}
@@ -145,6 +155,13 @@ export function ContractBody({ market }: { market: MarketJson }) {
           </Row>
           <Row label="Image">
             <Mono>{verifier.locator.image}</Mono>
+            {/* The package page, for an image on ghcr.io; other registries have none we know (#227). */}
+            {imagePage && (
+              <>
+                {' '}
+                <OriginalLink href={imagePage}>package page</OriginalLink>
+              </>
+            )}
           </Row>
         </Rows>
         <Fine className="leading-relaxed">
@@ -216,6 +233,19 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
     <>
       <dt className="text-muted narrow:mt-1.5">{label}</dt>
       <dd className="min-w-0">{children}</dd>
+    </>
+  );
+}
+
+/** "saved copy · original source ↗": our copy first, GitHub's original second, as the Source row has them (#227). */
+function CopyAndOriginal({ copy, original }: { copy: string; original: string }) {
+  return (
+    <>
+      <a href={copy} className="underline">
+        saved copy
+      </a>
+      {' · '}
+      <OriginalLink href={original} />
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgErrorCode } from '@/db/errors';
 import { accounts, ledgerEntries, transfers, type Transfer } from '@/db/schema';
@@ -165,7 +165,8 @@ async function runTransfer(
   const [recipient] = await tx
     .select()
     .from(accounts)
-    .where(and(eq(accounts.handle, input.to), eq(accounts.isHouse, false)));
+    // Not a deleted account (#360): it has no one to receive the money, which would be lost.
+    .where(and(eq(accounts.handle, input.to), eq(accounts.isHouse, false), isNull(accounts.deletedAt)));
   if (!recipient) throw new ApiError(404, 'not_found', `no trader @${input.to}`);
   if (recipient.id === input.fromAccountId) {
     throw new ApiError(400, 'invalid_recipient', 'you cannot send money to yourself');

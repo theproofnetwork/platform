@@ -14,6 +14,14 @@ import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/pric
  * one here, because a page that doesn't know a type shows no block of its own.
  */
 
+/** One extra line of the trade box (see `MakerUi.tradeLines`): a label, an amount, and what hovering the label says. */
+export interface TradeLine {
+  label: string;
+  /** The amount shown on the line, in micro-units. */
+  valueMicro: string;
+  tip: string;
+}
+
 export interface MakerUi {
   /** The type's name, for a person. */
   label: string;
@@ -21,8 +29,17 @@ export interface MakerUi {
   how: string;
   /** What its size parameter `markets.b` is called in the market's details; `null` when it has none to show. */
   sizeLabel: string | null;
-  /** The "Depth" block (#386): the collateral, how far one share moves the odds, and what a 10-unit buy does. */
-  depth: boolean;
+  /**
+   * The lines the trade box shows besides the fee and the price, for a market of this type: for a maker with a
+   * collateral, the market's, with what it is on hover. A maker without one (a book has no market-maker collateral)
+   * returns none, and the box shows none.
+   */
+  tradeLines(market: { collateralMicro: string; b: number }): TradeLine[];
+  /**
+   * What the "?" next to the trade box's "Fee" says, in one line. Only true while the fee goes into a pot that refunds a
+   * collateral: a maker for which it does not holds `null`, and the box shows the fee without a "?".
+   */
+  feeTip: string | null;
   /** The line of the trade box that says where the trade takes the price. */
   priceImpact: boolean;
   /** What the create page says about the collateral, under what opening costs. */
@@ -45,7 +62,7 @@ export interface MakerUi {
    * deeper, heavier. Only the ratios between one problem's markets count, so any unit will do; `1` for all is "equal".
    */
   weight(b: number): number;
-  /** What the collateral means for trading: the Depth block and the create page's slider (see `depth` and `collateralDepth`). */
+  /** What the collateral means for trading: the create page's slider (see `collateralDepth`) and the hover on the trade box's collateral line. */
   depthModel: DepthModel;
 }
 
@@ -54,7 +71,8 @@ const UNKNOWN_UI: MakerUi = {
   label: 'Market maker',
   how: '',
   sizeLabel: null,
-  depth: false,
+  tradeLines: () => [],
+  feeTip: null,
   priceImpact: false,
   collateralNote:
     'The collateral is the market maker’s most it can lose. What it has left when the market resolves comes back to you.',

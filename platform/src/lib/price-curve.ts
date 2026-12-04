@@ -54,11 +54,11 @@ export const UNPRICED: PriceCurve = {
 };
 
 /**
- * What a market's collateral means for trading it (the "Depth" block of the market page and the create page's slider,
- * #386), by its maker. The collateral is in micro-units, a spend in whole units.
+ * What a market's collateral means for trading it (the create page's slider, #386, and the hover on the trade box's
+ * collateral line), by its maker. The collateral is in micro-units, a spend in whole units.
  */
 export interface DepthModel {
-  /** What the Depth block's hover says first: what the collateral is, and how the market's size follows from it. */
+  /** What the hover on the trade box's collateral line says: what the collateral is, and how the market's size follows from it. */
   about(sizeMicro: number): string;
   /** How far one share moves the YES price from `p`, in points (1 point = 1 percentage point). */
   pointsPerShare(collateralMicro: bigint | string, p?: number): number;

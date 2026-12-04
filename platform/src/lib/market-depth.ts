@@ -3,7 +3,7 @@ import { MICRO_PER_UNIT } from './money';
 
 /**
  * What a market's creator may choose, and how its depth is told (issue #386). Pure and client-safe: the create page's
- * slider and the market page's "Depth" line read it, the engine checks with it.
+ * slider reads it, the engine checks with it.
  *
  * What the collateral means for trading is the market maker's (issue #408): the LMSR's `b = K / ln 2` and its closed
  * forms are in `lib/lmsr-curve.ts` and reach the pages as the descriptor's `depthModel` (`lib/maker-ui.ts`). What is
@@ -19,6 +19,14 @@ export const MAX_MARKET_COLLATERAL_MICRO = 500n * MICRO_PER_UNIT;
 
 /** The slider moves in steps of this many units, from the minimum. */
 export const COLLATERAL_STEP_UNITS = 10;
+
+/**
+ * What the hover on a market's collateral says (the trade box's collateral line): what the collateral is, how it fixes
+ * `b` (in units), and that a larger one is a deeper market.
+ */
+export function collateralHint(sizeMicro: number): string {
+  return `The market maker’s collateral: the most it can lose, b · ln 2, with b = ${Math.round(sizeMicro / 1_000_000)}. A larger one is a deeper market.`;
+}
 
 /** The spend the page shows next to "one share", for comparison: a small buy. */
 export const SAMPLE_BUY_UNITS = 10;

@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { OriginalLink } from '@/components/OurCopy';
 import { ScrollArea } from '@/components/ui';
 import { day } from '@/lib/format';
@@ -14,19 +14,29 @@ import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
  * original on GitHub, which may have changed or been deleted since. Display
  * only; the verifier checks the real file, from the same copy. `action` sits inside the frame, at its bottom right
  * (the problem page's "Submit a proof", issue #68).
+ *
+ * When the module imports files of the saved copy (its own definitions, #227), they are listed under the box and
+ * linked, each to its file in the copy's explorer; the other imports (Mathlib, Lean) are listed as plain text beside
+ * them. A module that imports nothing of the copy gets no such line: `import Mathlib` alone says nothing a reader
+ * can follow.
  */
 export function Statement({
   statement,
   explorer,
+  fileHref,
   action,
 }: {
   statement: StatementJson;
   /** The module file in the saved copy's file explorer (`problemSourcePath`), without the line anchor. */
   explorer: string;
+  /** Any other file of the saved copy in its explorer, for the imports; without it they are plain text. */
+  fileHref?: (path: string) => string;
   action?: ReactNode;
 }) {
   const lines = statement.code.split('\n');
   const at = `${explorer}#L${statement.startLine}`;
+  const imports = statement.imports ?? [];
+  const importsShown = !!fileHref && imports.some((i) => i.path !== null);
   return (
     <figure className="mt-6 max-w-[760px]">
       <div className="border border-frame bg-card">
@@ -70,6 +80,26 @@ export function Statement({
         )}
       </div>
       <figcaption className="mt-1.5 font-sans text-xs text-muted">
+        {importsShown && (
+          <p className="mb-1 leading-relaxed">
+            Imports:{' '}
+            {imports.map((imp, i) => (
+              <Fragment key={imp.module}>
+                {i > 0 && ', '}
+                {imp.path ? (
+                  <Link
+                    href={fileHref(imp.path)}
+                    className="font-mono break-all underline decoration-dotted underline-offset-2 hover:text-ink"
+                  >
+                    {imp.module}
+                  </Link>
+                ) : (
+                  <span className="font-mono break-all">{imp.module}</span>
+                )}
+              </Fragment>
+            ))}
+          </p>
+        )}
         <div className="flex flex-wrap items-baseline justify-end gap-x-4 gap-y-1">
           {/* Only when the theorem wasn't found and the box shows the whole module (#158); an extracted statement
               speaks for itself. */}
@@ -83,9 +113,13 @@ export function Statement({
             </span>
           )}
           <span className="flex flex-wrap items-baseline gap-x-3">
-            {/* The module file in the copy's file explorer, at the theorem (#158); the tree is one level up. */}
+            {/* The module file in the copy's file explorer, at the theorem (#158); the tree is one level up. The
+                count is the repository's text files (#78), which the link's file is one of: said so (#385). */}
             <Link href={at} className="text-ink hover:underline">
-              → view full source{statement.totalLines ? ` (${linesLabel(statement.totalLines)})` : ''}
+              → view full source
+              {statement.totalLines
+                ? ` (${linesLabel(statement.totalLines)}${statement.linesOf === 'repository' ? ' in the repository' : ''})`
+                : ''}
             </Link>
             {statement.url && <OriginalLink href={statement.url} />}
           </span>

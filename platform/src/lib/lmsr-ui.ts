@@ -1,4 +1,5 @@
 import { sharesForCost } from '@/lib/lmsr';
+import { FEE_POT_TIP } from '@/lib/fee';
 import { LMSR_DEPTH, lmsrCurve } from '@/lib/lmsr-curve';
 import type { MakerUi } from '@/lib/maker-ui';
 
@@ -13,7 +14,9 @@ export const LMSR_UI: MakerUi = {
   label: 'Automated market maker (LMSR)',
   how: 'One curve prices every trade: the more a trade moves the odds, the more it costs. Its depth follows from the creator’s collateral.',
   sizeLabel: 'liquidity b',
-  depth: true,
+  // The market's collateral, in the trade box: the most the maker can lose (the market's `b` follows from it).
+  tradeLines: (m) => [{ label: 'Collateral', valueMicro: m.collateralMicro, tip: LMSR_DEPTH.about(m.b) }],
+  feeTip: FEE_POT_TIP,
   priceImpact: true,
   collateralNote:
     'The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes back to you.',

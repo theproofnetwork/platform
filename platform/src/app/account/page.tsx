@@ -5,8 +5,13 @@ import { requireSessionCookie, signedInViewer } from '@/server/page-viewer';
 import { AccountSummary } from './AccountSummary';
 import { AgentCode } from './AgentCode';
 import { AccountSetting } from './AccountSetting';
+import { ChangeHandle } from './ChangeHandle';
+import { DeleteAccount } from './DeleteAccount';
+import { ProfileLinksSection } from './ProfileLinksSection';
 import { SignOutButton } from './SignOutButton';
 import { Tokens } from './Tokens';
+import { deletionRefusedReason } from '@/server/deletion';
+import { handleChangeState } from '@/server/handles';
 
 export const metadata: Metadata = { title: 'Account · qedmarket' };
 
@@ -23,6 +28,13 @@ export default async function AccountPage() {
       <Suspense fallback={<BlockSkeleton className="h-16 w-full max-w-xl" />}>
         <Summary />
       </Suspense>
+
+      <section>
+        <h2 className="text-xl">Handle</h2>
+        <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
+          <HandleSettings />
+        </Suspense>
+      </section>
 
       <section>
         <h2 className="text-xl">Email</h2>
@@ -52,8 +64,17 @@ export default async function AccountPage() {
         <AgentCode />
       </section>
 
+      <ProfileLinksSection />
+
       <section>
         <SignOutButton />
+      </section>
+
+      <section>
+        <h2 className="text-xl">Delete your account</h2>
+        <Suspense fallback={<LinesSkeleton lines={2} className="mt-3 max-w-md" />}>
+          <DeleteSettings />
+        </Suspense>
       </section>
     </main>
   );
@@ -71,6 +92,24 @@ async function Summary() {
       institutionPublic={account.showInstitution}
     />
   );
+}
+
+async function HandleSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  const change = await handleChangeState(account);
+  return (
+    <ChangeHandle
+      handle={account.handle}
+      allowed={change.allowed}
+      availableAt={change.availableAt?.toISOString() ?? null}
+      reason={change.reason}
+    />
+  );
+}
+
+async function DeleteSettings() {
+  const { account } = await signedInViewer(SIGN_IN);
+  return <DeleteAccount handle={account.handle} refused={deletionRefusedReason(account)} />;
 }
 
 async function EmailSettings() {
@@ -102,7 +141,7 @@ async function RankingSettings() {
         field="showInstitution"
         initial={account.showInstitution}
         label={`Show ${account.institution} on the ranking`}
-        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden."
+        hint="Next to your handle, and you on your institution's board. Off, the ranking shows your handle with the institution hidden; your numbers still count in your institution's totals."
       />
     </section>
   );
