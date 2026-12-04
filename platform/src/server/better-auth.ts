@@ -13,6 +13,7 @@ import { scoped } from './runtime';
 import { CLIENT_IP_HEADER } from './api/http';
 import { ensureAccountForUser } from './accounts';
 import { isUserBanned } from './bans';
+import { cancelDeletionOfUser, isAddressDeleted } from './deletion';
 import { institutionFor } from './invites';
 import { consume, type RateLimitConfig } from './ratelimit';
 import { confirmationMail, existingAccountMail, magicLinkMail, passwordMail } from '@/lib/auth-mails';
@@ -21,6 +22,7 @@ import { VERIFY_EMAIL } from '@/lib/return-to';
 import { TERMS_VERSION } from '@/lib/terms';
 import { sendMail } from './mail';
 import { CONTACT_EMAIL } from '@/lib/contact';
+import { ADDRESS_USED_MESSAGE } from '@/lib/deleted-accounts';
 
 /**
  * Better Auth, mounted in-app at `/api/auth` with its tables in our Postgres,
@@ -61,6 +63,9 @@ function baseURL(): string {
 
 /** Thrown from the sign-up hook; Better Auth returns it as a 422 with this code. */
 export const EMAIL_DOMAIN_NOT_ALLOWED = 'EMAIL_DOMAIN_NOT_ALLOWED';
+
+/** Thrown from the sign-up hook for an address whose account was deleted (#360); a 422, as for the domain. */
+export const ADDRESS_USED = 'ADDRESS_USED';
 
 /** How long a session lasts. */
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -371,6 +376,11 @@ export function createAuth(database: Database) {
                 message: `sign-up is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
               });
             }
+            // An address whose account was deleted gets no second starting grant (#360): the last word, behind the
+            // checks that tell the person first (`startOnboarding`, the sign-in link).
+            if (await isAddressDeleted(user.email, database)) {
+              throw new APIError('UNPROCESSABLE_ENTITY', { code: ADDRESS_USED, message: ADDRESS_USED_MESSAGE });
+            }
           },
           // A sign-in link for an address with no user makes one, confirmed
           // (the link proves the inbox). Its landing page (`/sign-in/link`)
@@ -393,6 +403,11 @@ export function createAuth(database: Database) {
           // network address per sign-in is personal data kept for no purpose.
           // (`disableIpTracking` would also blind the sign-in rate limiter.)
           before: async () => ({ data: { ipAddress: null, userAgent: null } }),
+          // Signing in again within the 7 days after asking to delete the account cancels the deletion (#360).
+          // Every way in makes a session, so every way in is a "no".
+          after: async (created) => {
+            await cancelDeletionOfUser(created.userId, database);
+          },
         },
       },
     },
@@ -447,6 +462,11 @@ export function createAuth(database: Database) {
               code: EMAIL_DOMAIN_NOT_ALLOWED,
               message: `sign-in is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
             });
+          }
+          // Said here, before a mail, as for the domain: the address of a deleted account has no user to sign in
+          // as, and a link would make a new one (#360).
+          if (await isAddressDeleted(address, database)) {
+            throw new APIError('UNPROCESSABLE_ENTITY', { code: ADDRESS_USED, message: ADDRESS_USED_MESSAGE });
           }
           if (metadata?.handBack === handBack() && typeof metadata.nonce === 'string') {
             // Not mailed, so no mail budget: `browserSignInUrl` takes it.

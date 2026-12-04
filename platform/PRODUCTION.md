@@ -73,8 +73,10 @@ alike. Without it, the config describes staging. What production sets:
 | `DB`               | the Hyperdrive id of `app` from step 2                                |
 
 Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`,
-`SITE_PASSWORD` only for a soft launch, and `UMAMI_API_TOKEN` if the site should say how many people are on it now
-(optional; see below). Don't set anything in the dashboard (BACKEND.md, #105).
+`DELETED_EMAIL_SECRET` (`openssl rand -base64 32`; set before the first deploy that has account deletion, and never
+changed after: the hashes of deleted accounts' addresses are keyed with it, #360), `SITE_PASSWORD` only for a soft launch,
+and `UMAMI_API_TOKEN` if the site should say how many people are on it now (optional; see below). Don't set anything in the
+dashboard (BACKEND.md, #105).
 
 `UMAMI_API_TOKEN` is a read-only bearer token for the Umami instance named by `UMAMI_URL`, for the website
 `UMAMI_WEBSITE_ID`: the stats API (`GET /api/v1/stats`), the page `/stats` and the bar at the top read the people
