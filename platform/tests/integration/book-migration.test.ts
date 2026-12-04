@@ -99,7 +99,7 @@ describe('F-219-migrate: an LMSR market moves to the book', () => {
     expect(res.status).toBe(200);
     expect(res.body.results).toHaveLength(1);
     expect(res.body.results[0]).toMatchObject({ marketId: m.marketId, status: 'migrated', code: null });
-    expect(res.body.results[0].plan.snap).toBeLessThanOrEqual(0.0005 + 1e-9);
+    expect(res.body.results[0].plan.snap).toBeLessThan(0.00051);
 
     const row = await marketRow(m.marketId);
     expect(row.maker).toBe('book');

@@ -24,7 +24,8 @@ const VERSION = 2;
  * form is told from it by `"seq"`, the first key `encodeFade` writes. Anything that asks "has this market faded?" asks this.
  */
 export const FADE_PREFIX = '{"v":2,"seq"';
-export const isFadeForm = (params: string | null | undefined): params is string => params?.startsWith(FADE_PREFIX) === true;
+export const isFadeForm = (params: string | null | undefined): params is string =>
+  params?.startsWith(FADE_PREFIX) === true;
 const MAX_LEVELS = 1_000;
 const MAX_LAYERS = 8;
 const MAX_REST = 400;
@@ -123,8 +124,9 @@ export function decodeFade(text: string, b: number): FadeState {
   if (obj.v === 1) {
     return stateOfBook({ b, up: decodeLevels(obj.up, 'up'), down: decodeLevels(obj.down, 'down') });
   }
-  // The recipe a market opens with (also version 2, without layers) is one layer of the levels it builds.
-  if (obj.v === VERSION && obj.layers === undefined) return stateOfBook(decodeBook(text, b));
+  // The recipe a market opens with (also version 2, without layers) is one layer of the levels it builds, and so is
+  // the recipe of a market that moved from the LMSR (version 3, anchored at its position: `lib/book-anchor.ts`).
+  if ((obj.v === VERSION || obj.v === 3) && obj.layers === undefined) return stateOfBook(decodeBook(text, b));
   if (obj.v !== VERSION) return fail('the stored state is of a version this server does not know');
   if (!Array.isArray(obj.layers) || obj.layers.length < 1 || obj.layers.length > MAX_LAYERS)
     return fail('layers is a list of 1 to 8');

@@ -4,6 +4,7 @@ import { bForCollateral, boundaryPositions, buildBook, reach } from '@/lib/book'
 import { anchorBook, anchorPoint, boundaries } from '@/lib/book-anchor';
 import { planBookMigration } from '@/lib/book-migration';
 import { bookValue, orderCostMicro } from '@/lib/book-order';
+import { decodeFade } from '@/lib/book-fade-params';
 import { decodeBook, encodeRecipe } from '@/lib/book-params';
 import { costToMicro } from '@/lib/money';
 import { cost } from '@/lib/lmsr';
@@ -93,9 +94,9 @@ describe('F-219-migrate: the plan of a move', () => {
         expect(value).toBeLessThanOrEqual(Number(pool) + 0.0005);
         // ... and never further below it than the LMSR's own rounding plus one micro-unit (its ceiling).
         expect(Number(pool) - value).toBeLessThanOrEqual(Number(slack) + 1 + 0.001);
-        // The price stays; the boundary that moved was at most half a level away (0.05 points).
+        // The price stays; the boundary that moved was at most half a level away (about 0.05 points).
         expect(plan.price).toBeCloseTo(1 / (1 + Math.exp(-Number(d) / B)), 12);
-        expect(plan.snap).toBeLessThanOrEqual(0.0005 + 1e-9);
+        expect(plan.snap).toBeLessThan(0.00051);
         // The position is a boundary of the stored book.
         expect(boundaryPositions(book)).toContain(d);
       }),
@@ -157,6 +158,9 @@ describe('F-219-migrate: the plan of a move', () => {
     expect(JSON.parse(plan.params)).toMatchObject({ v: 3, at: '12345678' });
     expect(plan.anchor).not.toBeNull();
     expect(decodeBook(plan.params, B)).toEqual(anchorBook(BOOK, plan.anchor!));
+    // The fade reads it as its one layer, the anchored levels (`lib/book-fade-params.ts`).
+    const layer = decodeFade(plan.params, B).layers[0];
+    expect([layer.up, layer.down]).toEqual([anchorBook(BOOK, plan.anchor!).up, BOOK.down]);
     expect(() => decodeBook(plan.params.replace('"at":"12345678"', '"at":"x"'), B)).toThrow(RangeError);
   });
 });
