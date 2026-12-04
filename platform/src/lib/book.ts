@@ -63,8 +63,9 @@ export interface Book {
   readonly up: readonly Level[];
   readonly down: readonly Level[];
   /**
-   * The most levels one order may take a piece of ({@link orderRoom}); no limit when absent. It is stored with the
-   * levels, so a market keeps the cap it opened with.
+   * The most levels one order may take a piece of ({@link orderRoom}); no limit when absent, which is what a book is
+   * built with (an order may walk the whole book, past which it is refused). Only a book stored with a cap, by an earlier
+   * form, has one, and a market keeps what it opened with.
    */
   readonly maxLevels?: number;
 }
@@ -83,17 +84,16 @@ export const OPENING: BookState = { d: 0n, cash: 0n };
  * What a market's book is built with unless told otherwise. The numbers come from the seeded simulation of #219
  * (`npm run sim:book`, `scripts/sim-book.ts`, 200 markets): uniform steps of 0.1% in price are the coarsest that keep
  * the gap to the LMSR (0.27 basis points of a fill on average, 3.6 at the 99th percentile) within the targets (1 and
- * 10), and a cap of 250 levels for one order (25 points of price, about the collateral from 50%) refuses 0.4% of the
- * simulated orders.
+ * 10). An order has no cap of levels: it may walk the whole book, to 99% or 1%.
  */
-export const BOOK_DEFAULTS = { step: 0.001, top: 0.99, maxLevels: 250 } as const;
+export const BOOK_DEFAULTS = { step: 0.001, top: 0.99 } as const;
 
 export interface BookOptions {
   /** The step between level boundaries in price, `0.001` for 0.1% (3.1). The level boundaries are `0.5 ± j·step`. */
   step?: number;
   /** The last level boundary above 50%: the book is cut there and, mirrored, at `1 − top` (`0.99`). */
   top?: number;
-  /** The most levels one order may take a piece of (`250`): the cost of an order is a read of that many levels. */
+  /** The most levels one order may take a piece of; none by default. */
   maxLevels?: number;
 }
 
@@ -128,10 +128,10 @@ export function buildBook(b: number, options: BookOptions = {}): Book {
   if (!(b > 0) || !Number.isFinite(b)) throw new RangeError(`book: b must be finite and > 0, got ${b}`);
   const step = options.step ?? BOOK_DEFAULTS.step;
   const top = options.top ?? BOOK_DEFAULTS.top;
-  const maxLevels = options.maxLevels ?? BOOK_DEFAULTS.maxLevels;
+  const maxLevels = options.maxLevels;
   if (!(step > 0 && step < 0.5)) throw new RangeError(`book: step must be in (0, 0.5), got ${step}`);
   if (!(top > 0.5 && top < 1)) throw new RangeError(`book: top must be in (0.5, 1), got ${top}`);
-  if (!Number.isInteger(maxLevels) || maxLevels < 1) {
+  if (maxLevels !== undefined && (!Number.isInteger(maxLevels) || maxLevels < 1)) {
     throw new RangeError(`book: maxLevels must be a whole number of at least 1, got ${maxLevels}`);
   }
   const levelsAbove = Math.floor((top - 0.5) / step + 1e-9);
@@ -152,7 +152,7 @@ export function buildBook(b: number, options: BookOptions = {}): Book {
     boundary += size;
     cash = cashHere;
   }
-  return { b, up: levels, down: levels, maxLevels };
+  return maxLevels === undefined ? { b, up: levels, down: levels } : { b, up: levels, down: levels, maxLevels };
 }
 
 /**

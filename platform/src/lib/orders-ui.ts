@@ -1,5 +1,5 @@
 import type { OutcomeLabel } from '@/components/market-types';
-import { money, pairs, shares as sharesText } from '@/lib/format';
+import { money, pairs, pct, shares as sharesText } from '@/lib/format';
 import { parseAmount } from '@/lib/money';
 import {
   cashAt,
@@ -9,7 +9,6 @@ import {
   type LimitOrderJson,
   type LimitOrderResultJson,
   type OrderSide,
-  type TradeQuoteJson,
 } from '@/lib/orders-client';
 
 /**
@@ -116,6 +115,8 @@ export function portionOf(heldMicro: bigint, parts: 1n | 2n | 4n): string {
 export interface Crossing {
   /** Shares that would fill at once against the book's sizes, at most the order's size. */
   nowMicro: bigint;
+  /** About what that costs (a buy) or pays (a sale): each level's shares at its price, from the book the page has. */
+  cashMicro: bigint;
   /** The YES level of an open order of the viewer's own that the order would reach, which the engine refuses. */
   ownYesLevel: number | null;
 }
@@ -123,7 +124,8 @@ export interface Crossing {
 /**
  * How much of an order crosses the book at once, from the book's depth (`GET /markets/{id}/book`, in YES terms): the
  * order meets the other lean, a buy of YES or a sale of NO the asks, a sale of YES or a buy of NO the bids, best level
- * first, as far as its limit allows. Only sizes are added: the cash is the server's (a quote of that many shares).
+ * first, as far as its limit allows. The cash is an estimate from the same levels (shares at each level's price, the
+ * maker's finer steps inside a level not seen), so a preview says "≈"; the order's own result is exact.
  * It stops at a level where the viewer has an order of their own, which the engine does not trade with
  * (`self_cross`); the walk is of levels, so this says "may", not "will", for an older order of someone else's first.
  */
@@ -139,16 +141,18 @@ export function crossing(
     : [...book.bids].sort((a, b) => b.level - a.level);
   let left = order.sizeMicro;
   let now = 0n;
+  let cash = 0n;
   for (const level of levels) {
     if (left === 0n) break;
     if (bid ? level.level > yesLevel : level.level < yesLevel) break;
-    if (BigInt(level.ownMicro) > 0n) return { nowMicro: now, ownYesLevel: level.level };
+    if (BigInt(level.ownMicro) > 0n) return { nowMicro: now, cashMicro: cash, ownYesLevel: level.level };
     const take = BigInt(level.makerMicro) + BigInt(level.othersMicro);
     const part = take < left ? take : left;
     now += part;
+    cash += (part * BigInt(order.outcome === 'yes' ? level.level : 100 - level.level)) / 100n;
     left -= part;
   }
-  return { nowMicro: now, ownYesLevel: null };
+  return { nowMicro: now, cashMicro: cash, ownYesLevel: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -164,20 +168,16 @@ export interface OrderPreview {
   cashLabel: string;
   /** The money line's amount: the whole order at its limit, the worst a buyer pays or the least a seller is paid. */
   cashMicro: bigint;
-  /** The taker's fee on what fills at once; 0 when there is none, or the quote is not here yet. */
-  feeMicro: bigint;
-  /** What waiting on the book holds, if something does: a buy's escrow, a sale's locked shares. */
+  /** What waiting on the book holds, if something does: "On hold: 51.29 $𝕚" for a buy, the shares for a sale. */
   holds: string | null;
-  /** A plain sentence for whether it fills now, in part, or waits. */
+  /** One short line for whether it fills now, in part, or stays open. Estimates say "≈". */
   sentence: string;
 }
 
 /**
  * What a limit order is, before it is placed. The money line is the order at its limit (the engine's `cashAt`): a buy
- * pays at most that, a sale gets at least that, and what meets a better price costs or pays better. `cross` is how
- * much crosses at once (`crossing`), `null` while the book is unknown: the sentence then says what is true of any
- * order, that it fills at once against a price at least as good and what is left waits. `quote` is the server's price
- * for the part that crosses.
+ * pays at most that, a sale gets at least that. `cross` is how much crosses at once and about what that costs
+ * (`crossing`, from the book the page already has: no request per keystroke), `null` while the book is unknown.
  */
 export function previewOf(input: {
   side: OrderSide;
@@ -185,23 +185,20 @@ export function previewOf(input: {
   level: number;
   sizeMicro: bigint;
   cross: Crossing | null;
-  quote: TradeQuoteJson | null;
 }): OrderPreview {
-  const { side, outcome, level, sizeMicro, cross, quote } = input;
+  const { side, outcome, level, sizeMicro, cross } = input;
   const price = levelText(level);
   const name = nameOf(outcome);
   const buy = side === 'buy';
   const cashMicro = cashAt(level, sizeMicro);
   const cashLabel = buy ? 'Most you pay' : 'Least you receive';
-  const base = { cashLabel, cashMicro, feeMicro: 0n, holds: null };
+  const base = { cashLabel, cashMicro, holds: null };
 
   if (!cross) {
     return {
       ...base,
       fit: 'unknown',
-      sentence: buy
-        ? `Fills at once against any offer at ${price} or less. What is not filled waits on the book at ${price}.`
-        : `Fills at once against any bid at ${price} or more. What is not filled waits on the book at ${price}.`,
+      sentence: `${buy ? 'Buys' : 'Sells'} at ${price} or better; the rest stays open.`,
     };
   }
   if (cross.ownYesLevel !== null) {
@@ -209,50 +206,49 @@ export function previewOf(input: {
     return {
       ...base,
       fit: 'own',
-      sentence: `This may trade with your own open order at ${own}, which the book refuses. Cancel that order first, or pick another price.`,
+      sentence: `Would trade with your own open order at ${own}. Cancel it first or change the price.`,
     };
   }
 
   const now = cross.nowMicro > sizeMicro ? sizeMicro : cross.nowMicro;
   const rest = sizeMicro - now;
-  const feeMicro = now > 0n && quote ? BigInt(quote.feeMicro) : 0n;
-  // The cash of what fills at once, from the quote: positive for a buy, negative for a sale.
-  const forCash = quote ? ` for ${money(buy ? BigInt(quote.costMicro) : -BigInt(quote.costMicro))}` : '';
   const holds =
-    rest === 0n
-      ? null
-      : buy
-        ? `${money(cashAt(level, rest))} stays held while it waits, and comes back if you cancel.`
-        : `${sharesText(rest, 2)} ${name} stay held for it while it waits, not for sale elsewhere.`;
+    rest === 0n ? null : buy ? `On hold: ${money(cashAt(level, rest))}` : `On hold: ${sharesText(rest, 2)} ${name}`;
+  const forCash = ` for ≈${money(cross.cashMicro)}`;
 
   if (rest === 0n) {
     return {
       cashLabel,
       cashMicro,
-      feeMicro,
       holds,
       fit: 'now',
-      sentence: `Fills at once: ${sharesText(now, 2)} ${name}${forCash}.`,
+      sentence: `Fills now: ${sharesText(now, 2)} ${name}${forCash}.`,
     };
   }
   if (now === 0n) {
-    return {
-      cashLabel,
-      cashMicro,
-      feeMicro,
-      holds,
-      fit: 'rests',
-      sentence: `Nothing fills at once. It waits on the book at ${price}, until someone ${buy ? 'sells' : 'buys'} at that price or you cancel.`,
-    };
+    return { cashLabel, cashMicro, holds, fit: 'rests', sentence: `Stays open at ${price}.` };
   }
   return {
     cashLabel,
     cashMicro,
-    feeMicro,
     holds,
     fit: 'partly',
-    sentence: `Fills ${sharesText(now, 2)} of ${sharesText(sizeMicro, 2)} ${name} at once${forCash}. The other ${sharesText(rest, 2)} wait on the book at ${price}.`,
+    sentence: `Fills now: ${sharesText(now, 2)} of ${sharesText(sizeMicro, 2)} ${name}${forCash}. Rest open at ${price}.`,
   };
+}
+
+/** How far the book may move against a market order before the engine refuses it: 1% of the quoted cost. */
+export const GUARD_TOLERANCE_PERCENT = 1n;
+
+/**
+ * The worst-price guard of a market order on a book market (its `maxCostMicro`): the quoted cost plus 1% of it. A buy
+ * pays at most that; a sale (a negative cost) gets at least 99% of the quoted proceeds. A book that moved meanwhile
+ * refuses the order (`slippage_exceeded`) instead of filling far worse than shown. A limit order needs none: its
+ * limit price is the guard.
+ */
+export function bookGuard(quotedCostMicro: bigint): bigint {
+  const abs = quotedCostMicro < 0n ? -quotedCostMicro : quotedCostMicro;
+  return quotedCostMicro + (abs * GUARD_TOLERANCE_PERCENT + 99n) / 100n;
 }
 
 // ---------------------------------------------------------------------------
@@ -280,89 +276,60 @@ export function orderTitle(o: Pick<LimitOrderJson, 'side' | 'outcome' | 'sharesM
   return `${o.side === 'buy' ? 'Buy' : 'Sell'} ${sharesText(o.sharesMicro, 2)} ${nameOf(o.outcome)} at ${levelText(o.limitLevel)}`;
 }
 
-/** The order's state as a person reads it. */
-export function stateText(o: Pick<LimitOrderJson, 'status' | 'closedFor' | 'filledMicro'>): string {
-  if (o.status === 'filled') return 'Filled';
-  if (o.status === 'cancelled') {
-    return o.closedFor === 'resolved'
-      ? 'Closed: the market resolved'
-      : o.closedFor === 'voided'
-        ? 'Closed: the market was voided'
-        : o.closedFor === 'fill_cap'
-          ? 'Rest not placed'
-          : 'Cancelled';
-  }
-  return BigInt(o.filledMicro) > 0n ? 'Partly filled' : 'Open';
-}
-
-/** "Filled 10 of 25". */
-export function filledText(o: Pick<LimitOrderJson, 'sharesMicro' | 'filledMicro'>): string {
-  return `Filled ${sharesText(o.filledMicro, 2)} of ${sharesText(o.sharesMicro, 2)}`;
-}
-
-/**
- * What the fills so far moved: "Paid 4.30 $𝕚 so far" for a buy, "Received …" for a sale. `null` before any fill, and
- * while the server does not say (`settledMicro` is optional in the contract still).
- */
-export function settledText(o: { side: OrderSide; filledMicro: string; settledMicro?: string }): string | null {
-  if (o.settledMicro === undefined || BigInt(o.filledMicro) === 0n) return null;
-  return `${o.side === 'buy' ? 'Paid' : 'Received'} ${money(o.settledMicro)} so far`;
-}
-
-/** What an open order still holds for what is left: a buy's escrow, a sale's locked shares; `null` for a closed one. */
+/** What an open order holds for what is left: a buy's escrow in money, a sale's locked shares; `null` once it is closed. */
 export function holdsText(
   o: Pick<LimitOrderJson, 'side' | 'outcome' | 'status' | 'escrowMicro' | 'remainingMicro'>,
 ): string | null {
   if (o.status !== 'open') return null;
-  return o.side === 'buy'
-    ? `Holding ${money(o.escrowMicro)} for the rest`
-    : `${sharesText(o.remainingMicro, 2)} ${nameOf(o.outcome)} held for the rest`;
+  return o.side === 'buy' ? money(o.escrowMicro) : `${sharesText(o.remainingMicro, 2)} ${nameOf(o.outcome)}`;
 }
 
-/** What placing an order did, for the line under the button. */
+/** The average price of a fill in the outcome's own terms: its cash over its shares, as "57.4%". */
+function averageText(cashMicro: bigint, sharesMicro: bigint): string {
+  const cash = cashMicro < 0n ? -cashMicro : cashMicro;
+  const shares = sharesMicro < 0n ? -sharesMicro : sharesMicro;
+  return pct(shares === 0n ? 0 : Number((cash * 10_000n) / shares) / 10_000, true);
+}
+
+/**
+ * What placing an order did, as a broker's ticket: "Filled: 100 YES, avg 57.6%. Fee 0.05 $𝕚.", or "Partially filled: 11.56
+ * of 100 YES, avg 57.4%. Fee 0.05 $𝕚." and a second line "Open: 88.43 at 58%. On hold: 51.29 $𝕚.", or "Order placed:
+ * 100 YES at 58%. On hold: 58.00 $𝕚." when nothing filled.
+ */
 export function placedText(result: LimitOrderResultJson): string {
   const { order: o, fill } = result;
   const name = nameOf(o.outcome);
-  const buy = o.side === 'buy';
   const left = BigInt(o.remainingMicro);
-  // What crossed at once: the fill's own size and cash, with its fee.
-  const crossed = fill ? BigInt(fill.costMicro) : 0n;
   const fee = fill ? BigInt(fill.feeMicro) : 0n;
   const sharesDone = fill ? BigInt(fill.sharesMicro) : 0n;
   const filled = sharesDone < 0n ? -sharesDone : sharesDone;
-  const withFee = fee > 0n ? ` (with a fee of ${money(fee)})` : '';
-  let deal = '';
-  if (fill && filled > 0n) {
-    deal = `${buy ? 'Bought' : 'Sold'} ${sharesText(filled, 2)} ${name} for ${money(buy ? crossed + fee : -crossed - fee)}${withFee}.`;
-    // The pairs the order closed (#218): paid 1 each, on top of the cost.
-    const closed = BigInt(fill.redeemedPairsMicro ?? '0');
-    if (closed > 0n) {
-      const other = o.outcome === 'yes' ? 'NO' : 'YES';
-      deal += ` It closed ${pairs(closed)} of your ${other} and returned ${money(BigInt(fill.redeemPayoutMicro ?? '0'))}.`;
-    }
+  const feeText = fee > 0n ? ` Fee ${money(fee)}.` : '';
+  const avg = fill && filled > 0n ? averageText(BigInt(fill.costMicro), filled) : '';
+  let closed = '';
+  // The pairs the order closed (#218): paid 1 each, on top of the cost.
+  const pairsClosed = fill ? BigInt(fill.redeemedPairsMicro ?? '0') : 0n;
+  if (fill && pairsClosed > 0n) {
+    closed = ` Closed ${pairs(pairsClosed)} of your ${o.outcome === 'yes' ? 'NO' : 'YES'}: ${money(BigInt(fill.redeemPayoutMicro ?? '0'))}.`;
   }
-  if (o.status === 'filled') return deal;
+  const done = `${sharesText(filled, 2)} of ${sharesText(o.sharesMicro, 2)} ${name}, avg ${avg}.${feeText}${closed}`;
+  if (o.status === 'filled') return `Filled: ${sharesText(filled, 2)} ${name}, avg ${avg}.${feeText}${closed}`;
   if (o.status === 'cancelled') {
-    // Cancelled at once: the rest was dropped (the order crossed more orders than one order may).
+    // Cancelled at once: the rest was dropped (the order met more resting orders than one order may).
     return filled > 0n
-      ? `${deal} The other ${sharesText(left, 2)} were not placed: it met more orders than one order may. Place them again.`
-      : 'Nothing was placed.';
+      ? `Partially filled: ${done}\nThe rest met too many orders and was not placed.`
+      : 'Not placed: it would meet too many orders.';
   }
-  const waits = buy
-    ? `${money(o.escrowMicro)} is held for it until it fills or you cancel.`
-    : `${sharesText(left, 2)} ${name} are held for it until it fills or you cancel.`;
+  const hold = o.side === 'buy' ? `On hold: ${money(o.escrowMicro)}.` : `On hold: ${sharesText(left, 2)} ${name}.`;
   return filled > 0n
-    ? `${deal} The other ${sharesText(left, 2)} wait on the book at ${levelText(o.limitLevel)}. ${waits}`
-    : `Order placed: ${sharesText(left, 2)} ${name} wait on the book at ${levelText(o.limitLevel)}. ${waits}`;
+    ? `Partially filled: ${done}\nOpen: ${sharesText(left, 2)} at ${levelText(o.limitLevel)}. ${hold}`
+    : `Order placed: ${sharesText(left, 2)} ${name} at ${levelText(o.limitLevel)}. ${hold}`;
 }
 
-/** What cancelling did, from the order as it was just before: what came back, and what stays. */
+/** What cancelling did, from the order as it was just before. */
 export function cancelledText(before: LimitOrderJson): string {
-  const filled = BigInt(before.filledMicro);
-  const kept = filled > 0n ? ` The ${sharesText(filled, 2)} that filled stay yours.` : '';
   return before.side === 'buy'
-    ? `Cancelled. ${money(before.escrowMicro)} is back in your balance.${kept}`
-    : `Cancelled. ${sharesText(before.remainingMicro, 2)} ${nameOf(before.outcome)} are free to sell again.${kept}`;
+    ? `Cancelled. ${money(before.escrowMicro)} returned.`
+    : `Cancelled. ${sharesText(before.remainingMicro, 2)} ${nameOf(before.outcome)} released.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +338,7 @@ export function cancelledText(before: LimitOrderJson): string {
 
 /** What the limit order codes mean to a person. The codes the order box already knows (`MESSAGES`) come in as `shared`. */
 export const LIMIT_MESSAGES: Record<string, string> = {
-  insufficient_balance: 'Not enough money. A buy holds its whole price until it fills or you cancel it.',
+  insufficient_balance: 'Not enough money. A limit buy holds its cost until it fills or is cancelled.',
   insufficient_shares: 'You can only sell shares you hold that no open order is already offering.',
   limit_orders_unsupported: 'This market has no book, so it takes no limit orders.',
   self_cross: 'This would trade with one of your own open orders. Cancel it first, or pick another price.',

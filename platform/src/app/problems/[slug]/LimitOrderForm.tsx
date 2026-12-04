@@ -12,10 +12,8 @@ import {
   getBook,
   LEVELS,
   placeLimitOrder,
-  quoteTrade,
   type BookJson,
   type OrderSide,
-  type TradeQuoteJson,
 } from '@/lib/orders-client';
 import {
   addShares,
@@ -38,8 +36,9 @@ import {
  * order's result is read out by a live region.
  *
  * It holds no money maths: the numbers come from `lib/orders-ui.ts`, the engine's own function (through
- * `lib/orders-client.ts`) and the server's quote. "Fills now, in part, or waits" is read off the book's depth
- * (`GET /markets/{id}/book`), and what the part that fills now costs is a quote of that many shares.
+ * `lib/orders-client.ts`). "Fills now, in part, or waits" and about what the part that fills now costs are read off the
+ * book's depth (`GET /markets/{id}/book`), which the form already has: no request per keystroke, and the preview
+ * is recomputed whenever the book is read again. Previews are estimates ("≈"); the placed order's result is exact.
  */
 
 /** The Market | Limit switch, shown on a market with a book. */
@@ -47,9 +46,8 @@ export type OrderKind = 'market' | 'limit';
 
 /** What each kind of order does, in one line under the switch. */
 const ORDER_KIND_HELP: Record<OrderKind, string> = {
-  market: 'Buy or sell now at the prices on offer. A large order pays more per share as it moves the price.',
-  limit:
-    'Name your price. What is on offer at that price or better fills now; the rest waits on the book until someone trades with it or you cancel. Its credits are held meanwhile.',
+  market: 'Trades now at the best prices on the book.',
+  limit: 'Trades only at your limit price or better; the rest stays open until filled or cancelled.',
 };
 
 export function OrderKindSwitch({ kind, onChange }: { kind: OrderKind; onChange: (kind: OrderKind) => void }) {
@@ -120,7 +118,6 @@ export function LimitOrderForm({
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [book, setBook] = useState<BookJson | null>(null);
   const [bookRead, setBookRead] = useState(0);
-  const [priced, setPriced] = useState<{ key: string; quote: TradeQuoteJson } | null>(null);
   // One idempotency key per distinct order: a retry of the same order after a network error cannot place it twice.
   const idempotency = useRef<{ order: string; key: string } | null>(null);
 
@@ -147,28 +144,9 @@ export function LimitOrderForm({
     return () => clearInterval(t);
   }, []);
 
-  // What crosses at once, and what that costs: a quote of that many shares, asked when the size changes.
+  // What crosses at once, and about what that costs, from the book above.
   const cross = book && sizeMicro !== null ? crossing(book, { outcome, side, level, sizeMicro }) : null;
-  const crossMicro = cross && cross.ownYesLevel === null && cross.nowMicro > 0n ? cross.nowMicro : null;
-  const quoteKey = crossMicro !== null ? `${outcome}:${side}:${crossMicro}` : null;
-  useEffect(() => {
-    if (quoteKey === null || crossMicro === null) return;
-    const ctl = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        const r = await quoteTrade(market.id, outcome, side === 'buy' ? crossMicro : -crossMicro, ctl.signal);
-        if (r.ok) setPriced({ key: quoteKey, quote: r.value });
-      } catch {
-        // Aborted: a newer question replaced this one.
-      }
-    }, 250);
-    return () => {
-      clearTimeout(timer);
-      ctl.abort();
-    };
-  }, [quoteKey, boardKey, market.id, outcome, side, crossMicro]);
-  const quote = priced !== null && priced.key === quoteKey ? priced.quote : null;
-  const preview = sizeMicro !== null ? previewOf({ side, outcome, level, sizeMicro, cross, quote }) : null;
+  const preview = sizeMicro !== null ? previewOf({ side, outcome, level, sizeMicro, cross }) : null;
 
   function setLevel(next: number) {
     setPick({ outcome, level: next });
@@ -339,12 +317,6 @@ export function LimitOrderForm({
               <span>{preview.cashLabel}</span>
               <b className="font-mono text-[15px] text-ink">{money(preview.cashMicro)}</b>
             </p>
-            {preview.feeMicro > 0n && (
-              <p className="mt-1 flex justify-between gap-3" data-testid="limit-fee">
-                <span>Fee on what fills at once</span>
-                <span className="font-mono">{money(preview.feeMicro)}</span>
-              </p>
-            )}
             <p className={cn('mt-2', preview.fit === 'own' ? 'text-down' : 'text-ink')} data-testid="limit-fit">
               {preview.sentence}
             </p>
@@ -355,12 +327,12 @@ export function LimitOrderForm({
             You hold {sharesText(held, 2)} {name}.
           </p>
         ) : (
-          <p>Pick a price and a number of {name} shares. The order waits on the book at that price until it fills.</p>
+          <p>{side === 'buy' ? 'Limit order: buys only at your price or better.' : 'Limit order: sells only at your price or better.'}</p>
         )}
         {/* What placing it did, read out when it arrives. */}
         <div aria-live="polite" aria-atomic="true">
           {note && (
-            <p className={cn('mt-2', note.ok ? 'text-up' : 'text-down')} data-testid="limit-note">
+            <p className={cn('mt-2 whitespace-pre-line', note.ok ? 'text-up' : 'text-down')} data-testid="limit-note">
               {note.text}
             </p>
           )}
@@ -384,7 +356,7 @@ export function LimitOrderForm({
         </Button>
       )}
       <Fine className="mt-3">
-        A limit order waits on the book until it fills or you cancel it. Amounts are in {CURRENCY}, play money.
+        Amounts are in {CURRENCY}, play money.
       </Fine>
     </div>
   );

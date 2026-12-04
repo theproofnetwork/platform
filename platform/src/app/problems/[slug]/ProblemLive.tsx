@@ -312,6 +312,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       scrollClassName={pro ? 'max-h-[22rem]' : undefined}
     />
   );
+  // The viewer's own open orders on this problem's book markets: a section right under the charts, not a tab (#219).
+  const openOrders =
+    viewer.signedIn && markets.some(hasBook) ? (
+      <div className="mt-8">
+        <OpenOrders
+          marketIds={markets.filter(hasBook).map((m) => m.id)}
+          version={version}
+          onChanged={onFilled}
+          naming={several ? 'market' : null}
+        />
+      </div>
+    ) : null;
   const tradingWidget = (
     <TradingWidget
       markets={markets}
@@ -466,16 +478,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 ahead={ahead}
                 onAhead={setAhead}
               />
+              {openOrders}
               {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
-              {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
-              <div className="mt-5 flex flex-wrap items-start gap-x-8 gap-y-2">
-                <div className="min-w-52 flex-1">
-                  <Meta problem={problem} compact />
-                </div>
-                <div className="min-w-52 flex-1 border border-rule bg-card px-3 py-1.5">
-                  <VerifierCard verifier={cardVerifier(market.verifier)} compact />
-                </div>
-              </div>
             </>
           )}
         </div>
@@ -538,6 +542,19 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         )}
       </div>
 
+      {!pro && (
+        // After the "Solved by" blocks (the side column, or below the charts on a phone), not right under the charts: the
+        // depth view sits there. Not under the trade box either, which stays in view and would ride over it (#171).
+        <div className="mt-6 flex flex-wrap items-start gap-x-8 gap-y-2">
+          <div className="min-w-52 flex-1">
+            <Meta problem={problem} compact />
+          </div>
+          <div className="min-w-52 flex-1 border border-rule bg-card px-3 py-1.5">
+            <VerifierCard verifier={cardVerifier(market.verifier)} compact />
+          </div>
+        </div>
+      )}
+
       {markets.map((m) => (
         <AdminNotice key={m.id} market={m} several={several} />
       ))}
@@ -581,6 +598,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </>
             }
           />
+          {openOrders}
           {tradeMarket && marketHasBook(tradeMarket) && (
             <div className="mt-8">
               <BookDepth market={tradeMarket} tick={problem} />
@@ -639,18 +657,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         activity={pro ? undefined : activity}
         // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
         holders={<Holders market={market} several={several} />}
-        // The viewer's own limit orders on this problem's markets with a book: a tab of the panel below the charts (#219).
-        orders={
-          viewer.signedIn && markets.some(hasBook) ? (
-            <OpenOrders
-              marketIds={markets.filter(hasBook).map((m) => m.id)}
-              version={version}
-              onChanged={onFilled}
-              naming={several ? 'market' : null}
-              headingHidden
-            />
-          ) : undefined
-        }
       />
     </>
   );

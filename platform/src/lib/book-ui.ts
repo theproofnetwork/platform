@@ -7,7 +7,7 @@ import { NO_DEPTH, UNPRICED } from '@/lib/price-curve';
 /**
  * The book's descriptor for the pages (issue #219, `specs/market-maker.md`): what they show for a market it prices.
  * The book is the LMSR cut into levels of 0.1%: the same cash at every level boundary, a flat price inside a level, no
- * more to sell past 99% (or below 1%), and at most 250 levels for one order. Its depth is the creator's collateral, as
+ * more to sell past 99% (or below 1%). Its depth is the creator's collateral, as
  * the LMSR's is.
  *
  * What it does not give the pages yet: closed forms for the price curve (`curve` is `UNPRICED`: the trading widget

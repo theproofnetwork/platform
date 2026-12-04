@@ -13,7 +13,7 @@ import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { makerUi, type MakerUi } from '@/lib/maker-ui';
 import { parseAmount } from '@/lib/money';
 import { redeemedBy } from '@/lib/redeem';
-import { hasBook } from '@/lib/orders-ui';
+import { bookGuard, hasBook } from '@/lib/orders-ui';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
 import { LimitOrderForm, OrderKindSwitch, type OrderKind } from './LimitOrderForm';
@@ -220,7 +220,10 @@ export function TradeBox({
     if (!quote || order === null) return;
     // A first buy, as far as this browser knows: no shares held here, and the screen never shown.
     const firstBuy = mode === 'buy' && positions.length === 0 && firstTradeDue();
-    const r = await send(side, order.toString(), quote.costMicro);
+    // On a book market the order carries a worst-price guard: the quoted cost plus 1%, so a book that moved meanwhile
+    // refuses it (slippage_exceeded) instead of filling far worse than shown. Other markets send the quote as it is.
+    const guard = hasBook(market) ? bookGuard(BigInt(quote.costMicro)).toString() : quote.costMicro;
+    const r = await send(side, order.toString(), guard);
     if (r.ok && firstBuy) {
       markFirstTradeShown();
       setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl, image: shareImage });

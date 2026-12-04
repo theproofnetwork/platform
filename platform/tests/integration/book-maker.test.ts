@@ -117,13 +117,13 @@ describe('the book as a market maker (issue #219)', () => {
     expect(await makerValueMicro(second.marketId)).toBe(row.collateralMicro);
 
     // What is stored with the market is the recipe of its levels, a few numbers; the levels are 490 a side for 0.1%
-    // steps to 99% and the cap of levels for one order, and they are the ones `buildBook` makes, as stored whole before.
+    // steps to 99%, with no cap on the levels one order may take, and they are the ones `buildBook` makes, as stored whole before.
     expect(row.makerParams).toBe(encodeRecipe());
     expect(row.makerParams!.length).toBeLessThan(100);
     expect(decodeBook(row.makerParams!, row.b)).toEqual(decodeBook(encodeBook(buildBook(row.b)), row.b));
     expect(decodeBook(row.makerParams!, row.b).up).toHaveLength(490);
     expect(decodeBook(row.makerParams!, row.b).down).toHaveLength(490);
-    expect(decodeBook(row.makerParams!, row.b).maxLevels).toBe(250);
+    expect(decodeBook(row.makerParams!, row.b).maxLevels).toBeUndefined();
     const book = decodeBook(row.makerParams!, row.b);
     const built = buildBook(row.b);
     expect(book).toEqual(built);
@@ -139,7 +139,7 @@ describe('the book as a market maker (issue #219)', () => {
   it('F-219-book-maker-twin: a twin market run with the same orders has the same balances at every level boundary', async () => {
     // One order from the opening to a level boundary: the book charges what the LMSR charges, to the micro-unit, for
     // the trader, the maker and the market's share counts, on both sides of the opening. The opening is boundary 490
-    // of 980, and an order takes at most 250 levels: the picks are from 250 below it to 250 above it.
+    // of 980: the picks are around it, and an order may take any number of levels.
     const probe = await marketOf('book', 'probe');
     const probeRow = await marketRow(probe.m.marketId);
     const boundaries = boundaryPositions(decodeBook(probeRow.makerParams!, probeRow.b));
@@ -314,9 +314,25 @@ describe('the book as a market maker (issue #219)', () => {
     expect((await checkMoney(db)).problems).toEqual([]);
   });
 
-  it('F-219-book-maker-limit: a quote names the most one order still takes, and an order past it is refused saying the same size, on the API too', async () => {
+  it('F-219-book-maker-whole-book: a market order may walk the whole book, and is refused only past 99%', async () => {
+    const { m } = await marketOf('book', 'whole-book');
+    const row = await marketRow(m.marketId);
+    const { up } = reach(decodeBook(row.makerParams!, row.b));
+    const alice = await makeTrader('alice-whole', 5_000n * M);
+    expect((await quote(m.marketId, m.yes, 10n * M, db)).maxSharesMicro).toBe(up);
+    await expect(quote(m.marketId, m.yes, up + 1n, db, alice.id)).rejects.toMatchObject({ code: 'invalid_size' });
+    await buy(alice.id, m, 'yes', up);
+    expect((await checkMoney(db)).problems).toEqual([]);
+  });
+
+  it('F-219-book-maker-limit: a quote names the most one order still takes, and an order past it is refused saying the same size, on the API too (a book stored with a cap of 250 levels keeps it)', async () => {
     const { m } = await marketOf('book', 'limit-book');
     const twin = await marketOf('lmsr', 'limit-lmsr');
+    const first = await marketRow(m.marketId);
+    await db
+      .update(markets)
+      .set({ makerParams: encodeBook(buildBook(first.b, { maxLevels: 250 })) })
+      .where(eq(markets.id, m.marketId));
     const row = await marketRow(m.marketId);
     const at = boundaryPositions(decodeBook(row.makerParams!, row.b));
     const n = (at.length - 1) / 2;

@@ -248,12 +248,12 @@ describe('F-219-book: a book that reproduces the LMSR at its level boundaries (s
     );
   });
 
-  it('F-219-book-default: the platform’s book has levels of 0.1% (490 on each side) and a cap of 250 levels for one order, as the simulation (#219) found', () => {
-    expect(BOOK_DEFAULTS).toEqual({ step: 0.001, top: 0.99, maxLevels: 250 });
+  it('F-219-book-default: the platform’s book has levels of 0.1% (490 on each side) and no cap on the levels one order may take', () => {
+    expect(BOOK_DEFAULTS).toEqual({ step: 0.001, top: 0.99 });
     const book = bookForCollateral(100_000_000n);
     expect(book.up).toHaveLength(490);
     expect(book.down).toHaveLength(490);
-    expect(book.maxLevels).toBe(250);
+    expect(book.maxLevels).toBeUndefined();
     // The first level is the 50–50.1% one: 0.577 shares for 0.289, and the cash at 99% is the LMSR's, as at any spacing.
     expect(Number(book.up[0].size) / 1e6).toBeCloseTo(0.5771, 3);
     expect(Number(book.up[0].cost) / 1e6).toBeCloseTo(0.2888, 3);

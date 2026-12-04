@@ -512,7 +512,7 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in steps of 0.1%, issue #219: a flat price inside a step, an order that would go past 99% or below 1%, or take a piece of more than 250 levels, refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `book` (the LMSR in steps of 0.1%, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
     hasBook: z.boolean().meta({
       description:
@@ -1037,7 +1037,7 @@ export const Quote = z
     }),
     maxSharesMicro: Micro.nullable().meta({
       description:
-        'Added 2026-12-04 (issue #219). The largest order of this kind (the same outcome, buying or selling as `sharesMicro` does) that the market maker still takes from here, signed like `sharesMicro`, so that a larger one is refused with `invalid_size` and says this size in `details.maxSharesMicro`. `null` for a market maker that takes any size (`lmsr`); for a `book` market it is what is left up to 99% (buying) or down to 1% (selling), or what 250 levels reach from here, whichever is less.',
+        'Added 2026-12-04 (issue #219). The largest order of this kind (the same outcome, buying or selling as `sharesMicro` does) that the market maker still takes from here, signed like `sharesMicro`, so that a larger one is refused with `invalid_size` and says this size in `details.maxSharesMicro`. `null` for a market maker that takes any size (`lmsr`); for a `book` market it is what is left up to 99% (buying) or down to 1% (selling).',
     }),
   })
   .meta({ id: 'Quote' });

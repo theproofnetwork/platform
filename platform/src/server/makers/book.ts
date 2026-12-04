@@ -22,9 +22,8 @@ import type { MakerState, MarketMaker } from './types';
  *   rounded up once, so the pool is the value plus at most one micro-unit for each order (`types.ts`, clause 1).
  * - **The price shown** is the curve's, the LMSR's (`prices`): between two level boundaries the price a trade meets is
  *   the level's flat one, and the shown price is the same smooth curve the LMSR shows (section 5 of the spec).
- * - **It ends at its last level, and an order takes a limited number of levels.** The book is cut at 99% and 1%, and
- *   an order may take a piece of at most `maxLevels` levels (250 by default: 25 points of price), so that the cost of
- *   an order is a read of that many levels and no more (`lib/book.ts`, `orderRoom`). An order past either is refused
+ * - **It ends at its last level.** The book is cut at 99% and 1%, and an order may walk all of it (a book stored with a
+ *   cap of levels for one order, `maxLevels`, keeps it: `lib/book.ts`, `orderRoom`). An order past the end is refused
  *   (`invalid_size`, clause 5) and nothing is written; a market never leaves the book, so the position past it has a
  *   value only so that the pool covers any claim (one unit a share, the price of a certain thing). The refusal says
  *   which of the two stopped it and the largest order of that kind that still works (`limit`), which a quote carries

@@ -5,20 +5,16 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { cancelLimitOrder, listOpenOrders, routeMissing, type MyLimitOrderJson } from '@/lib/orders-client';
 import {
   cancelledText,
-  filledPercent,
-  filledText,
   holdsText,
   levelText,
   orderTitle,
   pagePath,
   refusalText,
-  settledText,
-  stateText,
 } from '@/lib/orders-ui';
 import { shares as sharesText } from '@/lib/format';
 import { MESSAGES } from './orders';
 import { OUTCOME } from './outcome';
-import { BoxHeading, Button, cn, EmptyState, SectionHeading } from './ui';
+import { BoxHeading, Button, cn, EmptyState, SectionHeading, Tip } from './ui';
 
 /** How often the list is read again while the page is open and visible. */
 const POLL_MS = 10_000;
@@ -138,15 +134,29 @@ export function OpenOrders({
         <Heading id={headingId} framed={framed} hidden={headingHidden} />
       </div>
       {orders.length === 0 ? (
-        <EmptyState className="py-3 text-[13px]">
-          No open orders. A limit order waits here until it fills or you cancel it.
-        </EmptyState>
+        <EmptyState className="py-1 text-[13px]">No open orders</EmptyState>
       ) : (
-        <ul className="divide-y divide-rule border-y border-rule">
-          {orders.map((o) => (
-            <OrderRow key={o.id} order={o} naming={naming} busy={cancelling === o.id} onCancel={() => cancel(o)} />
-          ))}
-        </ul>
+        <div className="border-y border-rule">
+          <div className={cn(COLUMNS, 'pt-2 pb-1 text-[11px] tracking-wide text-muted uppercase')} aria-hidden="true">
+            <span>Side</span>
+            <span>Price</span>
+            <span>Filled / Size</span>
+            <span className="flex items-center gap-1">
+              On hold
+              <Tip content="Reserved for your open order. Returned if you cancel.">
+                <span tabIndex={0} aria-label="Reserved for your open order. Returned if you cancel." className="cursor-help rounded-full border border-rule px-1 normal-case">
+                  ?
+                </span>
+              </Tip>
+            </span>
+            <span className="w-16 text-right sm:w-20">Cancel</span>
+          </div>
+          <ul className="divide-y divide-rule">
+            {orders.map((o) => (
+              <OrderRow key={o.id} order={o} naming={naming} busy={cancelling === o.id} onCancel={() => cancel(o)} />
+            ))}
+          </ul>
+        </div>
       )}
       {/* What cancelling did, read out when it arrives. */}
       <div aria-live="polite" aria-atomic="true">
@@ -170,7 +180,10 @@ function Heading({ id, framed, hidden }: { id: string; framed: boolean; hidden: 
   );
 }
 
-/** One order of the list: what it is, how far it is filled, what it holds, and Cancel. */
+/** The columns of the list: Side, Price, Filled / Size, On hold, Cancel. */
+const COLUMNS = 'grid grid-cols-[minmax(0,1.3fr)_0.7fr_minmax(0,1fr)_minmax(0,1.2fr)_auto] items-center gap-x-2';
+
+/** One order of the list: its side, price, how far it is filled, what it holds, and Cancel. */
 export function OrderRow({
   order: o,
   naming,
@@ -182,48 +195,36 @@ export function OrderRow({
   busy: boolean;
   onCancel: () => void;
 }) {
-  const settled = settledText(o);
   const holds = holdsText(o);
-  const percent = filledPercent(o);
   return (
-    <li className="py-3" data-testid="open-order">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[15px]">
-            <span className="font-medium">{o.side === 'buy' ? 'Buy' : 'Sell'}</span> {sharesText(o.sharesMicro, 2)}{' '}
-            <span className={cn('font-medium', OUTCOME[o.outcome].text)}>{o.outcome.toUpperCase()}</span> at{' '}
-            <span className="font-mono">{levelText(o.limitLevel)}</span>
+    <li className={cn(COLUMNS, 'py-2 text-[14px]')} data-testid="open-order">
+      <div className="min-w-0">
+        <span className="font-medium">{o.side === 'buy' ? 'Buy' : 'Sell'}</span>{' '}
+        <span className={cn('font-medium', OUTCOME[o.outcome].text)}>{o.outcome.toUpperCase()}</span>
+        {naming && (
+          <div className="truncate text-[12px] text-muted">
+            <a href={pagePath(o.marketUrl)} className="hover:text-ink hover:underline">
+              {naming === 'problem' && o.problemTitle ? `${o.problemTitle} · ${o.marketLabel}` : o.marketLabel}
+            </a>
           </div>
-          {naming && (
-            <div className="truncate text-[13px] text-muted">
-              <a href={pagePath(o.marketUrl)} className="hover:text-ink hover:underline">
-                {naming === 'problem' && o.problemTitle ? `${o.problemTitle} · ${o.marketLabel}` : o.marketLabel}
-              </a>
-            </div>
-          )}
-          <div className="mt-0.5 text-[13px] text-muted">
-            {stateText(o)} · {filledText(o)}
-          </div>
-        </div>
-        <Button
-          type="button"
-          variant="subtle"
-          size="sm"
-          aria-disabled={busy}
-          aria-label={`Cancel: ${orderTitle(o)}`}
-          onClick={() => !busy && onCancel()}
-          className="min-h-11 shrink-0 px-4 aria-disabled:cursor-default aria-disabled:opacity-50"
-        >
-          {busy ? 'Cancelling…' : 'Cancel'}
-        </Button>
+        )}
       </div>
-      {/* The bar repeats "Filled 10 of 25" for the eye. */}
-      <div className="mt-2 h-1 bg-rule-soft" aria-hidden="true">
-        <div className="h-full bg-ink" style={{ width: `${percent}%` }} />
-      </div>
-      {(settled || holds) && (
-        <p className="mt-1.5 text-[13px] text-subtle">{[settled, holds].filter(Boolean).join(' · ')}</p>
-      )}
+      <span className="font-mono">{levelText(o.limitLevel)}</span>
+      <span className="font-mono">
+        {sharesText(o.filledMicro, 2)} / {sharesText(o.sharesMicro, 2)}
+      </span>
+      <span className="font-mono">{holds ?? ''}</span>
+      <Button
+        type="button"
+        variant="subtle"
+        size="sm"
+        aria-disabled={busy}
+        aria-label={`Cancel: ${orderTitle(o)}`}
+        onClick={() => !busy && onCancel()}
+        className="min-h-11 w-16 shrink-0 px-2 aria-disabled:cursor-default aria-disabled:opacity-50 sm:w-20"
+      >
+        {busy ? '…' : 'Cancel'}
+      </Button>
     </li>
   );
 }

@@ -31,16 +31,16 @@ describe('the book maker (issue #219)', () => {
         const built = buildBook(bForCollateral(collateral));
         const text = encodeBook(built);
         // Only digits in strings: nothing a runtime could read back differently.
-        expect(text).toMatch(/^\{"v":1,"max":250,"up":\[(\["\d+","\d+"\],?)+\],"down":\[(\["\d+","\d+"\],?)+\]\}$/);
+        expect(text).toMatch(/^\{"v":1,"up":\[(\["\d+","\d+"\],?)+\],"down":\[(\["\d+","\d+"\],?)+\]\}$/);
         expect(decodeBook(text, built.b)).toEqual(built);
       }),
       { numRuns: 20 },
     );
-    // The platform's book: 0.1% levels, 490 on each side, and the cap for one order, stored with them.
-    const stored = JSON.parse(encodeBook(buildBook(b))) as { max: number; up: unknown[]; down: unknown[] };
+    // The platform's book: 0.1% levels, 490 on each side, and no cap for one order.
+    const stored = JSON.parse(encodeBook(buildBook(b))) as { max?: number; up: unknown[]; down: unknown[] };
     expect(stored.up).toHaveLength(490);
     expect(stored.down).toHaveLength(490);
-    expect(stored.max).toBe(250);
+    expect(stored.max).toBeUndefined();
     // A cap that was chosen, and a book from before there was one (no cap), come back as they were.
     const capped = buildBook(b, { maxLevels: 7 });
     expect(decodeBook(encodeBook(capped), b).maxLevels).toBe(7);
@@ -153,14 +153,14 @@ describe('the book maker (issue #219)', () => {
     expect(bookMaker.poolMicro(at) >= up).toBe(true);
   });
 
-  it('F-219-book-maker-cap: one order takes a piece of at most 250 levels, counted from where the position is, and a bigger one says how much it may take', () => {
+  it('F-219-book-maker-cap: a book that was stored with a cap (before it was removed) still keeps it: one order takes a piece of at most 250 levels, counted from where the position is, and a bigger one says how much it may take', () => {
     const opened = bookMaker.open(K);
     const levels = decodeBook(opened.params!, opened.b);
     // The 981 level boundaries from 1% to 99%, the opening in the middle: 250 levels are 250 steps of 0.1%.
     const at = boundaryPositions(levels);
     const n = levels.down.length;
     expect(at).toHaveLength(2 * n + 1);
-    const state = (q: [bigint, bigint]) => bookMaker.stateOf(opened.b, q, opened.params);
+    const state = (q: [bigint, bigint]) => bookMaker.stateOf(opened.b, q, paramsWith(250));
     const text = (micro: bigint) => `${micro / M}.${((micro % M) / 10_000n).toString().padStart(2, '0')}`;
 
     // From the opening: 250 levels up or down, 75% or 25% for the side that moved (so the same shares either way).
@@ -201,6 +201,16 @@ describe('the book maker (issue #219)', () => {
     const near = state([at[2 * n - 5], 0n]);
     expect(bookMaker.limit!(near, 0, 'buy').sharesMicro).toBe(at[2 * n] - at[2 * n - 5]);
     expect(() => bookMaker.quote(near, 0, at[2 * n] - at[2 * n - 5] + 1n)).toThrow('the book ends at 99% and 1%');
+  });
+
+  it('F-219-book-maker-whole-book: with no cap one order may walk the whole book, and is refused only past 99% and 1%', () => {
+    const opened = bookMaker.open(K);
+    const { up, down } = reach(decodeBook(opened.params!, opened.b));
+    const open = bookMaker.stateOf(opened.b, [0n, 0n], opened.params);
+    expect(() => bookMaker.quote(open, 0, up)).not.toThrow();
+    expect(() => bookMaker.quote(open, 0, up + 1n)).toThrow('the book ends at 99% and 1%');
+    expect(() => bookMaker.quote(open, 0, -down)).not.toThrow();
+    expect(() => bookMaker.quote(open, 0, -down - 1n)).toThrow('the book ends at 99% and 1%');
   });
 
   it('F-219-book-maker-limit: the largest order of a kind that works is named, and it is the edge: one micro-share more is refused, saying so', () => {

@@ -113,8 +113,8 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
 
 /**
  * A void that needs the treasury. The poorest trader (t3) buys 100 YES in the first market, t1 pushes the price up,
- * t3 sells at a gain and puts all it has into the second market (as many shares as it can pay for, in two orders, as
- * one order takes at most 250 levels of a book; so that it is the
+ * t3 sells at a gain and puts all it has into the second market (as many shares as it can pay for, in two orders, so
+ * that it is the
  * same for every maker, whatever its prices). Voiding the first market gives every account its net
  * stake back, and t3 owes its gain, which it no longer holds: refused until the admin accepts a shortfall.
  */
@@ -409,7 +409,7 @@ export class Sim {
     let hi = 5_000n * 1_000_000n;
     while (hi - lo > 1n) {
       const mid = (lo + hi) / 2n;
-      // A maker that has nothing more to sell that far (the book ends at 99%, and one order takes at most 250 levels)
+      // A maker that has nothing more to sell that far (the book ends at 99%)
       // refuses, which is "more than it pays for".
       const priced = await quote(m.id, side === 'yes' ? m.yes : m.no, mid, db, accountId).catch((error: unknown) => {
         if ((error as { code?: unknown }).code === 'invalid_size') return null;

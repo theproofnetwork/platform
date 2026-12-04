@@ -13,12 +13,12 @@ import {
 } from '@/lib/orders-client';
 import {
   addShares,
+  bookGuard,
   cancelledText,
   checkSize,
   clampLevel,
   crossing,
   filledPercent,
-  filledText,
   hasBook,
   LIMIT_MESSAGES,
   holdsText,
@@ -30,9 +30,7 @@ import {
   previewOf,
   readShares,
   refusalText,
-  settledText,
   startLevel,
-  stateText,
   stepLevel,
   yesLevelOf,
 } from '@/lib/orders-ui';
@@ -161,7 +159,6 @@ const flat = (html: string) => sp(html.replaceAll('<!-- -->', ''));
 const placed = (r: LimitOrderResultJson) => sp(placedText(r));
 const cancelled = (o: LimitOrderJson) => sp(cancelledText(o));
 const holds = (o: Parameters<typeof holdsText>[0]) => (holdsText(o) === null ? null : sp(holdsText(o)));
-const settled = (o: Parameters<typeof settledText>[0]) => (settledText(o) === null ? null : sp(settledText(o)));
 
 // -- the levels -------------------------------------------------------------
 
@@ -259,6 +256,8 @@ describe('limit orders: what crosses the book at once (F-219)', () => {
   it('F-219-orders-11: a buy of YES meets the asks up to its limit, the cheapest first', () => {
     expect(crossing(book, { outcome: 'yes', side: 'buy', level: 45, sizeMicro: 8n * M })).toEqual({
       nowMicro: 5n * M,
+      // 5 shares at 43%.
+      cashMicro: 2_150_000n,
       ownYesLevel: null,
     });
     expect(crossing(book, { outcome: 'yes', side: 'buy', level: 46, sizeMicro: 8n * M }).nowMicro).toBe(8n * M);
@@ -289,7 +288,7 @@ describe('limit orders: what crosses the book at once (F-219)', () => {
   it('F-219-orders-15: it says when the order would reach one of its own, which the engine refuses', () => {
     const own = { asks: [level(43, 3n, 0n), level(44, 0n, 0n, 4n)], bids: [] };
     const reached = crossing(own, { outcome: 'yes', side: 'buy', level: 50, sizeMicro: 8n * M });
-    expect(reached).toEqual({ nowMicro: 3n * M, ownYesLevel: 44 });
+    expect(reached).toEqual({ nowMicro: 3n * M, cashMicro: 1_290_000n, ownYesLevel: 44 });
     // Not reached: the size is filled before it.
     expect(crossing(own, { outcome: 'yes', side: 'buy', level: 50, sizeMicro: 3n * M }).ownYesLevel).toBeNull();
     // Not reached: the limit stops before it.
@@ -300,80 +299,79 @@ describe('limit orders: what crosses the book at once (F-219)', () => {
 // -- the preview ------------------------------------------------------------
 
 describe('limit orders: the preview (F-219)', () => {
-  const quote = (cost: bigint, fee = 0n) => ({ costMicro: cost.toString(), feeMicro: fee.toString() });
+  const cross = (nowMicro: bigint, cashMicro = 0n, ownYesLevel: number | null = null) => ({ nowMicro, cashMicro, ownYesLevel });
   const base = { outcome: 'yes' as const, side: 'buy' as const, level: 45, sizeMicro: 10n * M };
 
   it('F-219-orders-16: a buy shows the most it can cost, a sale the least it brings: the order at its limit', () => {
-    const buy = previewOf({ ...base, cross: null, quote: null });
+    const buy = previewOf({ ...base, cross: null });
     expect(buy.cashLabel).toBe('Most you pay');
     expect(buy.cashMicro).toBe(cashAt(45, 10n * M));
-    const sale = previewOf({ ...base, side: 'sell', cross: null, quote: null });
+    const sale = previewOf({ ...base, side: 'sell', cross: null });
     expect(sale.cashLabel).toBe('Least you receive');
     expect(sale.cashMicro).toBe(4_500_000n);
   });
 
   it('F-219-orders-17: without the book it says what is true of any order, not a guess', () => {
-    const p = previewOf({ ...base, cross: null, quote: null });
+    const p = previewOf({ ...base, cross: null });
     expect(p.fit).toBe('unknown');
-    expect(sp(p.sentence)).toBe(
-      'Fills at once against any offer at 45% or less. What is not filled waits on the book at 45%.',
-    );
-    expect(previewOf({ ...base, side: 'sell', cross: null, quote: null }).sentence).toContain('any bid at 45% or more');
+    expect(sp(p.sentence)).toBe('Buys at 45% or better; the rest stays open.');
+    expect(previewOf({ ...base, side: 'sell', cross: null }).sentence).toBe('Sells at 45% or better; the rest stays open.');
   });
 
-  it('F-219-orders-18: all of it crosses: it fills now, for what the quote says', () => {
-    const p = previewOf({ ...base, cross: { nowMicro: 10n * M, ownYesLevel: null }, quote: quote(4_300_000n) });
+  it('F-219-orders-18: all of it crosses: it fills now, for about what the book’s levels say', () => {
+    const p = previewOf({ ...base, cross: cross(10n * M, 4_300_000n) });
     expect(p.fit).toBe('now');
-    expect(sp(p.sentence)).toBe('Fills at once: 10 YES for 4.30 $𝕚.');
+    expect(sp(p.sentence)).toBe('Fills now: 10 YES for ≈4.30 $𝕚.');
     expect(p.holds).toBeNull();
   });
 
-  it('F-219-orders-19: part of it crosses: it fills in part and the rest waits, with what the rest holds', () => {
-    const p = previewOf({ ...base, cross: { nowMicro: 4n * M, ownYesLevel: null }, quote: quote(1_700_000n, 17_000n) });
+  it('F-219-orders-19: part of it crosses: it fills in part and the rest stays open, with what the rest holds', () => {
+    const p = previewOf({ ...base, cross: cross(4n * M, 1_700_000n) });
     expect(p.fit).toBe('partly');
-    expect(sp(p.sentence)).toBe('Fills 4 of 10 YES at once for 1.70 $𝕚. The other 6 wait on the book at 45%.');
-    expect(p.feeMicro).toBe(17_000n);
-    // The rest of a buy holds its price at the limit; it comes back on a cancel.
-    expect(sp(p.holds)).toBe('2.70 $𝕚 stays held while it waits, and comes back if you cancel.');
+    expect(sp(p.sentence)).toBe('Fills now: 4 of 10 YES for ≈1.70 $𝕚. Rest open at 45%.');
+    // The rest of a buy holds its price at the limit.
+    expect(sp(p.holds)).toBe('On hold: 2.70 $𝕚');
   });
 
-  it('F-219-orders-20: none of it crosses: it waits on the book at its level', () => {
-    const p = previewOf({ ...base, cross: { nowMicro: 0n, ownYesLevel: null }, quote: null });
+  it('F-219-orders-20: none of it crosses: it stays open at its level', () => {
+    const p = previewOf({ ...base, cross: cross(0n) });
     expect(p.fit).toBe('rests');
-    expect(sp(p.sentence)).toContain('Nothing fills at once. It waits on the book at 45%');
-    expect(p.feeMicro).toBe(0n);
+    expect(sp(p.sentence)).toBe('Stays open at 45%.');
   });
 
   it('F-219-orders-21: a sale that waits holds its shares, and a sale that fills says what it receives', () => {
-    const rests = previewOf({ ...base, side: 'sell', cross: { nowMicro: 0n, ownYesLevel: null }, quote: null });
-    expect(sp(rests.holds)).toBe('10 YES stay held for it while it waits, not for sale elsewhere.');
-    // A sale's quote has a negative cost: what it receives is its opposite.
-    const fills = previewOf({
-      ...base,
-      side: 'sell',
-      cross: { nowMicro: 10n * M, ownYesLevel: null },
-      quote: quote(-4_600_000n),
-    });
-    expect(sp(fills.sentence)).toBe('Fills at once: 10 YES for 4.60 $𝕚.');
+    const rests = previewOf({ ...base, side: 'sell', cross: cross(0n) });
+    expect(sp(rests.holds)).toBe('On hold: 10 YES');
+    const fills = previewOf({ ...base, side: 'sell', cross: cross(10n * M, 4_600_000n) });
+    expect(sp(fills.sentence)).toBe('Fills now: 10 YES for ≈4.60 $𝕚.');
   });
 
   it('F-219-orders-22: reaching its own order is said before the order, in the order’s own price', () => {
-    const p = previewOf({ ...base, outcome: 'no', level: 55, cross: { nowMicro: 0n, ownYesLevel: 44 }, quote: null });
+    const p = previewOf({ ...base, outcome: 'no', level: 55, cross: cross(0n, 0n, 44) });
     expect(p.fit).toBe('own');
     // YES 44% is NO 56%.
     expect(sp(p.sentence)).toContain('your own open order at 56%');
   });
 
-  it('F-219-orders-23: no fee is shown for what rests, and none before the quote is here', () => {
-    const quoted = previewOf({ ...base, cross: { nowMicro: 4n * M, ownYesLevel: null }, quote: null });
-    expect(quoted.feeMicro).toBe(0n);
-    expect(sp(quoted.sentence)).toBe('Fills 4 of 10 YES at once. The other 6 wait on the book at 45%.');
-    const resting = previewOf({ ...base, cross: { nowMicro: 0n, ownYesLevel: null }, quote: quote(0n, 5n) });
-    expect(resting.feeMicro).toBe(0n);
+  it('F-219-orders-23: the cash of what crosses is the levels’ shares at their prices, in the outcome’s own terms', () => {
+    const asks = { asks: [level(40, 5n), level(50, 5n)], bids: [] };
+    // Buying 8 YES: 5 at 40% and 3 at 50% is 3.50.
+    expect(crossing(asks, { outcome: 'yes', side: 'buy', level: 60, sizeMicro: 8n * M }).cashMicro).toBe(3_500_000n);
+    // Selling NO at a level of 40% YES is the NO price of 60%.
+    expect(crossing(asks, { outcome: 'no', side: 'sell', level: 40, sizeMicro: 5n * M }).cashMicro).toBe(3_000_000n);
   });
 });
 
 // -- after the order --------------------------------------------------------
+
+describe('limit orders: the guard of a market order on a book market (F-219)', () => {
+  it('F-219-orders-45: a buy may cost 1% more than quoted and a sale may bring 1% less, rounded against the trader', () => {
+    expect(bookGuard(10n * M)).toBe(10_100_000n);
+    expect(bookGuard(-10n * M)).toBe(-9_900_000n);
+    expect(bookGuard(0n)).toBe(0n);
+    expect(bookGuard(1n)).toBe(2n);
+  });
+});
 
 describe('limit orders: what the page says afterwards (F-219)', () => {
   const result = (o: LimitOrderJson, fill: LimitOrderResultJson['fill']): LimitOrderResultJson => ({
@@ -382,18 +380,16 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
     replayed: false,
   });
 
-  it('F-219-orders-24: an order that rests says what it holds and how to take it back', () => {
-    expect(placed(result(order(), null))).toBe(
-      'Order placed: 25 YES wait on the book at 42%. 10.50 $𝕚 is held for it until it fills or you cancel.',
-    );
+  it('F-219-orders-24: an order that rests says what it holds', () => {
+    expect(placed(result(order(), null))).toBe('Order placed: 25 YES at 42%. On hold: 10.50 $𝕚.');
     const sale = order({ side: 'sell', escrowMicro: '0' });
-    expect(placed(result(sale, null))).toContain('25 YES are held for it until it fills or you cancel.');
+    expect(placed(result(sale, null))).toBe('Order placed: 25 YES at 42%. On hold: 25 YES.');
   });
 
-  it('F-219-orders-25: an order that fills at once says what it bought and paid, the fee with it', () => {
+  it('F-219-orders-25: an order that fills at once says what it filled, the average price and the fee', () => {
     const filled = order({ status: 'filled', remainingMicro: '0', filledMicro: String(25n * M), escrowMicro: '0' });
     const fill = { sharesMicro: String(25n * M), costMicro: '10200000', feeMicro: '51000' };
-    expect(placed(result(filled, fill))).toBe('Bought 25 YES for 10.25 $𝕚 (with a fee of 0.05 $𝕚).');
+    expect(placed(result(filled, fill))).toBe('Filled: 25 YES, avg 40.8%. Fee 0.05 $𝕚.');
     const sold = order({
       side: 'sell',
       status: 'filled',
@@ -402,10 +398,10 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
       escrowMicro: '0',
     });
     const sale = { sharesMicro: String(-25n * M), costMicro: '-10200000', feeMicro: '0' };
-    expect(placed(result(sold, sale))).toBe('Sold 25 YES for 10.20 $𝕚.');
+    expect(placed(result(sold, sale))).toBe('Filled: 25 YES, avg 40.8%.');
   });
 
-  it('F-219-orders-26: an order that fills in part says both parts', () => {
+  it('F-219-orders-26: an order that fills in part says both parts, on two lines', () => {
     const partly = order({
       remainingMicro: String(15n * M),
       filledMicro: String(10n * M),
@@ -413,11 +409,11 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
     });
     const fill = { sharesMicro: String(10n * M), costMicro: '4100000', feeMicro: '0' };
     expect(placed(result(partly, fill))).toBe(
-      'Bought 10 YES for 4.10 $𝕚. The other 15 wait on the book at 42%. 6.30 $𝕚 is held for it until it fills or you cancel.',
+      'Partially filled: 10 of 25 YES, avg 41.0%.\nOpen: 15 at 42%. On hold: 6.30 $𝕚.',
     );
   });
 
-  it('F-219-orders-27: pairs the order closed are told as a market order tells them', () => {
+  it('F-219-orders-27: pairs the order closed are told', () => {
     const filled = order({
       outcome: 'no',
       status: 'filled',
@@ -432,10 +428,10 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
       redeemedPairsMicro: String(3n * M),
       redeemPayoutMicro: String(3n * M),
     };
-    expect(placed(result(filled, fill))).toContain('It closed 3 of your YES and returned 3.00 $𝕚.');
+    expect(placed(result(filled, fill))).toContain('Closed 3 of your YES: 3.00 $𝕚.');
   });
 
-  it('F-219-orders-28: an order whose rest was dropped at the cap on fills says so and says what to do', () => {
+  it('F-219-orders-28: an order whose rest was dropped at the cap on fills says so', () => {
     const dropped = order({
       status: 'cancelled',
       closedFor: 'fill_cap',
@@ -445,47 +441,32 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
     });
     const fill = { sharesMicro: String(20n * M), costMicro: '8000000', feeMicro: '0' };
     const text = placedText(result(dropped, fill));
-    expect(text).toContain('The other 5 were not placed');
-    expect(text).toContain('Place them again');
+    expect(text).toBe('Partially filled: 20 of 25 YES, avg 40.0%.\nThe rest met too many orders and was not placed.');
   });
 
-  it('F-219-orders-29: cancelling says what came back, and that what filled stays', () => {
-    expect(cancelled(order())).toBe('Cancelled. 10.50 $𝕚 is back in your balance.');
+  it('F-219-orders-29: cancelling says what came back', () => {
+    expect(cancelled(order())).toBe('Cancelled. 10.50 $𝕚 returned.');
     const partly = order({ remainingMicro: String(15n * M), filledMicro: String(10n * M), escrowMicro: '6300000' });
-    expect(cancelled(partly)).toBe('Cancelled. 6.30 $𝕚 is back in your balance. The 10 that filled stay yours.');
-    expect(cancelled(order({ side: 'sell', escrowMicro: '0' }))).toBe('Cancelled. 25 YES are free to sell again.');
+    expect(cancelled(partly)).toBe('Cancelled. 6.30 $𝕚 returned.');
+    expect(cancelled(order({ side: 'sell', escrowMicro: '0' }))).toBe('Cancelled. 25 YES released.');
   });
 });
 
 // -- the list ----------------------------------------------------------------
 
 describe('limit orders: the open orders list (F-219)', () => {
-  it('F-219-orders-30: an order is a level, a side and shares; its state and how far it is filled are plain words', () => {
+  it('F-219-orders-30: an order is a level, a side and shares, and how far it is filled is a percent for a bar', () => {
     expect(orderTitle(order())).toBe('Buy 25 YES at 42%');
     expect(orderTitle(order({ side: 'sell', outcome: 'no', limitLevel: 7 }))).toBe('Sell 25 NO at 7%');
-    expect(stateText(order())).toBe('Open');
     const partly = order({ remainingMicro: String(15n * M), filledMicro: String(10n * M) });
-    expect(stateText(partly)).toBe('Partly filled');
-    expect(filledText(partly)).toBe('Filled 10 of 25');
     expect(filledPercent(partly)).toBe(40);
     expect(filledPercent(order())).toBe(0);
-    expect(stateText(order({ status: 'filled' }))).toBe('Filled');
-    expect(stateText(order({ status: 'cancelled', closedFor: 'user' }))).toBe('Cancelled');
-    expect(stateText(order({ status: 'cancelled', closedFor: 'resolved' }))).toBe('Closed: the market resolved');
-    expect(stateText(order({ status: 'cancelled', closedFor: 'voided' }))).toBe('Closed: the market was voided');
-    expect(stateText(order({ status: 'cancelled', closedFor: 'fill_cap' }))).toBe('Rest not placed');
   });
 
-  it('F-219-orders-31: what is still held for an open order, and what the fills moved when the server says', () => {
-    expect(holds(order())).toBe('Holding 10.50 $𝕚 for the rest');
-    expect(holds(order({ side: 'sell', escrowMicro: '0' }))).toBe('25 YES held for the rest');
+  it('F-219-orders-31: what is still held for an open order: a buy’s money, a sale’s shares', () => {
+    expect(holds(order())).toBe('10.50 $𝕚');
+    expect(holds(order({ side: 'sell', escrowMicro: '0' }))).toBe('25 YES');
     expect(holds(order({ status: 'filled' }))).toBeNull();
-    const partly = { side: 'buy' as const, filledMicro: String(10n * M), settledMicro: '4100000' };
-    expect(settled(partly)).toBe('Paid 4.10 $𝕚 so far');
-    expect(settled({ ...partly, side: 'sell' })).toBe('Received 4.10 $𝕚 so far');
-    // Nothing filled, or the server does not say: nothing is made up.
-    expect(settled({ ...partly, filledMicro: '0' })).toBeNull();
-    expect(settled({ side: 'buy', filledMicro: String(10n * M) })).toBeNull();
   });
 
   it('F-219-orders-32: a link to a market stays on the site the page is served from', () => {
@@ -495,7 +476,7 @@ describe('limit orders: the open orders list (F-219)', () => {
     expect(pagePath('/problems/100')).toBe('/problems/100');
   });
 
-  it('F-219-orders-33: a row shows the order, its progress, what it holds, and a Cancel button a thumb can hit', () => {
+  it('F-219-orders-33: a row is Side, Price, Filled / Size, On hold and a Cancel button a thumb can hit', () => {
     const html = flat(
       renderToStaticMarkup(
         createElement(OrderRow, {
@@ -503,7 +484,6 @@ describe('limit orders: the open orders list (F-219)', () => {
             remainingMicro: String(15n * M),
             filledMicro: String(10n * M),
             escrowMicro: '6300000',
-            settledMicro: '4100000',
             problemTitle: 'Collatz',
           }),
           naming: 'problem',
@@ -512,19 +492,19 @@ describe('limit orders: the open orders list (F-219)', () => {
         }),
       ),
     );
-    expect(html).toContain('Partly filled · Filled 10 of 25');
-    expect(html).toContain('Paid 4.10 $𝕚 so far · Holding 6.30 $𝕚 for the rest');
+    expect(html).toContain('>Buy<');
+    expect(html).toContain('>42%<');
+    expect(html).toContain('10 / 25');
+    expect(html).toContain('6.30 $𝕚');
     expect(html).toContain('Collatz · by 31 Jan 2027');
     expect(html).toContain('href="/problems/100?market=collatz-2027"');
     expect(html).toContain('aria-label="Cancel: Buy 25 YES at 42%"');
     expect(html).toContain('min-h-11');
-    expect(html).toContain('width:40%');
     // A row for a market of its own names no market.
     const alone = flat(
       renderToStaticMarkup(createElement(OrderRow, { order: mine(), naming: null, busy: true, onCancel() {} })),
     );
     expect(alone).not.toContain('by 31 Jan 2027');
-    expect(alone).toContain('Cancelling…');
   });
 });
 
@@ -547,7 +527,7 @@ describe('limit orders: errors as sentences (F-219)', () => {
     expect(refused('self_cross')).toContain('one of your own open orders');
     expect(refused('order_not_open')).toBe('That order is already filled or cancelled.');
     expect(refused('limit_orders_unsupported')).toBe('This market has no book, so it takes no limit orders.');
-    expect(refused('insufficient_balance')).toContain('holds its whole price');
+    expect(refused('insufficient_balance')).toContain('holds its cost');
     expect(refused('insufficient_shares')).toContain('no open order is already offering');
     expect(refused('too_many_fills')).toContain('too many other orders');
   });
