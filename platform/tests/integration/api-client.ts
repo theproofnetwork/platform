@@ -100,6 +100,7 @@ const ROUTES = [
   'admin/invites/[id]/revoke',
   'admin/comments/[id]',
   'admin/settings',
+  'admin/ladder-shadow',
 ];
 
 export const ROUTE_FILES = ROUTES;

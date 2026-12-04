@@ -13,6 +13,7 @@ import { requestDeletion } from '../deletion';
 import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHandleCheck } from '../handles';
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
+import { ladderShadowOn, shadowReport } from '../ladder-shadow';
 import { getSettings, updateSettings } from '../settings';
 import {
   getComment,
@@ -1238,6 +1239,13 @@ export const patchAdminSettings = route(async (req) => {
   const principal = await requireAuth(req, 'admin');
   const body = await parseBody(req, S.AdminSettingsRequest);
   return respond(S.AdminSettings, await updateSettings(body, principal.account), { principal });
+});
+
+// -- ladder shadow mode (issue #219) ---------------------------------------------
+
+export const getAdminLadderShadow = route(async (req) => {
+  const principal = await requireAuth(req, 'admin');
+  return respond(S.AdminLadderShadow, { enabled: ladderShadowOn(), items: await shadowReport() }, { principal });
 });
 
 export const postInviteRevoke = route(async (req, params) => {

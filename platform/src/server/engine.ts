@@ -20,6 +20,7 @@ import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
+import { recordShadowFill } from './ladder-shadow';
 import { getMaker, type MakerState, type MarketMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
@@ -64,6 +65,9 @@ import { requireCurrent } from './verifier-deprecation';
  * `b` is fixed at creation and never changes. Every movement is a balanced
  * pair of ledger rows, so the sum of all balances is exactly what was granted
  * and never moves, and the maker never goes negative.
+ *
+ * A fill of an LMSR market also writes a shadow row, what the ladder would have charged (`ladder-shadow.ts`, issue
+ * #219): a record in the same transaction that moves no money and that a failure cannot take the trade with it.
  *
  * ## Lock order
  *
@@ -721,6 +725,22 @@ async function runTrade(
         via,
       })
       .returning();
+
+    // Shadow mode of the ladder (issue #219): what the ladder would have charged for this fill, stored beside the LMSR's.
+    // A record, written under the lock held here and never read back by the engine; it cannot fail the trade
+    // (`ladder-shadow.ts`).
+    if (market.maker === 'lmsr') {
+      await recordShadowFill(tx, {
+        orderId: order.id,
+        marketId,
+        seq: market.orderCount + 1,
+        b: market.b,
+        sharesBefore: [board.rows[0].sharesMicro, board.rows[1].sharesMicro],
+        index,
+        sharesMicro,
+        lmsrCostMicro: priced.costMicro,
+      });
+    }
 
     const afterState = board.maker.apply(board.state, index, sharesMicro);
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;

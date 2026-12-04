@@ -769,6 +769,37 @@ export const orders = pgTable(
 );
 
 /**
+ * Shadow mode of the ladder (issue #219, `specs/market-maker.md` section 9 step 6): for every fill of an LMSR market,
+ * what the ladder would have charged for the same trade, stored next to what the LMSR did charge. A record, never read
+ * by the engine and never part of the money: no balance, ledger row or position depends on it
+ * (`server/ladder-shadow.ts`). Written in the fill's own transaction under the market's lock, only while
+ * `LADDER_SHADOW` is on.
+ */
+export const makerShadowFills = pgTable(
+  'maker_shadow_fills',
+  {
+    orderId: uuid('order_id')
+      .primaryKey()
+      .references(() => orders.id, { onDelete: 'cascade' }),
+    marketId: uuid('market_id')
+      .notNull()
+      .references(() => markets.id, { onDelete: 'cascade' }),
+    /** The fill's number in its market (`markets.order_count` after it): the order the fills happened in, under the lock. */
+    seq: integer('seq').notNull(),
+    /** The net YES position `shares(YES) − shares(NO)` before the fill, in micro-shares: where on the ladder it started. */
+    positionMicro: money('position_micro').notNull(),
+    /** What the LMSR charged, signed as `orders.cost_micro`. */
+    lmsrCostMicro: money('lmsr_cost_micro').notNull(),
+    /** What the ladder would have charged; null when the fill goes past the ladder's last rung (it could not take it). */
+    ladderCostMicro: money('ladder_cost_micro'),
+    /** SHA-256 of the market's rungs as built from its `b` (`server/ladder-shadow.ts`): rows with another hash are not comparable. */
+    ladderHash: text('ladder_hash').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex('maker_shadow_fills_market_seq_key').on(t.marketId, t.seq)],
+);
+
+/**
  * Problems an account follows, for the home page's "Following" section. A
  * preference, not market state: the engine never reads it.
  */
