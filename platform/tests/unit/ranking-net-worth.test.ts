@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { RankingTable } from '@/app/ranking/RankingRows';
+import { RANKING_COLUMNS } from '@/app/ranking/rank-columns';
 import { RANKING_SORTS } from '@/lib/ranking';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {} }), usePathname: () => '/ranking' }));
@@ -15,7 +16,8 @@ describe('the ranking page by net worth (#268)', () => {
     expect(page).toContain("isRankingSort(sortParam) ? sortParam : 'netWorth'");
     // Left out of the address when it is the one the page starts with (`hrefWith` skips a default).
     expect(page).toContain("const DEFAULTS = { sort: 'netWorth', order: 'desc' };");
-    expect(page).toMatch(/sort: 'netWorth',\s*phrase: 'net worth',\s*label: 'Net worth'/);
+    // The columns are shared with the institutions' pages (#362): Net worth first.
+    expect(RANKING_COLUMNS[0]).toMatchObject({ sort: 'netWorth', phrase: 'net worth', label: 'Net worth' });
 
     const html = renderToStaticMarkup(
       createElement(RankingTable, {

@@ -1,6 +1,7 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import * as S from './schemas';
+import * as IS from './institution-schemas';
 import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { CONTACT_EMAIL } from '@/lib/contact';
 
@@ -851,6 +852,31 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'read',
       request: { query: S.AccountSearchQuery },
       ok: { status: 200, schema: S.AccountSearch, description: 'The matches.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/institutions',
+      tags: ['accounts'],
+      summary: 'The institutions, ranked against each other',
+      description:
+        'Each institution the ranking shows (#362), with how many traders are from it, their total gain, the average gain per trader and their accepted proofs. By default the total gain, the most first; `sort=average` ranks by the gain per trader, which a big institution does not win by size alone. People who hide their institution are counted in these figures; they are not listed on its board. Amounts are to two significant figures, and no count of trades or markets is given.',
+      request: { query: IS.InstitutionsQuery },
+      ok: { status: 200, schema: IS.InstitutionRanking, description: 'The institutions.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/institutions/{name}',
+      tags: ['accounts'],
+      summary: 'One institution',
+      description:
+        'The numbers of an institution the ranking shows, where it stands under each way of ranking, and its best trader among those listed on its board. An institution the ranking does not show is answered as one that does not exist.',
+      request: { params: z.object({ name: z.string() }) },
+      ok: { status: 200, schema: IS.Institution, description: 'The institution.' },
+      errors: { 404: 'not_found' },
     }),
   );
   r.registerPath(
