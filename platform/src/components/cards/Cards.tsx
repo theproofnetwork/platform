@@ -6,6 +6,8 @@ import {
   cardKind,
   challengeForecasts,
   openMarkets,
+  pointsAbs,
+  pointsLabel,
   priceChange,
   shiftLabel,
   shiftTone,
@@ -136,19 +138,11 @@ function Volume({ micro, className }: { micro: bigint; className?: string }) {
 /** The colour of 𝔼's move in days: later red, earlier green, none grey (`shiftTone`). */
 const SHIFT_TEXT = { later: 'text-down', earlier: 'text-up', same: 'text-faint' } as const;
 
-/** ▲ green or ▼ red. */
-function Arrow({ up }: { up: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('mr-1 inline-block align-[0.05em] text-[13px] leading-none', up ? 'text-up' : 'text-down')}
-    >
-      {up ? '▲' : '▼'}
-    </span>
-  );
-}
-
-/** A market's YES price with its change over the last day; its outcome once resolved. */
+/**
+ * A market's YES price, then its change over the last day, as on a stock
+ * ticker: the price in the card's own colour, the change beside it, signed in
+ * points and coloured (the owner, on #382). Its outcome once resolved.
+ */
 function Price({ m, className }: { m: CardMarket; className?: string }) {
   if (m.status === 'resolved' && m.resolvedOutcome)
     return (
@@ -158,12 +152,12 @@ function Price({ m, className }: { m: CardMarket; className?: string }) {
     );
   const d = priceChange(m);
   return (
-    <CardTip
-      content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pct(Math.abs(d), true)} in a day`}
-    >
+    <CardTip content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pointsAbs(d)} points in a day`}>
       <span className={cn('font-mono text-[15px] whitespace-nowrap', className)}>
-        {d !== null && <Arrow up={d > 0} />}
         {pct(m.yes)}
+        {d !== null && (
+          <span className={cn('ml-1.5 text-[13px]', d > 0 ? 'text-up' : 'text-down')}>{pointsLabel(d)}</span>
+        )}
       </span>
     </CardTip>
   );

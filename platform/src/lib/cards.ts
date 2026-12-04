@@ -86,11 +86,22 @@ export function challengeForecasts(card: CardJson): { now: Forecast | null; dayA
   };
 }
 
-/** A price change worth an arrow: at least half a percentage point. */
+/** A price change worth showing: at least half a percentage point. */
 export function priceChange(m: CardMarket): number | null {
   if (m.yesDayAgo === null) return null;
   const d = m.yes - m.yesDayAgo;
   return Math.abs(d) >= 0.005 ? d : null;
+}
+
+/** A YES price move in percentage points, unsigned, one decimal at most: `3`, `1.5`. */
+export function pointsAbs(d: number): string {
+  const pts = Math.round(Math.abs(d) * 1000) / 10;
+  return Number.isInteger(pts) ? String(pts) : pts.toFixed(1);
+}
+
+/** The same, signed as on a ticker: `+3`, `−1.5`. */
+export function pointsLabel(d: number): string {
+  return `${d > 0 ? '+' : '−'}${pointsAbs(d)}`;
 }
 
 /** The sum of the markets' volumes. */
