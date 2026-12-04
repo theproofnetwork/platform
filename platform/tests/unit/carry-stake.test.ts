@@ -56,6 +56,7 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
     dueAt: '2027-01-31T23:59:59.000Z',
     b: 144269504,
     collateralMicro: '100000000',
+    gifted: false,
     outcomes: [
       { id: `${id}-y`, label: 'yes', sharesMicro: '0', price: 0.4 },
       { id: `${id}-n`, label: 'no', sharesMicro: '0', price: 0.6 },

@@ -274,13 +274,13 @@ export function NewForm({
   verifiers,
   disabled: short,
   signedOut,
-  requireGift,
+  requireGift = false,
   kept = null,
 }: {
   verifiers: CreateVerifier[];
   disabled: boolean;
   signedOut: boolean;
-  requireGift: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `createDraft`. */
   kept?: CreateDraft | null;
 }) {
@@ -510,14 +510,14 @@ export function AnotherForm({
   targets,
   disabled: short,
   signedOut,
-  requireGift,
+  requireGift = false,
   kept = null,
 }: {
   problem: { id: string; number: number };
   targets: AnotherTarget[];
   disabled: boolean;
   signedOut: boolean;
-  requireGift: boolean;
+  requireGift?: boolean;
   /** What was typed before signing in (`useDraft`), checked by `anotherDraft`. */
   kept?: { challengeId: string; due: string; slug: string } | null;
 }) {
