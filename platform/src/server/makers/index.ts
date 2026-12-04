@@ -1,4 +1,5 @@
 import { EngineError } from '../errors';
+import { ladder } from './ladder';
 import { lmsr } from './lmsr';
 import type { MarketMaker } from './types';
 
@@ -14,7 +15,10 @@ export type { MakerQuote, MakerState, MarketMaker } from './types';
  * Everything that has to know which type a market is goes through `getMaker`. Nothing but this file and a maker's own
  * file names a type.
  */
-const REGISTRY = new Map<string, MarketMaker>([[lmsr.type, lmsr]]);
+const REGISTRY = new Map<string, MarketMaker>([
+  [lmsr.type, lmsr],
+  [ladder.type, ladder],
+]);
 
 /** The maker of a market's type. A type nobody registered is a broken market, not a user's mistake. */
 export function getMaker(type: string): MarketMaker {

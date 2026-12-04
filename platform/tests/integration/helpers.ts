@@ -151,8 +151,11 @@ export async function balanceOf(accountId: string): Promise<bigint> {
 
 const DAY_MS = 86_400_000;
 
-/** An open market on a new challenge `slug` (titled `title`) and the `lean` verifier (made if missing), due in 30 days. */
-export async function makeMarket(creatorId: string, slug = 'two-plus-two', title = slug) {
+/**
+ * An open market on a new challenge `slug` (titled `title`) and the `lean` verifier (made if missing), due in 30 days.
+ * Its market maker is the one the settings give, or `maker` (a registered type) when passed.
+ */
+export async function makeMarket(creatorId: string, slug = 'two-plus-two', title = slug, maker?: string) {
   const [existing] = await db
     .select()
     .from(verifiers)
@@ -165,7 +168,7 @@ export async function makeMarket(creatorId: string, slug = 'two-plus-two', title
       .set({ title })
       .where(sql`${challenges.id} = ${challenge.id}`);
   const market = await createMarket(
-    { challengeId: challenge.id, verifierId: verifier.id, creatorId, dueAt: new Date(Date.now() + 30 * DAY_MS) },
+    { challengeId: challenge.id, verifierId: verifier.id, creatorId, dueAt: new Date(Date.now() + 30 * DAY_MS), maker },
     db,
   );
   return { ...market, challenge, verifier, yes: market.outcomeIds[0], no: market.outcomeIds[1] };

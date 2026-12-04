@@ -32,6 +32,9 @@ import type { MakerUi } from '@/lib/maker-ui';
  *    always be paid, and the creator loses at most its collateral.
  * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
  *    pays exactly `K`.
+ * 5. **A refusal is an `EngineError` of code `invalid_size`.** A maker that cannot take an order (the ladder ends at its
+ *    last rung, 99%) says so by throwing it from `quote`, and nothing is written. Every maker must take a small order
+ *    from the opening state (`tests/helpers/maker-conformance.ts` checks it).
  *
  * A maker is also described for the pages (`ui`, `lib/maker-ui.ts`): which blocks they show, and the closed forms they
  * size trades with (`curve`, `weight`, `depthModel`). Those must say what `quote` does, to a micro-unit
@@ -45,6 +48,12 @@ import type { MakerUi } from '@/lib/maker-ui';
 export interface MakerState {
   q: number[];
   b: number;
+  /**
+   * What the maker froze when the market opened (`markets.maker_params`, set from `open`'s `params`), for a maker that
+   * has something besides `b`: the ladder's rungs. Opaque to everything but the maker; a state that has none is priced
+   * from `b` alone.
+   */
+  params?: string | null;
 }
 
 export interface MakerQuote {
@@ -70,9 +79,12 @@ export interface MarketMaker {
    * The size parameter a market opens with for the collateral its creator puts in; stored as `markets.b` and never
    * changed. The creator pays exactly `collateralMicro`, and the maker's pool must cover the opening state with it.
    */
-  open(collateralMicro: bigint): { b: number };
-  /** The state of a market from its `b` and its outcomes' share counts, in `ordinal` order. */
-  stateOf(b: number, sharesMicro: readonly bigint[]): MakerState;
+  open(collateralMicro: bigint): { b: number; params?: string };
+  /**
+   * The state of a market from its `b`, what it froze when it opened (`params`, `markets.maker_params`; absent when it
+   * froze nothing) and its outcomes' share counts, in `ordinal` order.
+   */
+  stateOf(b: number, sharesMicro: readonly bigint[], params?: string | null): MakerState;
 
   /** Each outcome's price, a probability, in `ordinal` order. */
   prices(state: MakerState): number[];

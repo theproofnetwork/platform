@@ -266,6 +266,7 @@ the same for every maker.
 | `MarketContract.tsx`: the "Liquidity b" row                                                             | Every market has a liquidity `b`                                                  | The row is the descriptor's `sizeLabel`, and absent when it is `null`.                                                                                   | `maker-ui` (details), unchanged text for the LMSR                                          |
 | `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
 | `engine.ts`: the ladder’s shadow row of a fill (`server/ladder-shadow.ts`, #219)                        | The LMSR’s share counts and its cost, to compare with the ladder                  | Only for `lmsr` markets; a record, no money (see "The ladder in shadow mode").                                                                           | `ladder-shadow` (nothing moves, a failure is contained), `ladder-order`                    |
+| `engine.ts`: `createMarket` and `readBoard` (the ladder’s rungs, `markets.maker_params`, #219)          | Only `b` is frozen when a market opens                                            | A maker may freeze more: `open(K)` gives `{ b, params }`, `stateOf(b, shares, params)` reads it back (see "The ladder as a market maker").               | `ladder-maker`, `maker-conformance`                                                        |
 | `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
 | `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
 | The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
@@ -302,6 +303,29 @@ maker rounds).
   charged in all, the difference, and the lowest the running difference reached, which the lemma keeps at or above minus one
   micro-unit per fill. The dashboard can show it. A market whose shadow was switched on late, or which went past the last
   rung, compares only the fills that have a ladder cost (`orders`, `fills` and `beyondLadder` say so).
+
+### The ladder as a market maker (issue #219)
+
+The ladder is the second maker (`server/makers/ladder.ts`, type `ladder`): the LMSR cut into 1% rungs (`lib/ladder.ts`).
+It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
+choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
+
+- **Frozen as integers.** The rungs are computed once, when the market opens, and stored in `markets.maker_params` as
+  text (JSON with decimal strings, `lib/ladder-params.ts`; null for the LMSR). Every price after that is integer arithmetic
+  on what was stored, so a change of runtime or of `lib/ladder.ts` cannot move a micro-unit of an open market. `b` is
+  `markets.b` and never changes (invariant 4), and the rungs are never rewritten.
+- **The pool.** `b·ln 2 + min(q) + P(|d|)`, with `d = q_yes − q_no` and `P` the chord of the LMSR's cash between knots. An
+  order costs the change of it rounded up once (`lib/ladder-order.ts`), so the pool is the value plus at most one micro-unit
+  an order, as for every maker (clause 1). At a rung boundary the ladder holds exactly the LMSR's cash for one order from
+  the opening; after several orders the LMSR's own rounding of each order can keep up to one micro-unit an order more.
+- **It ends at its last rung.** An order that would take the position past 99% or below 1% is refused with
+  `invalid_size` (clause 5 of the contract) and nothing is written; a market never leaves the ladder. Resolve, void and
+  the redeem of pairs are the engine's and unchanged: they move money between accounts, and the pool covers every claim.
+- **The pages.** The descriptor has no closed forms (`curve` is `UNPRICED`: the trading widget stages no trade on a ladder
+  market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the ladder's own
+  integer prices (`sharesForStake`). The shown price is the LMSR's curve.
+- **Unreadable rungs.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
+- **Not a shadow target.** A ladder market writes no `maker_shadow_fills` row: it has nothing to be compared with.
 
 ### Uploaded exports (issue #33)
 

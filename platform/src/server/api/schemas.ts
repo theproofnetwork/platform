@@ -490,7 +490,7 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr` today. The default for new markets is an admin setting (`GET /admin/settings`); a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr`, or `ladder` (the LMSR in 1% steps, issue #219: a flat price inside a step, an order that would go past 99% or below 1% refused with `invalid_size`). The default for new markets is an admin setting (`GET /admin/settings`), `lmsr` unless an admin sets it; a market keeps its own.',
     }),
     b: z.number().meta({
       description:

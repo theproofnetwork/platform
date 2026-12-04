@@ -116,7 +116,7 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
   const markets = await rows(
     ex,
     sql`
-      select m.id, m.slug, m.status, m.b, m.maker as maker_type, m.fee_pot_micro as pot, k.balance_micro as maker,
+      select m.id, m.slug, m.status, m.b, m.maker as maker_type, m.maker_params, m.fee_pot_micro as pot, k.balance_micro as maker,
         (select count(*) from orders o where o.market_id = m.id)::int as orders,
         (select coalesce(sum(o.fee_micro), 0) from orders o where o.market_id = m.id) as fees
       from markets m join accounts k on k.id = m.maker_account_id`,
@@ -178,7 +178,16 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
     // The pool is the maker's value for the state (C(q) for the LMSR), plus the rounding of each order (always in its
     // favour) and of the collateral.
     const impl = getMaker(makerType);
-    const value = impl.valueMicro(impl.stateOf(Number(m.b), shares));
+    let value: number;
+    try {
+      value = impl.valueMicro(
+        impl.stateOf(Number(m.b), shares, m.maker_params === null ? null : asText(m.maker_params)),
+      );
+    } catch (err) {
+      // What the maker froze when the market opened (the ladder's rungs) can no longer be read: its value is unknown.
+      bad.push(`${slug}: its market maker cannot value it: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
     const slack = Number(pool) - value;
     const orders = Number(m.orders);
     if (slack < -FLOAT_SLACK_MICRO || slack > orders + 1 + FLOAT_SLACK_MICRO) {

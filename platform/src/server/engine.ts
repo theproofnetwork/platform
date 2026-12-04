@@ -153,6 +153,7 @@ async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
     state: maker.stateOf(
       market.b,
       rows.map((r) => r.sharesMicro),
+      market.makerParams,
     ),
   };
 }
@@ -325,7 +326,8 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
-  const { b } = getMaker(makerType).open(collateralMicro);
+  // What the maker freezes besides `b` (the ladder's rungs, as integers, #219) is stored with the market.
+  const { b, params } = getMaker(makerType).open(collateralMicro);
   // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
   const creatorFeeShareBps = await getCreatorFeeShareBps(database);
 
@@ -353,6 +355,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
         verifierId: challenge.verifierId,
         slug,
         b,
+        makerParams: params ?? null,
         collateralMicro,
         makerType,
         creatorFeeShareBps,
@@ -401,6 +404,7 @@ async function insertMarket(
     verifierId: string;
     slug: string;
     b: number;
+    makerParams: string | null;
     collateralMicro: bigint;
     makerType: string;
     creatorFeeShareBps: number;
@@ -438,13 +442,14 @@ async function insertMarket(
         verifierId: input.verifierId,
         dueAt: input.dueAt,
         b: input.b,
+        makerParams: input.makerParams,
         collateralMicro: input.collateralMicro,
         collateralSponsorId: sponsor?.id,
         makerAccountId: maker.id,
         maker: marketMaker.type,
         creatorFeeShareBps: input.creatorFeeShareBps,
         createdBy: creator.id,
-        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n])),
+        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n], input.makerParams)),
       })
       .returning();
 

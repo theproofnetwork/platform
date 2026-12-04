@@ -35,7 +35,7 @@ const DEFAULTS = {
   tradeFeeBps: 0,
   creatorFeeShareBps: 0,
   allowed: {
-    defaultMarketMaker: ['lmsr'],
+    defaultMarketMaker: ['lmsr', 'ladder'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
   },
@@ -113,7 +113,7 @@ describe('admin settings (issue #408)', () => {
       expect(res.status, JSON.stringify(bad)).toBe(400);
     }
     // A type nobody registered, with a message that lists the ones there are; a wrong shape is a 400 too.
-    const unknown = await patch(root.token, { defaultMarketMaker: 'ladder' });
+    const unknown = await patch(root.token, { defaultMarketMaker: 'order-book' });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.message).toContain('lmsr');
     for (const bad of [1, null, '', ['lmsr']]) {
@@ -198,6 +198,7 @@ describe('admin settings (issue #408)', () => {
     try {
       expect((await api('GET', '/admin/settings', { token: root.token })).body.allowed.defaultMarketMaker).toEqual([
         'lmsr',
+        'ladder',
         'second',
       ]);
       expect((await patch(root.token, { defaultMarketMaker: 'second' })).body.defaultMarketMaker).toBe('second');
