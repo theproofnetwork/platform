@@ -334,8 +334,15 @@
     {
       "idx": 47,
       "version": "7",
-      "when": 1796403429193,
-      "tag": "0047_comment_votes",
+      "when": 1796402893380,
+      "tag": "0047_gift_existing_traders",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796403698901,
+      "tag": "0048_comment_votes",
       "breakpoints": true
     }
   ]
