@@ -8,7 +8,7 @@ import { CHECK_CHALLENGE } from '@/lib/contract';
 import { pickOrder, type CreateVerifier, type PendingMarketJson } from '@/lib/create-market';
 import { toWire } from '@/server/api/http';
 import { viewerFromHeaders } from '@/server/auth';
-import { marketCollateralMicro } from '@/server/engine';
+import { marketCollateralMicro, maxMarketCollateralMicro } from '@/server/engine';
 import { pendingMarketsOf, presentPendingMarket } from '@/server/pending-markets';
 import { findProblem, findVerifier, listVerifiers, presentProblem } from '@/server/views';
 import { CreateIntro, CreateLive, type AnotherTarget, type CreateInitial } from './CreateLive';
@@ -118,6 +118,7 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
     verifiers,
     another,
     collateralMicro: marketCollateralMicro().toString(),
+    maxCollateralMicro: maxMarketCollateralMicro().toString(),
     viewer: {
       signedIn: account !== null,
       balanceMicro: account ? account.balanceMicro.toString() : null,

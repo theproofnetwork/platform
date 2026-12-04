@@ -47,6 +47,7 @@ import type { FieldInput } from '@/lib/submissions';
 import { useDraft } from '@/components/useDraft';
 import { anotherDraft, anotherKey, createDraft, createKey, saveDraft, type CreateDraft } from '@/lib/drafts';
 import { track } from '@/lib/track';
+import { CollateralField, collateralToAsk, type DepthChoice } from './CollateralField';
 
 /** One statement a problem's markets are on: another market on it needs only a due date. */
 export interface AnotherTarget {
@@ -69,7 +70,10 @@ export interface CreateInitial {
     problem: { id: string; number: number; title: string; url: string };
     targets: AnotherTarget[];
   } | null;
+  /** The usual collateral, and the least one (`marketCollateralMicro`). */
   collateralMicro: string;
+  /** The most one may be (`maxMarketCollateralMicro`, issue #386). */
+  maxCollateralMicro: string;
   viewer: { signedIn: boolean; balanceMicro: string | null };
   pending: PendingMarketJson[];
 }
@@ -81,7 +85,19 @@ export interface CreateInitial {
  */
 export function CreateLive({ initial }: { initial: CreateInitial }) {
   const { another, viewer } = initial;
-  const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < BigInt(initial.collateralMicro);
+  const minMicro = BigInt(initial.collateralMicro);
+  const short = viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < minMicro;
+  // The collateral to put in (issue #386): from the usual one up to the most, and never more than the balance.
+  const [chosen, setChosen] = useState(minMicro);
+  const balance = viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro);
+  const most = BigInt(initial.maxCollateralMicro);
+  const maxMicro = balance !== null && balance < most ? (balance > minMicro ? balance : minMicro) : most;
+  const depth: DepthChoice = {
+    minMicro,
+    maxMicro,
+    valueMicro: chosen > maxMicro ? maxMicro : chosen,
+    onChange: setChosen,
+  };
   // What was typed before signing in, for the form (#140's review): back in it, to open or not.
   const keptNew = useDraft(viewer.signedIn && !another ? createKey : null, (d) => createDraft(d, initial.verifiers));
   const keptAnother = useDraft(viewer.signedIn && another ? anotherKey(another.problem.id) : null, (d) =>
@@ -108,6 +124,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             targets={another.targets}
             disabled={short}
             signedOut={!viewer.signedIn}
+            depth={depth}
           />
         ) : (
           <NewForm
@@ -116,9 +133,10 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             verifiers={initial.verifiers}
             disabled={short}
             signedOut={!viewer.signedIn}
+            depth={depth}
           />
         )}
-        <Cost collateralMicro={initial.collateralMicro} balanceMicro={viewer.balanceMicro} short={short} />
+        <Cost collateralMicro={depth.valueMicro.toString()} balanceMicro={viewer.balanceMicro} short={short} />
       </div>
 
       {initial.pending.length > 0 && <PendingTable items={initial.pending} />}
@@ -148,8 +166,9 @@ function Cost({
       )}
       {short && <Note ok={false}>Your balance is below the collateral.</Note>}
       <Fine>
-        The collateral is the market maker’s most it can lose; it is the same for every market. When the market
-        resolves, whatever the market maker has left after paying the winning shares comes back to you.
+        The collateral is the market maker’s most it can lose. A larger one makes the market deeper: the odds move less
+        per trade. When the market resolves, whatever the market maker has left after paying the winning shares comes
+        back to you.
       </Fine>
       <Fine>
         If the verifier first checks the statement, the market is pending until it passes, and you pay only when it
@@ -254,12 +273,15 @@ export function NewForm({
   disabled: short,
   signedOut,
   kept = null,
+  depth,
 }: {
   verifiers: CreateVerifier[];
   disabled: boolean;
   signedOut: boolean;
   /** What was typed before signing in (`useDraft`), checked by `createDraft`. */
   kept?: CreateDraft | null;
+  /** The collateral to choose (issue #386); without it the market takes the usual one. */
+  depth?: DepthChoice;
 }) {
   const [index, setIndex] = useState(() => {
     const keptIndex = verifiers.findIndex((v) => v.slug === kept?.verifier);
@@ -308,7 +330,13 @@ export function NewForm({
     e.preventDefault();
     if (!verifier) return;
     void send(
-      buildNewMarket({ title, description, verifier, repo, commit, inputs: values }, due, slug),
+      buildNewMarket(
+        { title, description, verifier, repo, commit, inputs: values },
+        due,
+        slug,
+        undefined,
+        collateralToAsk(depth),
+      ),
       verifier.source === 'required',
     );
   }
@@ -418,6 +446,7 @@ export function NewForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
+      {depth && <CollateralField depth={depth} disabled={disabled} />}
       <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || unready} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>
@@ -492,6 +521,7 @@ export function AnotherForm({
   disabled: short,
   signedOut,
   kept = null,
+  depth,
 }: {
   problem: { id: string; number: number };
   targets: AnotherTarget[];
@@ -499,6 +529,8 @@ export function AnotherForm({
   signedOut: boolean;
   /** What was typed before signing in (`useDraft`), checked by `anotherDraft`. */
   kept?: { challengeId: string; due: string; slug: string } | null;
+  /** The collateral to choose (issue #386); without it the market takes the usual one. */
+  depth?: DepthChoice;
 }) {
   const [index, setIndex] = useState(() => {
     const was = targets.findIndex((t) => t.challengeId === kept?.challengeId);
@@ -515,7 +547,16 @@ export function AnotherForm({
   function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!target) return;
-    void send(buildAnotherMarket({ challengeId: target.challengeId, problemId: problem.id }, due, slug), false);
+    void send(
+      buildAnotherMarket(
+        { challengeId: target.challengeId, problemId: problem.id },
+        due,
+        slug,
+        undefined,
+        collateralToAsk(depth),
+      ),
+      false,
+    );
   }
 
   return (
@@ -553,6 +594,7 @@ export function AnotherForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
+      {depth && <CollateralField depth={depth} disabled={disabled} />}
       <OpenButton signedOut={signedOut} keep={keep} disabled={disabled} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>

@@ -55,6 +55,8 @@ export interface CreateRequest {
   problem?: string;
   dueAt: string;
   slug?: string;
+  /** More than the usual collateral, in micro-units (issue #386); left out for the usual one. */
+  collateralMicro?: string;
 }
 
 export type Built = { body: CreateRequest } | { problem: string };
@@ -146,7 +148,13 @@ function slugOf(text: string): { slug?: string } | { problem: string } {
 }
 
 /** A market on a new statement: the challenge is made with it. */
-export function buildNewMarket(form: NewStatementForm, dueLocal: string, slug: string, now?: Date): Built {
+export function buildNewMarket(
+  form: NewStatementForm,
+  dueLocal: string,
+  slug: string,
+  now?: Date,
+  collateralMicro?: bigint,
+): Built {
   const title = form.title.trim();
   if (!title) return { problem: 'Give the statement a title.' };
   if (title.length > 300) return { problem: 'The title is at most 300 characters.' };
@@ -178,6 +186,7 @@ export function buildNewMarket(form: NewStatementForm, dueLocal: string, slug: s
       verifier: form.verifier.slug,
       dueAt: due.dueAt,
       ...s,
+      ...(collateralMicro === undefined ? {} : { collateralMicro: collateralMicro.toString() }),
     },
   };
 }
@@ -188,17 +197,27 @@ export function buildAnotherMarket(
   dueLocal: string,
   slug: string,
   now?: Date,
+  collateralMicro?: bigint,
 ): Built {
   const due = dueFromLocal(dueLocal, now);
   if ('problem' in due) return due;
   const s = slugOf(slug);
   if ('problem' in s) return s;
-  return { body: { challenge: target.challengeId, problem: target.problemId, dueAt: due.dueAt, ...s } };
+  return {
+    body: {
+      challenge: target.challengeId,
+      problem: target.problemId,
+      dueAt: due.dueAt,
+      ...s,
+      ...(collateralMicro === undefined ? {} : { collateralMicro: collateralMicro.toString() }),
+    },
+  };
 }
 
 /** What `POST /markets` refusing means, to a person. Codes not here show the API's own message. */
 export const CREATE_MESSAGES: Record<string, string> = {
-  insufficient_balance: 'Your balance is below the collateral a market needs.',
+  insufficient_balance: 'Your balance is below the collateral you chose.',
+  invalid_collateral: 'The collateral is outside what a market may have. Move the slider and try again.',
   market_exists: 'A market on this statement with this due date already exists.',
   challenge_solved: 'This statement is already proved: a submission on it passed, so it takes no new markets.',
   slug_taken: 'That slug is taken. Pick another, or leave it empty.',

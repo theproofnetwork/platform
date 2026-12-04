@@ -16,6 +16,8 @@ export interface CardMarket {
   resolvedOutcome: 'yes' | 'no' | null;
   /** YES now. */
   yes: number;
+  /** The market's liquidity `b` (issue #386): the weight of its price in the forecast. */
+  b: number;
   /** YES a day ago (`CHANGE_WINDOW_MS`), `null` if it has never traded. */
   yesDayAgo: number | null;
   volumeMicro: string;
@@ -76,11 +78,11 @@ export function challengeForecasts(card: CardJson): { now: Forecast | null; dayA
   const at = (m: CardMarket) => Date.parse(m.dueAt);
   return {
     now: forecast(
-      open.map((m) => ({ at: at(m), price: m.yes })),
+      open.map((m) => ({ at: at(m), price: m.yes, weight: m.b })),
       now,
     ),
     dayAgo: forecast(
-      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes })),
+      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes, weight: m.b })),
       now - CHANGE_WINDOW_MS,
     ),
   };

@@ -73,7 +73,7 @@ import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
-import { marketCollateralMicro } from './engine';
+import { marketCollateralMicro, maxMarketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
 import { presentDeprecation } from './verifier-deprecation';
@@ -292,6 +292,7 @@ export async function listVerifiers(database: Db = getDb()) {
   return {
     items: await Promise.all(rows.map((v) => presentVerifierDetail(v, database))),
     marketCollateralMicro: marketCollateralMicro(),
+    maxMarketCollateralMicro: maxMarketCollateralMicro(),
   };
 }
 

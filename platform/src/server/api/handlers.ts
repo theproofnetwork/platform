@@ -290,6 +290,8 @@ export const postMarket = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   requireCanTrade(principal.account);
   const body = await parseBody(req, S.CreateMarketRequest);
+  // Before a new challenge is made for it: a collateral outside the limits (issue #386) opens nothing.
+  engine.chosenCollateralMicro(body.collateralMicro);
   let challenge = body.challenge ? await views.findChallenge(body.challenge) : null;
   if (body.challenge && !challenge) throw new ApiError(404, 'not_found', `no challenge ${body.challenge}`);
   const wanted = body.verifier ?? challenge?.verifierId;
@@ -320,6 +322,7 @@ export const postMarket = route(async (req) => {
       problemId: problem?.id,
       dueAt: new Date(body.dueAt),
       slug: body.slug,
+      collateralMicro: body.collateralMicro,
     });
     return respond(S.PendingMarket, await presentPendingMarket(pending), { status: 202, principal });
   }
@@ -329,6 +332,7 @@ export const postMarket = route(async (req) => {
     dueAt: new Date(body.dueAt),
     creatorId: principal.account.id,
     slug: body.slug,
+    collateralMicro: body.collateralMicro,
   });
   return respond(S.Market, await marketOr404(created.marketId, 'all'), { status: 201, principal });
 });

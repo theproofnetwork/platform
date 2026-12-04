@@ -60,6 +60,7 @@ import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { CONTRACTS_EMAIL } from './MarketContract';
+import { Depth } from './Depth';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
 import { Prize } from './Prize';
@@ -474,6 +475,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <div className="max-lg:min-w-60 max-lg:flex-1">
               <Meta problem={problem} />
             </div>
+            <Depth market={market} several={several} className="max-lg:min-w-60 max-lg:flex-1" />
             <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
               <VerifierCard verifier={cardVerifier(market.verifier)} />
             </div>
@@ -508,6 +510,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   shareUrl={problem.shareUrl}
                 />
               )}
+              <Depth market={market} several={several} />
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               <div className="flex justify-end">
                 <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
@@ -733,7 +736,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m) })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: m.b })),
     now,
   );
 

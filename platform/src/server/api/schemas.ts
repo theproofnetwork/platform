@@ -305,7 +305,11 @@ export const VerifierList = z
     items: z.array(VerifierDetail),
     marketCollateralMicro: Micro.meta({
       description:
-        'What opening a market costs its creator: the collateral, the same for every market (`POST /markets`).',
+        'What opening a market costs its creator by default, and the least it may cost: the collateral (`POST /markets`). It fixes `b`; a creator may put in more, up to `maxMarketCollateralMicro`.',
+    }),
+    maxMarketCollateralMicro: Micro.meta({
+      description:
+        'The most a creator may put into one market as its collateral (`collateralMicro` of `POST /markets`).',
     }),
   })
   .meta({ id: 'VerifierList' });
@@ -698,8 +702,7 @@ export const Ranking = z
             'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
-          description:
-            'Whether the account has an institution its person chose to hide (#370). Never which one.',
+          description: 'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -809,6 +812,10 @@ export const CreateMarketRequest = z
     }),
     dueAt: Timestamp.meta({ description: 'In the future.' }),
     slug: Slug.optional(),
+    collateralMicro: MicroInput.optional().meta({
+      description:
+        'What you put in as the market maker’s collateral, in micro-units: its most possible loss, `b · ln 2`, so `b = collateral / ln 2` and a larger one is a deeper market (one share or one unit moves the odds less). By default and at least `marketCollateralMicro` (`GET /verifiers`); at most `maxMarketCollateralMicro`; never more than your balance. You put all of it at risk and get back what the maker did not lose when the market resolves. Otherwise `invalid_collateral` or `insufficient_balance`.',
+    }),
   })
   .refine((v) => (v.challenge ? 1 : 0) + (v.newChallenge ? 1 : 0) === 1, {
     message: 'give exactly one of challenge, newChallenge',
@@ -831,7 +838,10 @@ export const PendingMarket = z
     problemId: Id.nullable().meta({ description: 'As asked; `null`: the challenge’s problem, or a new one.' }),
     dueAt: Timestamp,
     slug: z.string().nullable(),
-    collateralMicro: Micro.meta({ description: 'What opening it charges the creator, when it opens.' }),
+    collateralMicro: Micro.meta({
+      description:
+        'What opening it charges the creator, when it opens: the `collateralMicro` they asked for, else the usual collateral.',
+    }),
     market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
     createdAt: Timestamp,
     decidedAt: TimestampOrNull,
