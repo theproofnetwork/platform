@@ -54,6 +54,7 @@ import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costBasis, withRedeems } from '@/lib/cost-basis';
 import { microToFloat } from '@/lib/money';
+import type { ReferenceJson } from '@/lib/reference-price';
 import { tradeFeeMicro } from '@/lib/fee';
 import { getMaker, type MarketMaker, type MakerState } from './makers';
 import { getTradeFeeBps } from './settings';
@@ -316,6 +317,16 @@ export function marketPhase(m: Market, now = new Date()): 'open' | 'closed' | 'r
   return now.getTime() >= m.dueAt.getTime() ? 'closed' : 'open';
 }
 
+/**
+ * The market's reference price and what it was made of at its latest fill (issue #219, `lib/reference-price.ts`):
+ * `null` once it ended, or when it has none (it has not traded since the columns were added): a page then reads the
+ * maker's price, as it always did. `headline` is the reference price itself, which also sorts the lists.
+ */
+function referenceOf(m: Market): ReferenceJson | null {
+  if (m.status !== 'open' || m.headline === null || m.realDepth === null || m.makerDepth === null) return null;
+  return { price: m.headline, bid: m.bestBid, ask: m.bestAsk, realDepth: m.realDepth, makerDepth: m.makerDepth };
+}
+
 function presentMarket(
   m: Market,
   p: Problem,
@@ -362,6 +373,7 @@ function presentMarket(
       sharesMicro: r.sharesMicro,
       price: m.status === 'resolved' ? (r.id === m.resolvedOutcomeId ? 1 : 0) : ps[i],
     })),
+    reference: referenceOf(m),
     volumeMicro: m.volumeMicro,
     orderCount: m.orderCount,
     lastTradeAt: m.lastTradeAt,
@@ -1277,6 +1289,7 @@ export async function marketOrders(
     costMicro: order.costMicro,
     priceBefore: order.priceBefore,
     priceAfter: order.priceAfter,
+    referencePrice: order.referencePrice,
     createdAt: order.createdAt,
   }));
   const last = rows[q.limit - 1];
@@ -2451,8 +2464,12 @@ export async function priceHistories(
 ): Promise<Map<string, YesPoint[]>> {
   const out = new Map<string, YesPoint[]>(marketIds.map((id) => [id, []]));
   if (marketIds.length === 0) return out;
+  // The price after a fill is the market's reference price at it when it has one (issue #219), else the price the fill
+  // left, as before the reference price. The price a market opened at is always the fill's own.
   const yes = (after: boolean) =>
-    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+    after
+      ? sql<number>`coalesce(${orders.referencePrice}, case when ${outcomes.label} = 'yes' then ${orders.priceAfter} else 1 - ${orders.priceAfter} end)`
+      : sql<number>`case when ${outcomes.label} = 'yes' then ${orders.priceBefore} else 1 - ${orders.priceBefore} end`;
   // The first fill of each market: the price it opened at, and where the span starts.
   const firstsRead = database
     .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
@@ -2470,7 +2487,7 @@ export async function priceHistories(
   const bucketsRead = database.execute<{ market_id: string; at: Date | string; yes: number }>(sql`
     select market_id, at, yes from (
       select o.market_id, o.created_at as at,
-        case when oc.label = 'yes' then o.price_after else 1 - o.price_after end as yes,
+        coalesce(o.reference_price, case when oc.label = 'yes' then o.price_after else 1 - o.price_after end) as yes,
         row_number() over (
           partition by o.market_id,
             width_bucket(extract(epoch from o.created_at), extract(epoch from s.t0), extract(epoch from ${now.toISOString()}::timestamptz) + 1, ${points})
@@ -2503,8 +2520,12 @@ export async function pricesAt(
 ): Promise<Map<string, number | null>> {
   const out = new Map<string, number | null>(marketIds.map((id) => [id, null]));
   if (marketIds.length === 0) return out;
+  // The price after a fill is the market's reference price at it when it has one (issue #219), else the price the fill
+  // left, as before the reference price. The price a market opened at is always the fill's own.
   const yes = (after: boolean) =>
-    sql<number>`case when ${outcomes.label} = 'yes' then ${after ? orders.priceAfter : orders.priceBefore} else 1 - ${after ? orders.priceAfter : orders.priceBefore} end`;
+    after
+      ? sql<number>`coalesce(${orders.referencePrice}, case when ${outcomes.label} = 'yes' then ${orders.priceAfter} else 1 - ${orders.priceAfter} end)`
+      : sql<number>`case when ${outcomes.label} = 'yes' then ${orders.priceBefore} else 1 - ${orders.priceBefore} end`;
   const [opened, before] = await Promise.all([
     database
       .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(false) })
