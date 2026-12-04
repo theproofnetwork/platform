@@ -1,5 +1,5 @@
 {
-  "id": "e76cd4f1-1979-41d4-b4f3-57500164f770",
+  "id": "d40b0509-a40c-4655-ad21-39e52524fcb0",
   "prevId": "8017081d-f835-4e14-a134-fd2ef91dbcf0",
   "version": "7",
   "dialect": "postgresql",
@@ -287,13 +287,6 @@
           "notNull": false,
           "default": 10
         },
-        "free_market_creations": {
-          "name": "free_market_creations",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
         "balance_micro": {
           "name": "balance_micro",
           "type": "bigint",
@@ -351,6 +344,21 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_handle_lower_idx": {
+          "name": "accounts_handle_lower_idx",
+          "columns": [
+            {
+              "expression": "lower(\"handle\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -431,10 +439,6 @@
         "accounts_max_open_runs_not_negative": {
           "name": "accounts_max_open_runs_not_negative",
           "value": "\"accounts\".\"max_open_runs\" >= 0"
-        },
-        "accounts_free_market_creations_not_negative": {
-          "name": "accounts_free_market_creations_not_negative",
-          "value": "\"accounts\".\"free_market_creations\" >= 0"
         }
       },
       "isRLSEnabled": false
@@ -1616,6 +1620,112 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.handle_history": {
+      "name": "handle_history",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "handle_lower": {
+          "name": "handle_lower",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reserved_until": {
+          "name": "reserved_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "handle_history_handle_idx": {
+          "name": "handle_history_handle_idx",
+          "columns": [
+            {
+              "expression": "handle_lower",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "handle_history_account_idx": {
+          "name": "handle_history_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "handle_history_account_id_accounts_id_fk": {
+          "name": "handle_history_account_id_accounts_id_fk",
+          "tableFrom": "handle_history",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "handle_history_reserved_after_change": {
+          "name": "handle_history_reserved_after_change",
+          "value": "\"handle_history\".\"reserved_until\" > \"handle_history\".\"changed_at\""
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.invites": {
       "name": "invites",
       "schema": "",
@@ -2554,12 +2664,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "collateral_sponsor_id": {
-          "name": "collateral_sponsor_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "maker_account_id": {
           "name": "maker_account_id",
           "type": "uuid",
@@ -2786,22 +2890,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "markets_collateral_sponsor_idx": {
-          "name": "markets_collateral_sponsor_idx",
-          "columns": [
-            {
-              "expression": "collateral_sponsor_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"markets\".\"collateral_sponsor_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {
@@ -2837,19 +2925,6 @@
           "tableTo": "verifiers",
           "columnsFrom": [
             "verifier_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "markets_collateral_sponsor_id_accounts_id_fk": {
-          "name": "markets_collateral_sponsor_id_accounts_id_fk",
-          "tableFrom": "markets",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "collateral_sponsor_id"
           ],
           "columnsTo": [
             "id"
@@ -3280,13 +3355,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "require_gift": {
-          "name": "require_gift",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "status": {
           "name": "status",

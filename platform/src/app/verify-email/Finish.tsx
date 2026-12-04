@@ -1,8 +1,11 @@
 'use client';
 
+import { blocksSending } from '@/lib/handle-check';
+import { handleFrom, normaliseHandle } from '@/lib/handles';
 import { CHECK_MARK_PROBLEM, hasCheckMark } from '@/lib/names';
 import { track } from '@/lib/track';
 import { useState } from 'react';
+import { HandleField, useHandleFeedback } from '@/components/HandleField';
 import { OnboardingCard } from '@/components/OnboardingCard';
 import { Button, Input, Note, UsernameField } from '@/components/ui';
 
@@ -23,6 +26,8 @@ export function Finish({
   next: string;
 }) {
   const [name, setName] = useState('');
+  // The handle follows the name until the person types in its field (#360): then it is theirs.
+  const [typedHandle, setTypedHandle] = useState<string | null>(null);
   const [nameSet, setNameSet] = useState(!needsName);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,13 +45,19 @@ export function Finish({
     if (hasCheckMark(name)) return setError(`Please use ${CHECK_MARK_PROBLEM}.`);
     setBusy(true);
     setError(null);
+    // Without a handle in the field, the server makes one from the name, as it always did.
+    const chosen = normaliseHandle(handle);
     const res = await fetch('/api/v1/me', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ displayName: name }),
+      body: JSON.stringify(chosen ? { displayName: name, handle: chosen } : { displayName: name }),
     }).catch(() => null);
     if (!res?.ok) {
       setBusy(false);
+      // The field can say "free" for a handle that is taken a moment later: the server decides, and this keeps the form.
+      const error = res ? (await res.json().catch(() => null))?.error : null;
+      if (error?.code === 'handle_taken') return setError(`@${chosen} was just taken. Please pick another handle.`);
+      if (error?.code === 'validation_error' && chosen) return setError(`That handle will not do: ${error.message}.`);
       return setError('Could not save your name.');
     }
     setNameSet(true);
@@ -75,6 +86,9 @@ export function Finish({
     setError(code === 'validation_error' ? 'At least 12 characters.' : 'Could not save your password.');
   }
 
+  const suggested = handleFrom(name) === 'trader' ? '' : handleFrom(name);
+  const handle = typedHandle ?? suggested;
+  const feedback = useHandleFeedback(handle, null);
   const view = !nameSet ? 'name' : 'password';
   return (
     <OnboardingCard title={view === 'name' ? 'Add your name' : 'Set a password'} eyebrow="Finish signing up">
@@ -88,7 +102,10 @@ export function Finish({
         </p>
         {view === 'name' ? (
           <>
-            <p className="mb-3 text-sm text-muted">Shown with your trades and comments, and it makes your handle.</p>
+            <p className="mb-3 text-sm text-muted">
+              Your name is shown with your comments. Your handle is what people @mention you by; you can change it
+              later.
+            </p>
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -102,7 +119,10 @@ export function Finish({
               aria-label="Name"
               className="mb-2"
             />
-            <Button disabled={busy || !name.trim()}>{busy ? '…' : needsPassword ? 'Continue' : 'Finish'}</Button>
+            <HandleField value={handle} onChange={setTypedHandle} feedback={feedback} className="mb-3" />
+            <Button disabled={busy || !name.trim() || blocksSending(feedback)}>
+              {busy ? '…' : needsPassword ? 'Continue' : 'Finish'}
+            </Button>
           </>
         ) : (
           <>

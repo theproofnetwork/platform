@@ -55,6 +55,25 @@ export function embedQuery(o: EmbedOptions): string {
   return q ? `?${q}` : '';
 }
 
+/**
+ * What the share dialog's "Show" and "Market" choose (#383), for the problem's image and the embed alike: the view
+ * and the market. The axes are the embed's alone.
+ */
+export type ImageOptions = Pick<EmbedOptions, 'view' | 'market'>;
+
+export const DEFAULT_IMAGE: ImageOptions = { view: DEFAULT_EMBED.view, market: DEFAULT_EMBED.market };
+
+/** The options an image's query asks for: the same values as the embed's, so a query can't make a new picture. */
+export function parseImageOptions(params: URLSearchParams): ImageOptions {
+  const { view, market } = parseEmbedOptions(params);
+  return { view, market };
+}
+
+/** The query that asks for an image, without what is the default (`''` for the one a link preview shows). */
+export function imageQuery(o: ImageOptions): string {
+  return embedQuery({ ...DEFAULT_EMBED, view: o.view, market: o.market });
+}
+
 /** The frame a view is drawn for, in CSS pixels: the page fills whatever size it is given, but looks best at this. */
 export function embedSize(o: EmbedOptions): { width: number; height: number } {
   return o.view === 'number' ? { width: 360, height: 150 } : { width: 560, height: o.axes ? 330 : 300 };

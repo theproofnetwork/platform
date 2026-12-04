@@ -72,8 +72,9 @@ alike. Without it, the config describes staging. What production sets:
 | `VERIFY`           | the prod verification Worker                                          |
 | `DB`               | the Hyperdrive id of `app` from step 2                                |
 
-Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`, and
-`SITE_PASSWORD` only for a soft launch. Don't set anything in the dashboard (BACKEND.md, #105).
+Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`,
+`DELETED_EMAIL_SECRET` (`openssl rand -base64 32`; set before the first deploy that has account deletion, and never
+changed after: the hashes of deleted accounts' addresses are keyed with it, #360), and `SITE_PASSWORD` only for a soft launch. Don't set anything in the dashboard (BACKEND.md, #105).
 
 **Verification Worker:** [wrangler.verify.prod.jsonc](wrangler.verify.prod.jsonc), a production copy of staging's: its name, the
 Hyperdrive id of `verify`, `WEB` pointing at the prod web Worker, `R2_BUCKET` (step 2), `WORKER_URL`,

@@ -71,10 +71,13 @@ export function TradeBox({
   onTimeline,
   problemTitle,
   shareUrl,
+  shareImage,
 }: {
   /** The problem's title and link, for the first-trade screen (#171). */
   problemTitle: string;
   shareUrl: string;
+  /** Its picture, for "Include image" there (#383): a path on this site, and its file's name without `.png`. */
+  shareImage?: { path: string; fileName: string };
   market: MarketJson;
   /** Every open market of the problem, to switch between. */
   markets: MarketJson[];
@@ -88,7 +91,13 @@ export function TradeBox({
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
   const [side, setSide] = useState<OutcomeLabel>('yes');
   const [amount, setAmount] = useState('');
-  const [first, setFirst] = useState<{ side: OutcomeLabel; title: string; due: string; url: string } | null>(null);
+  const [first, setFirst] = useState<{
+    side: OutcomeLabel;
+    title: string;
+    due: string;
+    url: string;
+    image?: { path: string; fileName: string };
+  } | null>(null);
   const { send, busy, note } = useOrder(market.id, () => {
     setAmount('');
     onFilled();
@@ -123,7 +132,7 @@ export function TradeBox({
     const r = await send(side, order.toString(), quote.costMicro);
     if (r.ok && firstBuy) {
       markFirstTradeShown();
-      setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl });
+      setFirst({ side, title: problemTitle, due: market.label.replace(/^by /, ''), url: shareUrl, image: shareImage });
     }
   }
 
