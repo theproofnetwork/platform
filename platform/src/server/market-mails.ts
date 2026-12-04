@@ -79,6 +79,8 @@ export async function queueResolutionMail(
 const mailable = and(
   eq(accounts.marketMailOptIn, true),
   isNull(accounts.bannedAt),
+  // Deleting (#360): from the request on, no mail.
+  isNull(accounts.deletionRequestedAt),
   eq(accounts.isBot, false),
   eq(accounts.isHouse, false),
   eq(user.emailVerified, true),

@@ -309,6 +309,20 @@
       "when": 1796336382328,
       "tag": "0043_account_links",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796398675678,
+      "tag": "0044_handle_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796398685340,
+      "tag": "0045_account_deletion",
+      "breakpoints": true
     }
   ]
 }

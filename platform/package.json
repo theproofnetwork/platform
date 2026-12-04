@@ -27,6 +27,7 @@
     "db:seed": "tsx scripts/seed.ts",
     "e2e:staging": "tsx scripts/e2e-staging.ts",
     "users:prune": "tsx scripts/prune-unconfirmed-users.ts",
+    "accounts:complete-deletions": "tsx scripts/complete-deletions.ts",
     "search:backfill": "tsx scripts/backfill-search.ts",
     "sources:backfill": "tsx scripts/backfill-browsable-copies.ts",
     "bench:search": "tsx scripts/bench-search.ts",

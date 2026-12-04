@@ -9,6 +9,7 @@ import { setExportStore, type ExportStore } from '@/server/exports';
 import { setWaker } from '@/server/compute/wake';
 import { processOutbox } from '@/server/compute/outbox';
 import { sendMarketMails } from '@/server/market-mails';
+import { completeDueDeletions } from '@/server/deletion';
 import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
@@ -70,6 +71,9 @@ async function tick(event: { cron: string }): Promise<void> {
   const db = createDb(pool);
   try {
     if (event.cron === DAILY) {
+      // Accounts whose 7 days are over become tombstones (#360); one that fails waits for the next day. First, and
+      // isolated, so that nothing after it can stop it.
+      await isolated('deletions', () => completeDueDeletions({}, db));
       await pruneUnconfirmedUsers({}, db);
       return;
     }

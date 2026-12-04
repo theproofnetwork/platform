@@ -14,6 +14,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  isNull,
   lte,
   not,
   or,
@@ -1342,6 +1343,8 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     isBot: a.isBot,
     official: a.isPlatform || a.isAdmin,
     banned: a.bannedAt !== null,
+    // A tombstone (#360): its name is "Deleted user" and its handle `deleted-…`; what it published stays.
+    deleted: a.deletedAt !== null,
     // The page shows it (#389), unless the person turned it off (#370), as the ranking does; not in the API's `Profile`.
     institution: a.showInstitution ? a.institution : null,
     commentCount: counts.comments,
@@ -1381,7 +1384,8 @@ export async function searchTraders(q: string, limit: number, database: Executor
       banned: sql<boolean>`${accounts.bannedAt} is not null`,
     })
     .from(accounts)
-    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
+    // Not a deleted account (#360): a tombstone is not someone to find, and no one is left to receive from it.
+    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false), isNull(accounts.deletedAt)))
     .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
     .limit(limit);
   return rows;
@@ -2159,7 +2163,7 @@ export async function ranking(
         (a.institution is not null and not a.show_institution) as institution_hidden,
         a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
-      where not a.is_house and not a.is_platform and not a.is_admin and (${listed} or ${isViewer})
+      where not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null and (${listed} or ${isViewer})
     ),
     funded as (
       select account_id, sum(delta_micro) as funded from ${ledgerEntries}
@@ -2320,7 +2324,8 @@ export async function openPositionValues(accountIds: string[], database: Db): Pr
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and not a.is_platform and not a.is_admin and a.institution is not null
+    where not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null
+      and a.institution is not null
       and a.institution <> ${TEAM_INSTITUTION}
     group by a.institution
     having bool_or(a.show_institution)

@@ -7,6 +7,7 @@ import { normalizeEmail } from '@/lib/email-address';
 import { authHref, VERIFY_EMAIL } from '@/lib/return-to';
 import { ApiError } from './api/errors';
 import { getAuth, mailExistingAccount } from './better-auth';
+import { refuseDeletedAddress } from './deletion';
 import { institutionFor } from './invites';
 import { consume, rateLimitHeaders, type RateLimitConfig } from './ratelimit';
 import { CONTACT_EMAIL } from '@/lib/contact';
@@ -51,6 +52,8 @@ export async function startOnboarding(input: StartOnboarding, database: Database
       `sign-up is open to approved institutional email domains and invited addresses only, without a +tag; to apply for access, email ${CONTACT_EMAIL} with the address and an affiliation`,
     );
   }
+  // An address whose account was deleted is told so before any mail (#360).
+  await refuseDeletedAddress(email, database);
   const budget = await consume(`signup-mail:${email}`, MAIL_BUDGET);
   if (!budget.allowed) {
     throw new ApiError(

@@ -699,8 +699,7 @@ export const Ranking = z
             'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
-          description:
-            'Whether the account has an institution its person chose to hide (#370). Never which one.',
+          description: 'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -1322,6 +1321,10 @@ export const Profile = z
     isBot: z.boolean().meta({ description: 'An AI agent’s account.' }),
     official: OfficialAccount,
     banned: z.boolean().meta({ description: 'Banned by an admin: it can read, but not write (issue #80).' }),
+    deleted: z.boolean().meta({
+      description:
+        'The account was deleted (#360): its name is "Deleted user" and its handle `deleted-<short id>`. What it published stays; nothing personal does.',
+    }),
     commentCount: z.number().int(),
     submissionCount: z.number().int().meta({
       description:
@@ -1548,12 +1551,69 @@ export const Me = z
     banned: z.boolean().meta({
       description: 'Banned by an admin: every write is refused with `account_banned` (issue #80). Reading works.',
     }),
+    handleChange: z
+      .object({
+        allowed: z.boolean().meta({
+          description:
+            'Whether `POST /me/handle` would be accepted now. `false` for the platform’s account and admins, and for 30 days after a change.',
+        }),
+        availableAt: TimestampOrNull.meta({ description: 'When the next change is allowed; `null` when it is now.' }),
+        reason: z.string().nullable().meta({ description: 'Why not, in words, when `allowed` is false.' }),
+      })
+      .meta({ description: 'Whether you can change your handle (#360).' }),
     links: ProfileLinks.meta({
       description:
         'Your links, as others see them on your profile (`PATCH /me` with `links` changes them). Not verified.',
     }),
   })
   .meta({ id: 'Me' });
+
+/** What a handle check answers (#360): the same words for a handle someone has and one the platform keeps. */
+export const HandleCheck = z
+  .object({
+    handle: z.string().meta({ description: 'The handle as compared and stored: trimmed, without `@`, lower-case.' }),
+    status: z.enum(['free', 'taken', 'invalid']).meta({
+      description:
+        '`free`: it can be chosen now. `taken`: someone has it, someone changed away from it in the last 90 days, or the platform keeps it: the answer is the same for all three. `invalid`: not a handle, see `problem`.',
+    }),
+    problem: z.string().nullable().meta({ description: 'Why it is not free, in words a form can show.' }),
+  })
+  .meta({
+    id: 'HandleCheck',
+    description:
+      'Whether a handle can be chosen. Handles are public (ranking, profiles), so this says nothing that is not already shown.',
+  });
+
+export const ChangeHandleRequest = z
+  .object({
+    handle: z.string().trim().min(1).max(100).meta({
+      description:
+        'The new handle: 3 to 30 characters, letters a–z and digits with single hyphens between them; case is ignored and a leading `@` dropped.',
+    }),
+  })
+  .strict()
+  .meta({ id: 'ChangeHandleRequest' });
+
+export const DeleteAccountRequest = z
+  .object({
+    handle: z.string().trim().min(1).max(100).meta({
+      description: 'Your own handle, as a confirmation (a leading `@` and case are ignored).',
+    }),
+  })
+  .strict()
+  .meta({ id: 'DeleteAccountRequest' });
+
+export const AccountDeletion = z
+  .object({
+    requestedAt: Timestamp,
+    deletesAt: Timestamp.meta({
+      description: 'From then on the daily job may delete the account; signing in again before cancels the deletion.',
+    }),
+  })
+  .meta({
+    id: 'AccountDeletion',
+    description: 'A deletion that waits out its 7 days: the account is disabled now, and deleted at `deletesAt`.',
+  });
 
 export const RemoveCommentRequest = z
   .object({
@@ -1646,8 +1706,12 @@ export const UpdateMeRequest = z
       .optional()
       .meta({
         description:
-          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle.',
+          'The name shown for you. Your handle does not change, except once: the first name an account without one sets makes its handle. Later changes of the handle: `POST /me/handle`.',
       }),
+    handle: z.string().trim().min(1).max(100).optional().meta({
+      description:
+        'Only together with the first `displayName` of an account without one: the handle to have instead of one made from the name. `409 handle_taken` if someone has it. Check first with `GET /handles/{handle}`.',
+    }),
     links: z
       .object({
         github: linkField('github'),
