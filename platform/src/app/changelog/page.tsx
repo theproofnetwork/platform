@@ -36,9 +36,6 @@ export default function ChangelogPage() {
         </>
       }
     >
-      <p className="mt-2 text-[13px] leading-relaxed text-subtle">
-        A boxed line is written by the team. The other lines are drafted from the merged pull requests.
-      </p>
       {CHANGELOG.length === 0 && <EmptyState>Nothing is written down yet.</EmptyState>}
       {CHANGELOG.map((entry) => (
         <ChangelogEntryView key={entry.id} entry={entry} />
