@@ -59,7 +59,7 @@ import { listMarkets } from '@/server/views';
 import ProblemPage from '@/app/problems/[slug]/page';
 import { Navbar } from '@/components/Navbar';
 import { accounts, problems } from '@/db/schema';
-import { STATS_BANNER_COOKIE } from '@/lib/stats-banner';
+import { closedCookieValue, STATS_BANNER_COOKIE } from '@/lib/stats-banner';
 import { resetSiteStatsCache } from '@/server/site-stats';
 import { closePool, db, makeMarket, makeTrader, resetDatabase, STARTING_MICRO } from './helpers';
 
@@ -260,5 +260,26 @@ describe('#372: the bar with the site numbers follows the frame', () => {
     expect(loaded).toContain('The page');
     expect(loaded).not.toContain(BAR);
     expect(loaded).not.toContain('accounts in total');
+  });
+
+  it('I372-AC21: the bar links to all the numbers; a bar closed a week ago stays closed for the same facts, not for new ones', async () => {
+    await aSiteWorthShowing();
+    const loaded = plain(await streamed(await page()));
+    expect(loaded).toContain('href="/stats"');
+
+    const week = 7 * 86_400_000;
+    // Closed 8 days ago while showing what it shows now (25 new accounts in a week, 25 in total): nothing is new.
+    const shown = ['newAccounts-7d', 'accounts-all'];
+    jar.values[STATS_BANNER_COOKIE] = closedCookieValue(Date.now() - week - 86_400_000, shown);
+    expect(plain(await streamed(await page()))).not.toContain(BAR);
+    // Closed 8 days ago while showing something else: what it shows now is new, so it returns.
+    jar.values[STATS_BANNER_COOKIE] = closedCookieValue(Date.now() - week - 86_400_000, ['volume-7d']);
+    expect(plain(await streamed(await page()))).toContain(BAR);
+    // Closed a day ago, whatever it showed: closed.
+    jar.values[STATS_BANNER_COOKIE] = closedCookieValue(Date.now() - 86_400_000, ['volume-7d']);
+    expect(plain(await streamed(await page()))).not.toContain(BAR);
+    // Closed 31 days ago: forgotten.
+    jar.values[STATS_BANNER_COOKIE] = closedCookieValue(Date.now() - 31 * 86_400_000, shown);
+    expect(plain(await streamed(await page()))).toContain(BAR);
   });
 });

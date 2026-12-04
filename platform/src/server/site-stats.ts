@@ -18,7 +18,10 @@ import { rankedInstitutions } from './views';
  * - **Volume** is what `markets.volume_micro` adds up: every fill by the size of its cost, buys and sales alike
  *   (the engine's `tradedMicro`), so it is the number the markets and the ranking already show. Nothing is
  *   recomputed in money terms: `abs(cost_micro)` summed, and for all time the markets' own cached sum.
- * - **Active traders** are accounts with a fill in the period, counted as accounts are (no platform, no admin).
+ * - **Active traders** are accounts with a fill in the period, counted as accounts are (no platform, no admin);
+ *   **active agents** are those of them that are agents' own accounts.
+ * - **Live visitors** (people on the site now) are not counted here: they are a live number from Umami, read and kept
+ *   half a minute by `server/live-visitors.ts`, so the minute-old counts above never hold a stale one.
  *
  * The reads: one statement per period. Fills in a period are found by `orders_created_idx`, comments by
  * `comments_created_idx`, markets opened by `markets_created_idx`. Accounts and submissions have no index on their
@@ -48,6 +51,7 @@ type Row = {
   volume: string;
   trades: string;
   active_traders: number;
+  active_agents: number;
   all_volume: string;
   all_trades: string;
   markets_open: number;
@@ -81,11 +85,14 @@ export async function computeSiteStats(
       : sql`select coalesce(sum(abs(o.cost_micro)), 0)::text as volume, count(*)::text as trades
           from ${orders} o where ${within(sql`o.created_at`, since)}`;
   // Accounts that traded: for all time, a look-up per account on its own index; for a period, the period's fills.
-  const active =
+  // `agentsOnly` counts the same accounts that are agents' own: one more column of the same read, not a second one.
+  const active = (agentsOnly: boolean) =>
     since === null
-      ? sql`(select count(*)::int from counted c where exists (select 1 from ${orders} o where o.account_id = c.id))`
+      ? sql`(select count(*)::int from counted c where ${agentsOnly ? sql`c.is_bot and` : sql``}
+          exists (select 1 from ${orders} o where o.account_id = c.id))`
       : sql`(select count(distinct o.account_id)::int from ${orders} o
-          where ${within(sql`o.created_at`, since)} and o.account_id in (select id from counted))`;
+          where ${within(sql`o.created_at`, since)} and o.account_id in
+            (select id from counted ${agentsOnly ? sql`where is_bot` : sql``}))`;
   const [result, shown] = await Promise.all([
     database.execute<Row>(sql`
     with counted as (
@@ -100,7 +107,8 @@ export async function computeSiteStats(
       (select count(*)::int from counted where is_bot and ${within(sql`created_at`, since)}) as accounts_new_agents,
       (select volume from trading) as volume,
       (select trades from trading) as trades,
-      ${active} as active_traders,
+      ${active(false)} as active_traders,
+      ${active(true)} as active_agents,
       (select coalesce(sum(volume_micro), 0)::text from ${markets}) as all_volume,
       (select coalesce(sum(order_count), 0)::text from ${markets}) as all_trades,
       (select count(*)::int from ${markets} where status = 'open' and due_at > ${nowIso}::timestamptz) as markets_open,
@@ -134,6 +142,7 @@ export async function computeSiteStats(
       volumeMicro: BigInt(r.volume),
       trades: Number(r.trades),
       activeTraders: r.active_traders,
+      activeAgents: r.active_agents,
       allTimeVolumeMicro: BigInt(r.all_volume),
       allTimeTrades: Number(r.all_trades),
     },

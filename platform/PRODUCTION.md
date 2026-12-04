@@ -72,8 +72,15 @@ alike. Without it, the config describes staging. What production sets:
 | `VERIFY`           | the prod verification Worker                                          |
 | `DB`               | the Hyperdrive id of `app` from step 2                                |
 
-Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`, and
-`SITE_PASSWORD` only for a soft launch. Don't set anything in the dashboard (BACKEND.md, #105).
+Secrets (`wrangler secret put`): `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `RESEND_API_KEY`,
+`SITE_PASSWORD` only for a soft launch, and `UMAMI_API_TOKEN` if the site should say how many people are on it now
+(optional; see below). Don't set anything in the dashboard (BACKEND.md, #105).
+
+`UMAMI_API_TOKEN` is a read-only bearer token for the Umami instance named by `UMAMI_URL`, for the website
+`UMAMI_WEBSITE_ID`: the stats API (`GET /api/v1/stats`), the page `/stats` and the bar at the top read the people
+on the site now from `GET {UMAMI_URL}/api/websites/{UMAMI_WEBSITE_ID}/active` with it. Whoever runs that Umami
+creates it (a user that may only view this one website, then a token for it). Without it, or with the other two
+unset, the number is `null` and left out everywhere, and nothing else changes.
 
 **Verification Worker:** [wrangler.verify.prod.jsonc](wrangler.verify.prod.jsonc), a production copy of staging's: its name, the
 Hyperdrive id of `verify`, `WEB` pointing at the prod web Worker, `R2_BUCKET` (step 2), `WORKER_URL`,

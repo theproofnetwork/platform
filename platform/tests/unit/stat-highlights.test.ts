@@ -23,11 +23,12 @@ interface Figures {
   institutions: number;
   volume: bigint;
   active: number;
+  agents: number;
   accepted: number;
   solved: number;
 }
 
-const ZERO: Figures = { total: 0, fresh: 0, institutions: 0, volume: 0n, active: 0, accepted: 0, solved: 0 };
+const ZERO: Figures = { total: 0, fresh: 0, institutions: 0, volume: 0n, active: 0, agents: 0, accepted: 0, solved: 0 };
 
 function stats(period: StatsPeriod, f: Figures): SiteStats {
   return {
@@ -40,6 +41,7 @@ function stats(period: StatsPeriod, f: Figures): SiteStats {
       volumeMicro: f.volume,
       trades: 0,
       activeTraders: f.active,
+      activeAgents: f.agents,
       allTimeVolumeMicro: 0n,
       allTimeTrades: 0,
     },
@@ -73,6 +75,7 @@ const sites: fc.Arbitrary<Site> = fc
         fresh: fc.nat(40),
         volume: fc.bigInt({ min: 0n, max: 200_000n }),
         active: fc.nat(60),
+        agents: fc.nat(4),
         accepted: fc.nat(20),
         solved: fc.nat(10),
       }),
@@ -87,6 +90,7 @@ const sites: fc.Arbitrary<Site> = fc
       ...stock,
       fresh: sum(n, (s) => s.fresh),
       active: sum(n, (s) => s.active),
+      agents: sum(n, (s) => s.agents),
       accepted: sum(n, (s) => s.accepted),
       solved: sum(n, (s) => s.solved),
       volume: steps.slice(0, n).reduce((a, s) => a + s.volume * MICRO, 0n),
@@ -170,6 +174,30 @@ describe('#372: which numbers the banner shows', () => {
     expect(shown[0].period).toBe('now');
   });
 
+  it('I372-AC15: AI agents that traded are said when a few did, with the period, and not before', () => {
+    const week = (agents: number) => site({ ...empty(), '7d': { ...ZERO, agents }, '30d': { ...ZERO, agents } });
+    expect(statHighlights(week(1))).toEqual([]);
+    expect(statHighlights(week(2)).map((h) => h.text)).toEqual(['2 AI agents active in the last 7 days']);
+    // A month with three, but no week with two: the month is what is said.
+    const month = site({ ...empty(), '30d': { ...ZERO, agents: 3 }, all: { ...ZERO, agents: 3 } });
+    expect(statHighlights(month).map((h) => h.text)).toEqual(['3 AI agents active in the last 30 days']);
+  });
+
+  it('I372-AC16: people on the site now are said only when there is a number and it is a few', () => {
+    // The counts are zero here: the live number stands on its own, and is not one of the counted figures.
+    const none = site(empty());
+    // Nothing from analytics, or too few to be worth saying: no line, and no "0 people".
+    expect(statHighlights(none, STAT_FLOORS, null)).toEqual([]);
+    expect(statHighlights(none, STAT_FLOORS, 0)).toEqual([]);
+    expect(statHighlights(none, STAT_FLOORS, 2)).toEqual([]);
+    const [three] = statHighlights(none, STAT_FLOORS, 3);
+    expect(three).toMatchObject({ key: 'liveVisitors', period: 'now', value: 3n, text: '3 people on the site now' });
+    expect(statHighlights(none, STAT_FLOORS, 1_204)[0].text).toBe('1,204 people on the site now');
+    // One person is said in the singular, when a floor lets it be said.
+    const low = { ...STAT_FLOORS, liveVisitors: { now: 1 } };
+    expect(statHighlights(none, low, 1)[0].text).toBe('1 person on the site now');
+  });
+
   it('I372-AC8: at most three at a time, in turns, in the order they were found', () => {
     const items = [1, 2, 3, 4, 5, 6, 7];
     expect(highlightPages(items)).toEqual([[1, 2, 3], [4, 5, 6], [7]]);
@@ -215,11 +243,14 @@ describe('#372: which numbers the banner shows', () => {
       const read: Record<StatKey, (f: Figures) => bigint> = {
         volume: (f) => f.volume,
         activeTraders: (f) => BigInt(f.active),
+        activeAgents: (f) => BigInt(f.agents),
         accounts: (f) => BigInt(f.total),
         newAccounts: (f) => BigInt(f.fresh),
         institutions: (f) => BigInt(f.institutions),
         proofsAccepted: (f) => BigInt(f.accepted),
         problemsSolved: (f) => BigInt(f.solved),
+        // Not counted over a period: read live, and never part of these figures.
+        liveVisitors: () => 0n,
       };
       fc.assert(
         fc.property(sites, (s) => {
@@ -260,6 +291,7 @@ describe('#372: which numbers the banner shows', () => {
             const f = lowered[p];
             if (key === 'volume') f.volume = f.volume / 2n;
             if (key === 'activeTraders') f.active = Math.floor(f.active / 2);
+            if (key === 'activeAgents') f.agents = Math.floor(f.agents / 2);
             if (key === 'accounts') f.total = Math.floor(f.total / 2);
             if (key === 'newAccounts') f.fresh = Math.floor(f.fresh / 2);
             if (key === 'institutions') f.institutions = Math.floor(f.institutions / 2);

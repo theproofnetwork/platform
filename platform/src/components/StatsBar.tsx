@@ -1,13 +1,16 @@
 'use client';
 
 import { X } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import {
-  STATS_BANNER_CLOSED_DAYS,
+  closedCookieValue,
   STATS_BANNER_COOKIE,
   STATS_BANNER_FADE_MS,
+  STATS_BANNER_FORGET_DAYS,
   STATS_BANNER_TURN_MS,
 } from '@/lib/stats-banner';
+import { statsPath } from '@/lib/nav';
 import { highlightPages } from '@/lib/stat-highlights';
 import { Button } from './ui';
 import { cn } from './ui/cn';
@@ -80,22 +83,35 @@ function Facts({
 }
 
 /**
- * The bar itself, from the facts the server chose (`StatsBanner`): one line high, with a close button that keeps it
- * closed for a week in a cookie the server reads. Up to three facts side by side on a wide screen; on a narrow one
- * the same facts one at a time, since three would not fit a line.
+ * The bar itself, from the facts the server chose (`StatsBanner`): one line high, a link to all the numbers, and a
+ * close button. Closing keeps it closed for a week, and it then comes back only for a fact it was not showing: the
+ * cookie the server reads holds when it was closed and which facts (`keys`). Up to three facts side by side on a
+ * wide screen; on a narrow one the same facts one at a time, since three would not fit a line.
  *
  * Both layouts are in the page, and the stylesheet shows one: choosing by the width in script would paint the wide
  * one first on a phone. A line that is too long is cut with an ellipsis rather than wrapped, so the bar's height
  * never changes.
  */
-export function StatsBar({ facts, wide, narrow }: { facts: string[]; wide: number; narrow: number }) {
+export function StatsBar({
+  facts,
+  keys,
+  wide,
+  narrow,
+}: {
+  facts: string[];
+  /** The facts as the cookie names them (`factToken`), in the same order. */
+  keys: string[];
+  wide: number;
+  narrow: number;
+}) {
   const [closed, setClosed] = useState(false);
   const [held, setHeld] = useState(false);
   const reduced = usePrefersReducedMotion();
   if (closed) return null;
 
   function close() {
-    document.cookie = `${STATS_BANNER_COOKIE}=1; path=/; max-age=${STATS_BANNER_CLOSED_DAYS * 86_400}; samesite=lax`;
+    // Remembered for a month: the server holds it closed for the first week and then only lets it back for new facts.
+    document.cookie = `${STATS_BANNER_COOKIE}=${closedCookieValue(Date.now(), keys)}; path=/; max-age=${STATS_BANNER_FORGET_DAYS * 86_400}; samesite=lax`;
     setClosed(true);
   }
 
@@ -114,6 +130,9 @@ export function StatsBar({ facts, wide, narrow }: { facts: string[]; wide: numbe
           <Facts pages={highlightPages(facts, wide)} paused={held} reduced={reduced} className="hidden sm:block" />
           <Facts pages={highlightPages(facts, narrow)} paused={held} reduced={reduced} className="sm:hidden" />
         </div>
+        <Link href={statsPath} className="shrink-0 whitespace-nowrap text-muted hover:text-ink hover:underline">
+          All numbers
+        </Link>
         <Button
           variant="ghost"
           size="text"

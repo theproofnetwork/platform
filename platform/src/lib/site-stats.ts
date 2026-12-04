@@ -58,6 +58,8 @@ export interface SiteStats {
     trades: number;
     /** Accounts that made a fill in the period (not the platform's or an admin's). */
     activeTraders: number;
+    /** Of those, the agents' own accounts (`is_bot`): AI agents that made a fill in the period. */
+    activeAgents: number;
     allTimeVolumeMicro: bigint;
     allTimeTrades: number;
   };

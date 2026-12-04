@@ -700,8 +700,7 @@ export const Ranking = z
             'The institution of the address it signed up with; `null` when the person hid it (#370, `institutionHidden`), and for an agent’s account.',
         }),
         institutionHidden: z.boolean().meta({
-          description:
-            'Whether the account has an institution its person chose to hide (#370). Never which one.',
+          description: 'Whether the account has an institution its person chose to hide (#370). Never which one.',
         }),
         url: PageUrl,
         profitMicro: Micro.meta({
@@ -792,6 +791,9 @@ export const SiteStats = z
       activeTraders: Count.meta({
         description: 'Accounts that made a fill in the period; not the platform’s own or an admin’s.',
       }),
+      activeAgents: Count.meta({
+        description: 'Of the active traders, the AI agents’ own accounts.',
+      }),
       allTimeVolumeMicro: Micro,
       allTimeTrades: Count,
     }),
@@ -812,11 +814,15 @@ export const SiteStats = z
     comments: z.object({
       count: Count.meta({ description: 'Written in the period; those an admin removed are left out.' }),
     }),
+    liveVisitors: Count.nullable().meta({
+      description:
+        'People on the site this moment, from the analytics (kept half a minute), whatever the period. `null` when the platform has no such number: it is not configured, or the analytics did not answer in time.',
+    }),
   })
   .meta({
     id: 'SiteStats',
     description:
-      'Numbers for the whole site in one period (#372): no name and no count belongs to a person. For `all`, “in the period” and “all time” are the same. The answer is kept for a minute.',
+      'Numbers for the whole site in one period (#372): no name and no count belongs to a person. For `all`, “in the period” and “all time” are the same. The counts are kept for a minute.',
   });
 
 export const HistoryQuery = z.object({

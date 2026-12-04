@@ -87,9 +87,16 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   none (tables of thousands of rows). The bar's rules are `lib/stat-highlights.ts`: a floor per number and period in
   one table, the shortest period that reaches it, ordered by how many times over the floor, three at a time, nothing
   at all when no number reaches one. It reads the database, so it streams in behind `<Suspense>` with no placeholder
-  (#289): no room is held for a bar that may not come, and it takes one line when it does. Closing it sets a cookie for
-  7 days that the server reads, so a closed bar never flashes back. Live visitors and page views (Umami or
-  Cloudflare) are not part of it: they need an API token as a secret and wait for a decision.
+  (#289): no room is held for a bar that may not come, and it takes one line when it does. Closing it sets a cookie
+  that the server reads, so a closed bar never flashes back; the cookie says when and which facts were closed
+  (`lib/stats-banner.ts`, a pure `shouldShowBanner`): never again within 7 days, then only when a fact reaches its floor
+  that was not among the closed ones, and always after 30 days, when the browser forgets it. The bar's facts link to
+  `/stats`, a public page with every number for every period, and the footer links to it too, so the numbers stay
+  reachable once the bar is closed. **People on the site now** (`server/live-visitors.ts`) is the one number that
+  is not counted here: it is read from Umami's `/api/websites/{id}/active` with a read-only token (the secret
+  `UMAMI_API_TOKEN`), kept half a minute per isolate beside the counts rather than inside them, given 1.5 seconds,
+  and `null` when anything is missing or fails (the answer of `GET /stats` then carries `liveVisitors: null`, and
+  the bar and the page say nothing). It never brings a closed bar back, because it is true only this moment.
 - **A toolbar over the text boxes** (#226, `MarkdownEditor`, `lib/markdown-wrap.ts`): buttons for bold, italic, code,
   link, quote, lists and TeX, each a toggle that works on the textarea's selection; the Edit/Preview toggle sits on the
   same row. Display math inserts `$$` on lines of its own, because `$$x$$` on one line is drawn inline (remark-math and

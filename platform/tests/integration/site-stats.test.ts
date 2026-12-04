@@ -8,6 +8,7 @@ import { setAdmin } from '@/server/admins';
 import { createAccount, setPlatformAccount } from '@/server/accounts';
 import { postComment } from '@/server/comments';
 import { resolve } from '@/server/engine';
+import { resetLiveVisitorsCache } from '@/server/live-visitors';
 import { computeSiteStats, resetSiteStatsCache, SITE_STATS_TTL_MS, siteStats } from '@/server/site-stats';
 import { STATS_PERIODS } from '@/lib/site-stats';
 import { api, personWithToken } from './api-client';
@@ -261,6 +262,37 @@ describe('the site’s numbers (#372)', () => {
   });
 });
 
+describe('AI agents that trade (#372)', () => {
+  it('F-372-AC12: agents active in each period are the agents among the active traders, not the platform’s own', async () => {
+    const { bob, bigU, site } = await aSite();
+    // Fills: bob now, the platform now, alice 10 days ago, a Big U person 40 days ago. None of them is an agent yet.
+    for (const period of STATS_PERIODS) expect((await computeSiteStats(period, db)).trading.activeAgents).toBe(0);
+
+    // Bob (a fill now) and the platform account (a fill now, but never counted) become agents; so does a Big U
+    // person whose only fill is 40 days old.
+    for (const who of [bob, site, bigU[0]]) {
+      await db.update(accounts).set({ isBot: true }).where(eq(accounts.id, who.account.id));
+    }
+    for (const [period, agents, traders] of [
+      ['24h', 1, 1],
+      ['7d', 1, 1],
+      ['30d', 1, 2],
+      ['all', 2, 3],
+    ] as const) {
+      const stats = await computeSiteStats(period, db);
+      expect(stats.trading.activeAgents).toBe(agents);
+      expect(stats.trading.activeTraders).toBe(traders);
+      expect(stats.trading.activeAgents).toBeLessThanOrEqual(stats.trading.activeTraders);
+    }
+    // An agent that has not traded is an account, not an active trader: 'robot' stays out of every period.
+    expect((await computeSiteStats('all', db)).accounts.agents).toBe(3);
+  });
+
+  it('F-372-AC12: an empty site has no active agents', async () => {
+    for (const period of STATS_PERIODS) expect((await computeSiteStats(period, db)).trading.activeAgents).toBe(0);
+  });
+});
+
 describe('GET /stats (#372)', () => {
   it('F-372-AC9: anyone may read it, with the amounts as strings and a minute’s cache', async () => {
     await aSite();
@@ -275,6 +307,32 @@ describe('GET /stats (#372)', () => {
     expect(res.body.institutions.shown).toBe(2);
     // A token that is wrong changes nothing: no credential is read.
     expect((await api('GET', '/stats?period=7d', { token: 'not-a-token' })).status).toBe(200);
+  });
+
+  it('F-372-AC13: people on the site now is null, not an error, when Umami is not configured; the counts are all there', async () => {
+    const keys = ['UMAMI_URL', 'UMAMI_WEBSITE_ID', 'UMAMI_API_TOKEN'] as const;
+    const saved = keys.map((k) => process.env[k]);
+    for (const k of keys) delete process.env[k];
+    resetLiveVisitorsCache();
+    try {
+      await aSite();
+      const res = await api('GET', '/stats?period=7d');
+      expect(res.status).toBe(200);
+      expect(res.body.liveVisitors).toBeNull();
+      expect(res.body.trading.activeAgents).toBe(0);
+      expect(res.body.accounts.total).toBe(9);
+      // Only the address and the website, no token: still null, and still no error.
+      process.env.UMAMI_URL = 'http://127.0.0.1:9';
+      process.env.UMAMI_WEBSITE_ID = 'site';
+      resetLiveVisitorsCache();
+      expect((await api('GET', '/stats?period=all')).body.liveVisitors).toBeNull();
+    } finally {
+      keys.forEach((k, i) => {
+        if (saved[i] === undefined) delete process.env[k];
+        else process.env[k] = saved[i];
+      });
+      resetLiveVisitorsCache();
+    }
   });
 
   it('F-372-AC10: the period defaults to a week, `all` has no start, and an unknown period is refused', async () => {
@@ -308,5 +366,7 @@ describe('GET /stats (#372)', () => {
     ]) {
       expect(text).not.toContain(secret);
     }
+    // The people on the site now is a bare number or null, never a name: it is in the answer, and it says nothing else.
+    expect(JSON.parse(text)).toHaveProperty('liveVisitors');
   });
 });
