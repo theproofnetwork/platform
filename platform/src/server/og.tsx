@@ -197,6 +197,74 @@ export function PriceChart({
   );
 }
 
+/**
+ * Every market's YES price at its due date (the embed's "Price by due date", #383): the points joined by a dashed
+ * line from now to the last due date, each in its market's colour, the chosen one larger.
+ */
+export function TimelineChart({
+  markets,
+  chosen,
+  width,
+  height,
+  now,
+}: {
+  markets: { dueAt: string; status: string; resolvedOutcome: string | null; yes: number }[];
+  /** The index in `markets` of the one a picture is about. */
+  chosen: number;
+  width: number;
+  height: number;
+  now: number;
+}) {
+  const pad = 16;
+  const shown = markets
+    .map((m, i) => ({ m, i, due: Date.parse(m.dueAt) }))
+    .filter((p) => p.m.status !== 'voided' && Number.isFinite(p.due));
+  const end = Math.max(now + 86_400_000, ...shown.map((p) => p.due));
+  const x = (t: number) => pad + ((Math.min(Math.max(t, now), end) - now) / (end - now)) * (width - 2 * pad);
+  const y = (p: number) => pad + (1 - Math.min(Math.max(p, 0), 1)) * (height - 2 * pad);
+  const points = shown.map((p) => ({
+    i: p.i,
+    cx: x(p.due),
+    cy: y(p.m.status === 'resolved' ? (p.m.resolvedOutcome === 'yes' ? 1 : 0) : p.m.yes),
+  }));
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+      {[0, 0.5, 1].map((p) => (
+        <line
+          key={p}
+          x1="0"
+          x2={width}
+          y1={y(p)}
+          y2={y(p)}
+          stroke={p === 0.5 ? C.rule : C.grid}
+          strokeWidth="2"
+          strokeDasharray={p === 0.5 ? '6 8' : undefined}
+        />
+      ))}
+      {points.length > 1 && (
+        <path
+          d={points.map((p, n) => `${n === 0 ? 'M' : 'L'}${p.cx},${p.cy}`).join(' ')}
+          fill="none"
+          stroke={C.muted}
+          strokeWidth="3"
+          strokeDasharray="8 8"
+        />
+      )}
+      {points.map((p) => (
+        <circle
+          key={p.i}
+          cx={p.cx}
+          cy={p.cy}
+          r={p.i === chosen ? 10 : 7}
+          fill={C.bg}
+          stroke={marketColor(p.i)}
+          strokeWidth="4"
+        />
+      ))}
+    </svg>
+  );
+}
+
 /** "62%": a price as a whole percentage. */
 export const pct = (p: number) => `${Math.round(p * 100)}%`;
 
@@ -259,8 +327,10 @@ function edgeCache(): EdgeCache | null {
 
 /**
  * A preview from the cache when one may be served (`cachedPreviewServes`), else drawn by `draw` and cached for a day.
- * Keyed by `path` alone, so a query can't make a new copy. Drawing takes a database read and a render, so a
- * crawler never redraws one already cached; anyone else gets one at most an hour old. Clients may keep it an hour.
+ * Keyed by `path` alone, never by the request's own query, so a query can't make a new copy: a preview that takes
+ * options (the problem's, #383) passes a `path` that carries only their canonical query (`imageQuery`). Drawing takes a
+ * database read and a render, so a crawler never redraws one already cached; anyone else gets one at most an hour old.
+ * Clients may keep it an hour.
  */
 export async function cachedPreview(req: Request, path: string, draw: () => Promise<Response>): Promise<Response> {
   const cache = edgeCache();
