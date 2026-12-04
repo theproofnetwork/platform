@@ -34,6 +34,7 @@
     "search:backfill": "tsx scripts/backfill-search.ts",
     "sources:backfill": "tsx scripts/backfill-browsable-copies.ts",
     "bench:search": "tsx scripts/bench-search.ts",
+    "sim:book": "tsx scripts/sim-book.ts",
     "institutions:build": "NODE_OPTIONS=--max-old-space-size=4096 tsx scripts/build-institution-domains.ts",
     "dev:workers": "vite dev --port 3001",
     "build:workers": "vite build",
