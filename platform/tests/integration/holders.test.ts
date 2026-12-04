@@ -43,7 +43,8 @@ function stream(seed: number) {
 
 /**
  * `n` random orders by these accounts on both sides, buys and sales (a sale is part of what is held on that side), as a
- * seeded market has them: accounts that sell out, that hold both sides, and some that end up with nothing.
+ * seeded market has them: accounts that sell out, that buy both sides (the pairs close at once, #218), and some that end
+ * up with nothing.
  */
 async function crowd(market: Market, traders: { id: string }[], n: number, seed: number) {
   const next = stream(seed);
@@ -57,6 +58,9 @@ async function crowd(market: Market, traders: { id: string }[], n: number, seed:
     const shares = sell ? -(have * BigInt(1 + Math.floor(next() * 4))) / 4n : micro(1 + next() * 40);
     const fill = await buy(who, market, side, shares);
     held.set(key, fill.positionAfterMicro);
+    // Buying the other side of a position closes the pairs on the same order (#218): the other side holds that much less.
+    const otherKey = `${who}:${side === 'yes' ? 'no' : 'yes'}`;
+    held.set(otherKey, (held.get(otherKey) ?? 0n) - fill.redeemedPairsMicro);
   }
 }
 
@@ -66,7 +70,7 @@ async function board(marketId: string) {
   return { market, rows };
 }
 
-/** What the account's ledger shows it made in the market: what its orders cost and its settlement, in the ledger's words. */
+/** What the account's ledger shows it made in the market: what its orders cost, the pairs it closed and its settlement, in the ledger's words. */
 async function ledgerProfit(accountId: string, marketId: string): Promise<bigint> {
   const [row] = await db
     .select({ sum: sql<string>`coalesce(sum(${ledgerEntries.deltaMicro}), 0)` })
@@ -75,7 +79,7 @@ async function ledgerProfit(accountId: string, marketId: string): Promise<bigint
       and(
         eq(ledgerEntries.accountId, accountId),
         eq(ledgerEntries.marketId, marketId),
-        inArray(ledgerEntries.reason, ['trade', 'settlement']),
+        inArray(ledgerEntries.reason, ['trade', 'settlement', 'redeem']),
       ),
     );
   return BigInt(row.sum);
@@ -93,7 +97,7 @@ describe('who holds a market while it trades', () => {
     await buy(bob.account.id, market, 'yes', 12_345_678n);
     await buy(bob.account.id, market, 'yes', -2_345_678n);
     await buy(carol.account.id, market, 'no', 25_000_000n);
-    // Both sides.
+    // Both sides: the second order closes the 2 pairs (#218), so what is left is 1.5 of YES.
     await buy(dave.account.id, market, 'no', 2_000_000n);
     await buy(dave.account.id, market, 'yes', 3_500_000n);
     // Bought and sold: holds nothing, so is not a holder.
@@ -112,14 +116,7 @@ describe('who holds a market while it trades', () => {
     ).toEqual([
       ['carol', [{ outcome: 'no', sharesMicro: '25000000' }], null],
       ['bob', [{ outcome: 'yes', sharesMicro: '10000000' }], null],
-      [
-        'dave',
-        [
-          { outcome: 'yes', sharesMicro: '3500000' },
-          { outcome: 'no', sharesMicro: '2000000' },
-        ],
-        null,
-      ],
+      ['dave', [{ outcome: 'yes', sharesMicro: '1500000' }], null],
     ]);
     expect(res.body.items[0]).toMatchObject({
       displayName: 'carol',
@@ -309,10 +306,8 @@ describe('what each holder made once it is resolved', () => {
     expect(Object.fromEntries(items.map((i) => [i.handle, i.positions]))).toEqual({
       bob: [{ outcome: 'yes', sharesMicro: '30000000' }],
       carol: [{ outcome: 'yes', sharesMicro: '20000000' }],
-      dave: [
-        { outcome: 'yes', sharesMicro: '5000000' },
-        { outcome: 'no', sharesMicro: '15000000' },
-      ],
+      // Dave bought 15 NO and then 5 YES: 5 pairs closed (#218), so 10 NO were left.
+      dave: [{ outcome: 'no', sharesMicro: '10000000' }],
       erin: [],
     });
     // Dave bought NO against the price and lost it; erin sold out above where she bought, and kept a gain.
