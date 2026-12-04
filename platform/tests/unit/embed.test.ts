@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
   chosenMarket,
   DEFAULT_EMBED,
+  DEFAULT_IMAGE,
   EMBED_POLICY,
   embedHtml,
   embedQuery,
   embedSize,
   embedSnippet,
+  imageQuery,
   parseEmbedOptions,
+  parseImageOptions,
   type EmbedMarket,
   type EmbedOptions,
 } from '@/lib/embed';
@@ -59,6 +62,25 @@ describe('the embed’s options (#220)', () => {
       const o = parseEmbedOptions(new URLSearchParams(query));
       expect(parseEmbedOptions(new URLSearchParams(embedQuery(o)))).toEqual(o);
     }
+  });
+
+  it('F-383-AC6: the problem’s image takes the view and the market only, in one canonical query', () => {
+    expect(imageQuery(DEFAULT_IMAGE)).toBe('');
+    expect(imageQuery({ view: 'number', market: '2027-06-30' })).toBe('?view=number&market=2027-06-30');
+    // The axes are the embed's alone: asked of the image they are dropped, as is anything else.
+    expect(parseImageOptions(new URLSearchParams('axes=1&view=timeline&theme=dark&market=soon'))).toEqual({
+      view: 'timeline',
+      market: null,
+    });
+    expect(parseImageOptions(new URLSearchParams('market=2027-06-30&view=number'))).toEqual({
+      view: 'number',
+      market: '2027-06-30',
+    });
+    // The same picture is asked for in one way, so the cache keeps one copy of it.
+    for (const query of ['?market=2027-06-30&view=number', '?view=number&axes=1&market=2027-06-30&x=1']) {
+      expect(imageQuery(parseImageOptions(new URLSearchParams(query)))).toBe('?view=number&market=2027-06-30');
+    }
+    expect(imageQuery(parseImageOptions(new URLSearchParams('?view=bogus&axes=1')))).toBe('');
   });
 
   it('gives an iframe that quotes everything it is given', () => {

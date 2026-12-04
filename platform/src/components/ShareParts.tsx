@@ -2,6 +2,7 @@
 
 import { Share } from 'lucide-react';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { ImageOptions } from '@/lib/embed';
 import { postText, sharePlan, systemShareData, type SharePlan } from '@/lib/share';
 import { track } from '@/lib/track';
 import { EmbedBuilder, ImageActions, type ShareExtrasProps } from './ShareExtras';
@@ -157,10 +158,13 @@ export function IncludeImage({
 export function EmbedToggle({
   origin,
   extras,
+  image,
   defaultOn = false,
 }: {
   origin: string;
   extras: ShareExtrasProps;
+  /** What "Show" and "Market" chose, which the code follows. */
+  image: ImageOptions;
   /** Switched on from the start: for a test, since a person switches it on. */
   defaultOn?: boolean;
 }) {
@@ -178,7 +182,7 @@ export function EmbedToggle({
       </Switch>
       {on && (
         <div className="mt-2">
-          <EmbedBuilder origin={origin} embedPath={extras.embedPath} markets={extras.markets} title={extras.title} />
+          <EmbedBuilder origin={origin} embedPath={extras.embedPath} title={extras.title} image={image} />
         </div>
       )}
     </div>

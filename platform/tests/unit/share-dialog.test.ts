@@ -31,7 +31,7 @@ const at = (html: string, part: string) => {
 };
 
 describe('the share dialog (#383)', () => {
-  it('F-383-AC1: the parts come in order: post text, buttons, the link, "Include image", the embed', () => {
+  it('F-383-AC1: the parts come in order: post text, buttons, the link, "Include image", "Show", the embed', () => {
     const html = body();
     const parts = [
       'Post text',
@@ -39,6 +39,7 @@ describe('the share dialog (#383)', () => {
       'Bluesky',
       'Copy the link',
       'Include image',
+      'Show',
       'Embed in a page',
     ];
     const places = parts.map((p) => at(html, p));
@@ -103,10 +104,51 @@ describe('the share dialog (#383)', () => {
     expect(html).toContain('Download PNG');
   });
 
+  it('F-383-AC6: "Show" and "Market" sit between the image and the embed switch, whatever the embed is doing', () => {
+    const two = {
+      ...extras,
+      markets: [
+        { date: '2030-01-01', label: 'by 1 Jan 2030' },
+        { date: '2031-01-01', label: 'by 1 Jan 2031' },
+      ],
+    };
+    // The embed is off: its code isn't there, and the choices are.
+    const html = body({ extras: two });
+    expect(html).not.toContain('&lt;iframe');
+    for (const part of ['Show', 'Market', 'Price over time', 'Price by due date', 'The number', 'Soonest open']) {
+      expect(at(html, part), part).toBeGreaterThan(at(html, 'Include image'));
+      expect(at(html, part), part).toBeLessThan(at(html, 'Embed in a page'));
+    }
+    // One market has nothing to choose between: no "Market".
+    expect(body()).not.toContain('Market');
+    // Show and Market: two choices, for the picture as much as for the embed.
+    expect(html.match(/<select/g)).toHaveLength(2);
+  });
+
+  it('F-383-AC6: the picture, its copy and the embed follow the choices, and the default picture is unchanged', () => {
+    const html = body({ shown: { view: 'number', market: '2030-01-01' }, embedOn: true });
+    // The picture asked for, one preview, and the download is of that same picture.
+    const src = '/problems/100/image?view=number&amp;market=2030-01-01';
+    expect(html).toContain(`<img src="${src}"`);
+    expect(html).toContain(`href="${src}" download="qedmarket-P100.png"`);
+    expect(html.match(/<img /g)).toHaveLength(1);
+    // The embed's code is of the same view and market; the number has no axes.
+    // (Escaped once for the page and once more as the attribute's own text.)
+    expect(html).toContain('/embed/problems/100?view=number&amp;amp;market=2030-01-01');
+    expect(html).not.toContain('Axes');
+    // The chart views keep the axes, which are the embed's alone.
+    const chart = body({ shown: { view: 'timeline', market: null }, embedOn: true });
+    expect(chart).toContain('<img src="/problems/100/image?view=timeline"');
+    expect(chart).toContain('Axes');
+    // As first shown, the picture is the problem's own, with no query.
+    expect(body()).toMatch(/<img src="\/problems\/100\/image"/);
+  });
+
   it('F-383-AC4: ranking and institution pages give a link and a text only: no image, no embed', () => {
     const html = body({ extras: undefined });
     expect(html).toContain('Copy the link');
     expect(html).not.toContain('Include image');
+    expect(html).not.toContain('Show');
     expect(html).not.toContain('Embed in a page');
     // Their button, as they render it: only the trigger shows until it is opened.
     const dialog = renderToStaticMarkup(

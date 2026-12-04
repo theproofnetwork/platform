@@ -4,7 +4,8 @@ import { Share } from 'lucide-react';
 import { useState } from 'react';
 import { Button, CopyField, Dialog, DialogContent, DialogTitle, DialogTrigger, cn } from './ui';
 import { EmbedToggle, IncludeImage, PostPreview, SystemShareButton, useSharePlan } from './ShareParts';
-import type { ShareExtrasProps } from './ShareExtras';
+import { ShareOptions, type ShareExtrasProps } from './ShareExtras';
+import { DEFAULT_IMAGE, imageQuery, type ImageOptions } from '@/lib/embed';
 import { shareHref, SOCIAL_SERVICES, type SharePlan, type ShareService } from '@/lib/share';
 import { track } from '@/lib/track';
 
@@ -91,7 +92,8 @@ export function ShareButtons({
 /**
  * What the share dialog holds, top to bottom (#383): the post text, the buttons (X, LinkedIn, Bluesky; on a phone
  * WhatsApp and the share sheet too, `plan`), the link to copy, then, for a problem (`extras`, #220), "Include
- * image", and a switch for the embed. Each shows the text that goes (the post, the link, the code) before it does.
+ * image", "Show" and "Market" (what the picture and the embed are of), and a switch for the embed. Each shows the text
+ * that goes (the post, the link, the code) before it does.
  */
 export function ShareBody({
   url,
@@ -100,6 +102,7 @@ export function ShareBody({
   extras,
   plan,
   embedOn = false,
+  shown = DEFAULT_IMAGE,
 }: {
   url: string;
   text: string;
@@ -108,9 +111,14 @@ export function ShareBody({
   plan: SharePlan;
   /** The embed switched on from the start: for a test, since a person switches it on. */
   embedOn?: boolean;
+  /** "Show" and "Market" as first chosen: for a test, since a person chooses them. */
+  shown?: ImageOptions;
 }) {
   // On at first: it is the picture a link to the problem shows anyway.
   const [image, setImage] = useState(true);
+  // "Show" and "Market": the picture is of them, and so is the embed.
+  const [options, setOptions] = useState<ImageOptions>(shown);
+  const imagePath = extras ? `${extras.imagePath}${imageQuery(options)}` : '';
   const services: ShareService[] = plan.whatsapp ? [...SOCIAL_SERVICES, 'whatsapp'] : SOCIAL_SERVICES;
   return (
     <>
@@ -121,7 +129,7 @@ export function ShareBody({
             title={title}
             text={text}
             url={url}
-            image={extras && image ? { path: extras.imagePath, fileName: extras.fileName } : null}
+            image={extras && image ? { path: imagePath, fileName: extras.fileName } : null}
           />
         )}
       </ShareButtons>
@@ -131,7 +139,7 @@ export function ShareBody({
         <>
           <div className="mt-5">
             <IncludeImage
-              imagePath={extras.imagePath}
+              imagePath={imagePath}
               fileName={extras.fileName}
               alt={extras.title}
               checked={image}
@@ -139,7 +147,10 @@ export function ShareBody({
             />
           </div>
           <div className="mt-4">
-            <EmbedToggle origin={new URL(url).origin} extras={extras} defaultOn={embedOn} />
+            <ShareOptions options={options} onChange={setOptions} markets={extras.markets} />
+          </div>
+          <div className="mt-4">
+            <EmbedToggle origin={new URL(url).origin} extras={extras} image={options} defaultOn={embedOn} />
           </div>
         </>
       )}

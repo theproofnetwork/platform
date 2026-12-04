@@ -10,6 +10,7 @@ import {
   EMBED_VIEW_LABELS,
   type EmbedOptions,
   type EmbedView,
+  type ImageOptions,
 } from '@/lib/embed';
 import { track } from '@/lib/track';
 import { Button, Checkbox, CopyField, NativeSelect } from './ui';
@@ -97,52 +98,77 @@ export function ImageActions({
 }
 
 /**
- * The embed: what to show, and the `<iframe>` to copy. The view, the market and the axes change the code as they are
- * chosen. There is no live preview of it (#383): the dialog has one picture, the image's. The page it frames is
- * read-only and takes no sign-in (`/embed`).
+ * "Show" and "Market" (#383): what the problem's picture and its embed are about, chosen once above both. The view is
+ * the chart (price over time, price by due date) or the number alone; the market is the one the number is of. The
+ * picture changes as they do, and so does the embed's code.
  */
-export function EmbedBuilder({
-  origin,
-  embedPath,
+export function ShareOptions({
+  options,
+  onChange,
   markets,
-  title,
-}: { origin: string } & Pick<ShareExtrasProps, 'embedPath' | 'markets' | 'title'>) {
-  const [options, setOptions] = useState<EmbedOptions>(DEFAULT_EMBED);
-  const set = (patch: Partial<EmbedOptions>) => setOptions((o) => ({ ...o, ...patch }));
-  const query = embedQuery(options);
-  const src = `${origin}${embedPath}${query}`;
+}: {
+  options: ImageOptions;
+  onChange: (options: ImageOptions) => void;
+  markets: ShareExtrasProps['markets'];
+}) {
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px] text-muted">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px] text-muted">
+      <label className="inline-flex items-center gap-1.5">
+        Show
+        <NativeSelect
+          value={options.view}
+          onChange={(e) => onChange({ ...options, view: e.target.value as EmbedView })}
+        >
+          {EMBED_VIEWS.map((v) => (
+            <option key={v} value={v}>
+              {EMBED_VIEW_LABELS[v]}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      {markets.length > 1 && options.view !== 'timeline' && (
         <label className="inline-flex items-center gap-1.5">
-          Show
-          <NativeSelect value={options.view} onChange={(e) => set({ view: e.target.value as EmbedView })}>
-            {EMBED_VIEWS.map((v) => (
-              <option key={v} value={v}>
-                {EMBED_VIEW_LABELS[v]}
+          Market
+          <NativeSelect
+            value={options.market ?? ''}
+            onChange={(e) => onChange({ ...options, market: e.target.value || null })}
+          >
+            <option value="">Soonest open</option>
+            {markets.map((m) => (
+              <option key={m.date} value={m.date}>
+                {m.label}
               </option>
             ))}
           </NativeSelect>
         </label>
-        {markets.length > 1 && options.view !== 'timeline' && (
-          <label className="inline-flex items-center gap-1.5">
-            Market
-            <NativeSelect value={options.market ?? ''} onChange={(e) => set({ market: e.target.value || null })}>
-              <option value="">Soonest open</option>
-              {markets.map((m) => (
-                <option key={m.date} value={m.date}>
-                  {m.label}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-        )}
-        {options.view !== 'number' && (
-          <Checkbox checked={options.axes} onCheckedChange={(axes) => set({ axes })}>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The embed: the `<iframe>` to copy, for what `ShareOptions` chose, and the axes (the embed's alone). The code changes
+ * as they are chosen. There is no live preview of it (#383): the dialog has one picture, the image's. The page it
+ * frames is read-only and takes no sign-in (`/embed`).
+ */
+export function EmbedBuilder({
+  origin,
+  embedPath,
+  title,
+  image,
+}: { origin: string; image: ImageOptions } & Pick<ShareExtrasProps, 'embedPath' | 'title'>) {
+  const [axes, setAxes] = useState(DEFAULT_EMBED.axes);
+  const options: EmbedOptions = { ...image, axes: image.view !== 'number' && axes };
+  const src = `${origin}${embedPath}${embedQuery(options)}`;
+  return (
+    <div className="flex flex-col gap-3">
+      {image.view !== 'number' && (
+        <div className="font-sans text-[13px] text-muted">
+          <Checkbox checked={axes} onCheckedChange={setAxes}>
             Axes
           </Checkbox>
-        )}
-      </div>
+        </div>
+      )}
       <CopyField
         value={embedSnippet(options, src, title)}
         wrap
