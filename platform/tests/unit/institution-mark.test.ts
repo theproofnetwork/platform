@@ -198,6 +198,28 @@ describe('the mark in the page', () => {
   it('I-mark-21: a monogram stays grey: no hover classes, no transition', () => {
     const out = html({ name: 'ETH Zurich' });
     expect(out).not.toMatch(/group-hover|group-focus-within|grayscale|transition/);
+    // The same with `colorful`: a monogram is one look.
+    expect(html({ name: 'ETH Zurich', colorful: true })).toBe(out);
+  });
+
+  it('I-mark-22: on the institution’s own page the logo is always in colour: no filter, no dimming, no hover classes', () => {
+    const out = html({
+      name: 'ETH Zurich',
+      size: MARK_SIZE.heading,
+      logos: new Set(['ETH Zurich']),
+      colorful: true,
+    });
+    const img = out.match(/<img[^>]*>/)![0];
+    expect(img).toContain('src="/institutions/ETH%20Zurich/logo"');
+    expect(img).toContain('width="28"');
+    expect(img).not.toMatch(/grayscale|opacity|group-|transition/);
+    // Still decoration, in a fixed box.
+    expect(out).toContain('aria-hidden="true"');
+    expect(out).toContain('width:28px;height:28px');
+    // Without it, rows, the comparison and the ranking keep the grey one.
+    expect(html({ name: 'ETH Zurich', size: MARK_SIZE.heading, logos: new Set(['ETH Zurich']) })).toContain(
+      'grayscale',
+    );
   });
 });
 

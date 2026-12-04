@@ -9,8 +9,9 @@ export const MARK_SIZE = { row: 16, heading: 28 } as const;
  * (the row, the heading or the column head that holds the mark) gives it its colours back. CSS only, with a short
  * transition that `prefers-reduced-motion` turns off; the box is fixed, so nothing moves. A monogram stays grey.
  */
+const IMAGE_BOX = 'size-full object-contain p-px';
 const IMAGE_CLASSES = [
-  'size-full object-contain p-px opacity-70 grayscale transition duration-150 motion-reduce:transition-none',
+  `${IMAGE_BOX} opacity-70 grayscale transition duration-150 motion-reduce:transition-none`,
   'group-hover:opacity-100 group-hover:grayscale-0 group-focus-within:opacity-100 group-focus-within:grayscale-0',
 ].join(' ');
 
@@ -27,17 +28,20 @@ const IMAGE_CLASSES = [
  *   and gets them back on hover (`IMAGE_CLASSES`): put `group` on the element around the mark and the name.
  *
  * `logos` is the set of names that have a logo (`institutionLogoNames()`); leave it out to show monograms only. The name
- * stays a link of its own, next to the mark.
+ * stays a link of its own, next to the mark. `colorful` is for the institution's own page, where its logo is always in
+ * colour: no filter, no hover, no `group` needed. A monogram is the same either way.
  */
 export function InstitutionMark({
   name,
   size = MARK_SIZE.row,
   logos,
+  colorful = false,
   className,
 }: {
   name: string;
   size?: number;
   logos?: ReadonlySet<string>;
+  colorful?: boolean;
   className?: string;
 }) {
   const mark = markFor(name, logos);
@@ -63,7 +67,7 @@ export function InstitutionMark({
           height={size}
           loading="lazy"
           decoding="async"
-          className={IMAGE_CLASSES}
+          className={colorful ? IMAGE_BOX : IMAGE_CLASSES}
         />
       ) : (
         mark.text

@@ -653,6 +653,12 @@ describe('the pages that show it', () => {
     expect(own).toContain('mailto:');
     expect(own).toContain('subject=Icon%20of%20Example%20University%20(example.edu)');
 
+    // Grey until hovered in the list and the comparison; always in colour on the institution's own page.
+    const imgOf = (html: string) => html.match(/<img[^>]*>/)![0];
+    expect(imgOf(board)).toContain('grayscale');
+    expect(imgOf(compare)).toContain('grayscale');
+    expect(imgOf(own)).not.toMatch(/grayscale|opacity|group-/);
+
     const plain = await streamed(
       (await InstitutionPage({ params: Promise.resolve({ name: 'Plain College' }) })) as ReactElement,
     );
