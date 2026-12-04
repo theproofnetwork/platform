@@ -26,6 +26,7 @@ export const API_ERROR_CODES = [
   'slug_taken',
   'invalid_size',
   'insufficient_balance',
+  'market_gift_unavailable',
   'insufficient_shares',
   'slippage_exceeded',
   'invalid_market',
@@ -81,6 +82,13 @@ export const API_ERROR_CODES = [
   // invites (issue #276)
   'account_exists',
   'invite_used',
+  // handles (issue #360)
+  'handle_taken',
+  'handle_cooldown',
+  'handle_changed',
+  // deleting an account (issue #360)
+  'address_used',
+  'deletion_unavailable',
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
@@ -125,6 +133,7 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   challenge_solved: 422,
   verifier_deprecated: 422,
   market_exists: 409,
+  market_gift_unavailable: 409,
   idempotency_conflict: 422,
   invalid_due_date: 400,
   slug_taken: 409,

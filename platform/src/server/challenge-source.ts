@@ -51,6 +51,8 @@ export async function challengeStatement(
   const url = blobUrl(git, moduleName, { start: excerpt.startLine, end: excerpt.endLine });
   // The repository's lines as its snapshot counted them (#78), else the module file's, as before.
   const totalLines = challenge.sourceLines ?? lineCount(source);
+  // The two are different numbers under one link, so the page says which it shows (#385).
+  const linesOf = challenge.sourceLines === null ? 'module' : 'repository';
   const copiedAt = challenge.createdAt.toISOString();
   // The file explorer of the saved copy opens it there (#148); GitHub's is only the original.
   const filePath = modulePath(moduleName);
@@ -60,6 +62,7 @@ export async function challengeStatement(
     module: moduleName,
     commit,
     totalLines,
+    linesOf,
     copiedAt,
     bundleSha256: challenge.bundleSha256,
     filePath,

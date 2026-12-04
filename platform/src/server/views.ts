@@ -14,6 +14,7 @@ import {
   gt,
   inArray,
   isNotNull,
+  isNull,
   lte,
   not,
   or,
@@ -342,6 +343,7 @@ function presentMarket(
     dueAt: m.dueAt,
     b: m.b,
     collateralMicro: m.collateralMicro,
+    gifted: m.collateralSponsorId !== null,
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
@@ -1342,6 +1344,8 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     isBot: a.isBot,
     official: a.isPlatform || a.isAdmin,
     banned: a.bannedAt !== null,
+    // A tombstone (#360): its name is "Deleted user" and its handle `deleted-…`; what it published stays.
+    deleted: a.deletedAt !== null,
     // The page shows it (#389), unless the person turned it off (#370), as the ranking does; not in the API's `Profile`.
     institution: a.showInstitution ? a.institution : null,
     commentCount: counts.comments,
@@ -1381,7 +1385,8 @@ export async function searchTraders(q: string, limit: number, database: Executor
       banned: sql<boolean>`${accounts.bannedAt} is not null`,
     })
     .from(accounts)
-    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false)))
+    // Not a deleted account (#360): a tombstone is not someone to find, and no one is left to receive from it.
+    .where(and(or(handleMatch, nameMatch), eq(accounts.isHouse, false), isNull(accounts.deletedAt)))
     .orderBy(sql`(${accounts.handle} = ${q.toLowerCase()}) desc`, sql`(${handleMatch}) desc`, asc(accounts.handle))
     .limit(limit);
   return rows;
@@ -1728,8 +1733,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
  * What resolved markets paid the account (issue #121), the latest resolved
  * first: per market, each position it held when the market resolved (the
  * engine zeroes positions then, so they are summed from its orders, as on a
- * profile) with its payout, one unit per winning share, and for the market's
- * creator the collateral that came back (what the market maker had left).
+ * profile) with its payout, and collateral returned to whoever funded it.
  * `paidMicro` is the sum of the account's `settlement` ledger entries in the
  * market, so the payouts and the collateral returned add up to it exactly.
  */
@@ -1739,14 +1743,16 @@ export async function accountSettlements(
   database: Db = getDb(),
 ) {
   // Driven from the account's own orders and markets, not from every resolved market on the site
-  // (M1ngXU's review of #150): the markets it held shares in, plus those it created.
+  // (M1ngXU's review of #150): the markets it held shares in or funded.
   const mine = sql`(
     select o.market_id from ${orders} o where o.account_id = ${accountId}
     group by o.market_id, o.outcome_id
     having sum(o.shares_micro) > (select coalesce(sum(r.redeemed_micro), 0) from ${orders} r
       where r.account_id = ${accountId} and r.market_id = o.market_id)
     union
-    select m.id from ${markets} m where m.created_by = ${accountId})`;
+    select m.id from ${markets} m where m.created_by = ${accountId} and m.collateral_sponsor_id is null
+    union
+    select m.id from ${markets} m where m.collateral_sponsor_id = ${accountId})`;
   const rows = await database
     .select({
       market: markets,
@@ -1806,7 +1812,7 @@ export async function accountSettlements(
       });
       const paidMicro = BigInt(paid);
       const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
-      const creator = market.createdBy === accountId;
+      const funded = (market.collateralSponsorId ?? market.createdBy) === accountId;
       return {
         marketId: market.id,
         marketSlug: market.slug,
@@ -1818,7 +1824,7 @@ export async function accountSettlements(
         resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
         resolvedAt: createdAt,
         positions: held,
-        collateral: creator ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        collateral: funded ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
         paidMicro,
       };
     },
@@ -2103,9 +2109,9 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
  *
  * An account's institution is shown (#262) unless the person turned `showInstitution` off (#370; there is no
  * threshold any more, #343's): then the row has `institution: null` and `institutionHidden: true`, and it isn't on
- * its institution's board. `institution` ranks only that institution's accounts, among
- * themselves; given several, the accounts from any of them, among themselves. The viewer's own row comes too when the
- * viewer is from one.
+ * its institution's board. Their numbers still count in the institution's totals (`rankedInstitutions`).
+ * `institution` ranks only that institution's accounts, among themselves; given several, the accounts from any of
+ * them, among themselves. The viewer's own row comes too when the viewer is from one.
  */
 export async function ranking(
   q: {
@@ -2163,7 +2169,7 @@ export async function ranking(
         (a.institution is not null and not a.show_institution) as institution_hidden,
         a.balance_micro as balance, ${listed} as listed
       from ${accounts} a
-      where not a.is_house and not a.is_platform and not a.is_admin and (${listed} or ${isViewer})
+      where not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null and (${listed} or ${isViewer})
     ),
     funded as (
       select account_id, sum(delta_micro) as funded from ${ledgerEntries}
@@ -2285,7 +2291,7 @@ export async function ranking(
  * `saleValueMicro`, summed, for many accounts at once. Positions in markets awaiting a verdict count nothing, as in
  * `accountNetWorth`.
  */
-async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
+export async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
   const out = new Map<string, bigint>();
   if (accountIds.length === 0) return out;
   const held = await database
@@ -2317,14 +2323,18 @@ async function openPositionValues(accountIds: string[], database: Db): Promise<M
 
 /**
  * The institutions with a board on the ranking (#239, #262, #370): every institution an account shows, with how many
- * show it, the most first, then by name. One only hidden accounts are from has none.
+ * accounts are from it, the most first, then by name. `traders` counts all of them, those who hide their institution
+ * too, as every total does: hiding takes the person off the listing, not out of the institution. One only hidden
+ * accounts are from has no board and is not listed: its name would give away what they hid.
  */
 export async function rankedInstitutions(database: Db = getDb()): Promise<{ name: string; traders: number }[]> {
   const result = await database.execute<{ name: string; traders: number }>(sql`
     select a.institution as name, count(*)::int as traders from ${accounts} a
-    where not a.is_house and not a.is_platform and not a.is_admin and a.institution is not null and a.show_institution
+    where not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null
+      and a.institution is not null
       and a.institution <> ${TEAM_INSTITUTION}
     group by a.institution
+    having bool_or(a.show_institution)
     order by traders desc, name asc`);
   return result.rows.map((r) => ({ name: r.name, traders: Number(r.traders) }));
 }

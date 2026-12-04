@@ -6,7 +6,9 @@ import { money, signedPctShort } from '@/lib/format';
 import { viewerFromHeaders } from '@/server/auth';
 import type { Account } from '@/db/schema';
 import { accountNetWorth } from '@/server/views';
+import { marketGiftAvailable } from '@/server/engine';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
+import { createPath } from '@/lib/paths';
 import { currentRelease } from '@/server/version';
 import { Logo } from './Logo';
 import { ReleaseLink } from './ReleaseLink';
@@ -41,10 +43,13 @@ export function Navbar() {
 async function ViewerNavbar() {
   const viewer = await viewerFromHeaders(await headers());
   const links = navLinks(viewer !== null);
+  const giftAvailable = viewer !== null && (await marketGiftAvailable(viewer.account));
+  const highlightedHref = giftAvailable ? createPath : undefined;
   return (
     <>
       <NavTabs
         links={links}
+        highlightedHref={highlightedHref}
         className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
       />
       <div className="flex items-center gap-3 sm:gap-5">
@@ -74,7 +79,12 @@ async function ViewerNavbar() {
           </PopoverTrigger>
           <PopoverContent align="end" className="w-48 p-1.5 font-sans text-[15px]">
             <PopoverClose asChild>
-              <NavTabs links={links} className="flex flex-col" itemClassName="px-2.5 py-2 hover:bg-highlight" />
+              <NavTabs
+                links={links}
+                highlightedHref={highlightedHref}
+                className="flex flex-col"
+                itemClassName="px-2.5 py-2 hover:bg-highlight"
+              />
             </PopoverClose>
           </PopoverContent>
         </Popover>

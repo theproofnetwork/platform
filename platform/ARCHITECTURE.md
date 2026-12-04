@@ -48,8 +48,23 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **Every institution is shown, and each person can hide theirs** (#370, replacing #343's "only once more than 5 are
   from it", at the users' request): `showInstitution`, on by default (the migration turned it on for every account,
   as the old opt-in value had been unused since #262), off on the account page. Hidden, the ranking shows the handle
-  with the institution redacted ("Hidden by its owner"), and the account isn't on its institution's board. With one
-  person from an institution, showing it says who that is: the switch is the protection.
+  with the institution redacted (the hover says "This person hides their institution"), and the account isn't on its
+  institution's board. A person who hides **still counts** in every institution total (the `traders` of the institutions
+  list): hiding is theirs, it must not shrink an institution's numbers. An institution only hidden
+  accounts are from has no board and isn't listed, as its name would give away what they hid. There is no minimum
+  number of accounts (considered in #370, and dropped): with one person from an institution, showing it says who that
+  is, and the switch is the protection.
+- **An institution has a page, a comparison and a rank** (#362: `/institutions`, `/institutions/<name>`,
+  `/institutions/compare?a=&b=`, and `GET /institutions`, `GET /institutions/{name}`). Which institutions exist is
+  `rankedInstitutions()`, the ranking's rule (#370), and every page and API call asks it. One it leaves out is a 404, the
+  same as an unknown name, so a page never confirms an institution that isn't shown. The numbers add up every account
+  the ranking counts, those who hide their institution too: they are left out of the list of traders, not of the
+  totals. The gain of an account is its net worth minus what it was given (`profitMicro`), an institution's total is their
+  sum, and its average is the total over its traders; orders compare the exact fractions, so rounding never decides one.
+  The default order is the total gain; the average per trader is the order that a big institution does not win by size alone. Amounts are published to two
+  significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
+  has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
+  queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every
@@ -73,6 +88,44 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   search and link previews leave it out. The reason is on the row and the action is logged as `comment.removed` under
   the admin, since `events` never carries a payload. Authors can't remove their own comments yet (not asked for); it
   would be the same mechanism with another check.
+- **Site-wide numbers come from one function, kept a minute per isolate** (#372): `siteStats(period)`
+  (`server/site-stats.ts`) counts accounts (people and agents apart; not the house, the platform or admins, as the
+  ranking), the institutions shown (it asks `rankedInstitutions`, so the rule of #343 and #370 stays in one place),
+  volume, trades, active traders, markets, proofs and comments, for the last 24 hours, 7 days, 30 days or all time, and
+  serves `GET /api/v1/stats` (public, no credential read, `Cache-Control: public, max-age=60`) and the bar at the top
+  of every page. The cache is a `Map` in the isolate's memory: a Worker request may land on any isolate, so this holds
+  each one to one count per period a minute, which is what a bar on every page view needs, and costs no binding or
+  table. The numbers are not worth a shared store, and a minute's difference between two visitors does no harm.
+  Volume is `abs(cost_micro)` of the fills, the figure markets and the ranking already use (invariant 2: bigint, sent
+  as strings); no money is moved or derived anew. No count belongs to a person (#78). Fills in a period are found by
+  `orders_created_idx`, comments and markets by their `created_at` indexes; accounts and submissions have none and need
+  none (tables of thousands of rows). The bar's rules are `lib/stat-highlights.ts`: a floor per number and period in
+  one table, the shortest period that reaches it, ordered by how many times over the floor, three at a time, nothing
+  at all when no number reaches one. It reads the database, so it streams in behind `<Suspense>` with no placeholder
+  (#289): no room is held for a bar that may not come, and it takes one line when it does. Closing it sets a cookie
+  that the server reads, so a closed bar never flashes back; the cookie says when and which facts were closed
+  (`lib/stats-banner.ts`, a pure `shouldShowBanner`): never again within 7 days, then only when a fact reaches its floor
+  that was not among the closed ones, and always after 30 days, when the browser forgets it. The bar's facts link to
+  `/stats`, a public page with every number for every period, and the footer links to it too, so the numbers stay
+  reachable once the bar is closed; a browser that closed it finds "Show it again" there (`ReopenStatsBar`), which
+  removes the cookie, whatever the week and the facts say. **People on the site now** (`server/live-visitors.ts`) is the one number that
+  is not counted here: it is read from Umami's `/api/websites/{id}/active` with a read-only token (the secret
+  `UMAMI_API_TOKEN`), kept half a minute per isolate beside the counts rather than inside them, given 1.5 seconds,
+  and `null` when anything is missing or fails (the answer of `GET /stats` then carries `liveVisitors: null`, and
+  the bar and the page say nothing). It never brings a closed bar back, because it is true only this moment.
+- **A market lists its holders, with exact shares and a rounded profit** (#217, `GET /markets/{id}/holders`,
+  `server/holders.ts`). Every account's exact positions are public already (#47, #262), so the list adds nothing that
+  isn't: it shows them from the market's side, for everyone, with no opt-out and not only after resolution. The tape
+  stays anonymous: no fills, no times. Once resolved, each account's profit in the market (winning shares paid minus
+  what its orders cost, the ranking's `realised` per market) is shown to two significant figures like there, because a
+  profile never gives a cost basis and an exact profit next to exact shares would. For an LMSR that profit is the
+  account's contribution to the winning outcome's price, `b·(ln p′ − ln p)`, so the profits of all accounts add up to
+  what the market maker lost, `b·ln(2·p_final)` less the rounding of each order's cost (exactly: the collateral less
+  what the creator got back). A resolved market lists every account that traded in it, also one that sold out, because
+  the engine zeroes `positions` at resolution and that profit is part of the sum. The problem page shows it as the
+  Holders tab beside Discussion and Activity, in two columns, the holders of YES and of NO, the biggest position first
+  in each (an account with both sides is in both); once resolved, those who sold out before it are listed under the
+  columns with what they made.
 - **A toolbar over the text boxes** (#226, `MarkdownEditor`, `lib/markdown-wrap.ts`): buttons for bold, italic, code,
   link, quote, lists and TeX, each a toggle that works on the textarea's selection; the Edit/Preview toggle sits on the
   same row. Display math inserts `$$` on lines of its own, because `$$x$$` on one line is drawn inline (remark-math and
@@ -220,6 +273,13 @@ fetched from Google Fonts once per isolate: the site's own faces are the reader'
 sans), which can't be bundled; Gelasio is metric-compatible with Georgia. Without them the renderer's built-in sans
 draws the image.
 
+The rankings have previews too (#361): `/ranking/image` (the top five by the order and the one board in the address),
+`/institutions/image` and `/institutions/<name>/image`, each with the date, since a ranking is only true on a day. Each
+state has one address (`lib/ranking-share.ts`: a default is left out, anything else is dropped, two boards are everyone's,
+a search for a trader is not followed), so a query can't make a new copy; a board or an institution the ranking doesn't
+show is a 404 before the cache is asked. Their share buttons are the plain `ShareDialog`: the link keeps the page's whole
+address, the text names the order and the boards and never a trader searched for.
+
 A preview fetched by a service showing a link (X, Slack, WhatsApp, … by User-Agent: `lib/link-preview.ts`
 `unfurler`) is sent to Umami from the server as a `link_unfurled` event (`target` the service, `page` which preview),
 since no browser of ours is there to send it. It is the only server-side Umami event, sent after the response.
@@ -253,6 +313,12 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - a house account
   - the conservation invariant from acceptodds
   - one transaction per trade
+  - **Market gifts (#381).** Each trader without a prior market starts with one free creation. Operators can add
+    more by increasing `accounts.free_market_creations`. When funded, `house:treasury` posts the standard collateral
+    and gets the unused balance back at resolution or its collateral back on a void. Opening a gift market decrements
+    the account's credits in the same transaction as the ledger transfer. Pending checks spend a credit only when they
+    open. The browser requests gift-only opening when it shows the discount, so a credit used elsewhere during a check
+    cannot turn into a charge. An operator must fund the treasury from existing tokens to make gifts available.
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one

@@ -17,7 +17,7 @@ describe('the header bar (issue #77)', () => {
   it('F-366: About is in the top bar for everyone, signed in or not; the footer keeps it and links the source', async () => {
     expect(navLinks(false).some((l) => l.label === 'About' && l.href === '/about')).toBe(true);
     const { FOOTER_LINKS } = await import('@/components/Footer');
-    expect(FOOTER_LINKS.map((l) => l.label)).toEqual(['About', 'Terms', 'Privacy', 'API', 'GitHub']);
+    expect(FOOTER_LINKS.map((l) => l.label)).toEqual(['About', 'Terms', 'Privacy', 'API', 'Site numbers', 'GitHub']);
     expect(FOOTER_LINKS.find((l) => l.label === 'GitHub')?.href).toBe('https://github.com/theproofnetwork/platform');
   });
 });

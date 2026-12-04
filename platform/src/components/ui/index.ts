@@ -36,6 +36,7 @@ export { NativeSelect, SortSelect } from './NativeSelect';
 export { SearchInput } from './SearchInput';
 export { SegmentedControl } from './SegmentedControl';
 export { Select, type SelectOption } from './Select';
+export { Switch } from './Switch';
 export { Table, TableBody, TableCaption, Td, Th } from './Table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
 export { BoxHeading, Caption, EmptyState, Fine, SectionHeading } from './Text';
