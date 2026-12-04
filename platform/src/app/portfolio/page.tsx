@@ -13,6 +13,7 @@ import { BlockSkeleton, TableSkeleton } from '@/components/Skeleton';
 import { sendableMicro } from '@/server/transfers';
 import { TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { MySubmissions, type MySubmission } from '@/components/MySubmissions';
+import { OpenOrders } from '@/components/OpenOrders';
 import { toWire } from '@/server/api/http';
 import {
   accountOrders,
@@ -205,6 +206,11 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
           <PositionsTable positions={positions} showProblem />
         )}
       </section>
+
+      {/* Limit orders waiting on a book (#219): shown only once the viewer has one. */}
+      <div className="mt-10 empty:hidden">
+        <OpenOrders naming="problem" hideWhenEmpty />
+      </div>
 
       {/* What the viewer submitted, to follow a proof while it waits for a verdict (#78). */}
       {submissions.length > 0 && (

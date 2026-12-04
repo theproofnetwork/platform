@@ -71,6 +71,8 @@ import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
+import { OpenOrders } from '@/components/OpenOrders';
+import { hasBook } from '@/lib/orders-ui';
 import { plainTitle } from '@/lib/title-math';
 
 export interface Initial {
@@ -517,6 +519,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                     path: `/problems/${problem.number}/image`,
                     fileName: `qedmarket-${shortId(problem.number)}`,
                   }}
+                />
+              )}
+              {/* The viewer's own limit orders on this problem's markets with a book (#219). */}
+              {viewer.signedIn && markets.some(hasBook) && (
+                <OpenOrders
+                  marketIds={markets.filter(hasBook).map((m) => m.id)}
+                  version={version}
+                  onChanged={onFilled}
+                  naming={several ? 'market' : null}
+                  framed
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
