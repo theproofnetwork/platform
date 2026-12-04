@@ -341,15 +341,22 @@
     {
       "idx": 48,
       "version": "7",
-      "when": 1796403873968,
-      "tag": "0048_pending_market_collateral",
+      "when": 1796403698901,
+      "tag": "0048_comment_votes",
       "breakpoints": true
     },
     {
       "idx": 49,
       "version": "7",
-      "when": 1796403962199,
-      "tag": "0049_redeem_pairs",
+      "when": 1796406199030,
+      "tag": "0049_pending_market_collateral",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796406593384,
+      "tag": "0050_redeem_pairs",
       "breakpoints": true
     }
   ]

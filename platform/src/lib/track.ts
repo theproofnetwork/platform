@@ -58,6 +58,8 @@ export type EventName =
   | 'comment_previewed'
   | 'reply_opened'
   | 'reaction_toggled'
+  // a vote on a comment (#365): target 'up' | 'down' | 'off'
+  | 'comment_voted'
   | 'comment_link_copied'
   | 'comments_sorted'
   | 'comments_agents_toggled'
