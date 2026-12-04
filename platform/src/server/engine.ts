@@ -16,6 +16,7 @@ import {
 import { cost, costToTrade, prices } from '@/lib/lmsr';
 import { MAX_MARKET_COLLATERAL_MICRO } from '@/lib/market-depth';
 import { costToMicro, microToFloat, unitsToMicro } from '@/lib/money';
+import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
 import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import * as events from './events';
@@ -40,6 +41,10 @@ import { requireCurrent } from './verifier-deprecation';
  *     maker (specs/platform.md), the default or what they chose (issue #386),
  *     or the treasury pays the default for a creator's free creation (#381);
  *   - every trade moves its cost between the trader and the maker;
+ *   - a YES and a NO share held together are redeemed for 1 credit a pair, in the
+ *     order that made the pair (issue #218): the maker pays it and its shares fall
+ *     by (1, 1), and `C(q − (1, 1)) = C(q) − 1`, so its balance falls by exactly
+ *     what it paid and the price does not move;
  *   - at resolution the maker pays 1 credit per winning share, which is at
  *     most `C(q)`, and what is left goes back to whoever funded the market;
  *   - when an admin voids a market (`voidMarket`), every order is reversed:
@@ -78,7 +83,17 @@ export interface Quote {
   costMicro: bigint;
   priceBefore: number;
   priceAfter: number;
+  /**
+   * The YES and NO pairs the order closes (issue #218), in micro-shares of each outcome: all the pairs the account
+   * holds once it is filled. A quote knows them only for a given account.
+   */
+  redeemedPairsMicro: bigint;
+  /** What the pairs pay: exactly 1 credit each, with no fee. Paid in the order's transaction, on top of its cost. */
+  redeemPayoutMicro: bigint;
 }
+
+/** A trade as priced by the cost function alone, before what the account holds is known. */
+type Priced = Omit<Quote, 'redeemedPairsMicro' | 'redeemPayoutMicro'>;
 
 export interface Fill extends Quote {
   orderId: string;
@@ -138,13 +153,29 @@ function requireTradingAccount(account: schema.Account | undefined, accountId: s
   return account;
 }
 
-function requireBalance(account: schema.Account, costMicro: bigint): void {
-  if (account.balanceMicro < costMicro) {
+/**
+ * The account can pay `costMicro`, with what the same order redeems (issue #218) paying it back: buying the side
+ * opposite to one's holding is the sale of that holding, which needs no cash.
+ */
+function requireBalance(account: schema.Account, costMicro: bigint, redeemMicro = 0n): void {
+  if (account.balanceMicro + redeemMicro < costMicro) {
     throw new EngineError('insufficient_balance', 'not enough money', {
       costMicro: costMicro.toString(),
       balanceMicro: account.balanceMicro.toString(),
+      ...(redeemMicro > 0n ? { redeemMicro: redeemMicro.toString() } : {}),
     });
   }
+}
+
+/** What an account holds of the market's YES and NO, from its position rows: nothing for a row it never had. */
+function heldOf(board: Board, rows: { outcomeId: string; sharesMicro: bigint }[]): Held {
+  const of = (ordinal: number) => rows.find((r) => r.outcomeId === board.rows[ordinal].id)?.sharesMicro ?? 0n;
+  return { yes: of(0), no: of(1) };
+}
+
+/** Which side an outcome row is: the engine's two outcomes are YES then NO, in ordinal order (`readBoard`). */
+function sideOf(board: Board, index: number): Side {
+  return board.rows[index].label as Side;
 }
 
 // ---------------------------------------------------------------------------
@@ -429,7 +460,7 @@ async function insertMarket(
 
 const MAX_TRADE_MICRO = BigInt(Number.MAX_SAFE_INTEGER);
 
-function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: string): Quote {
+function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: string): Priced {
   if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
   // The LMSR runs on numbers: a size past 2^53 can't be priced exactly (issue #48).
   if (sharesMicro > MAX_TRADE_MICRO || sharesMicro < -MAX_TRADE_MICRO) {
@@ -482,14 +513,26 @@ export async function quote(
   const board = await readBoard(database, market);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
-  if (accountId && sharesMicro < 0n) {
-    const [held] = await database
-      .select({ sharesMicro: positions.sharesMicro })
+  let pairsMicro = 0n;
+  if (accountId) {
+    const rows = await database
+      .select({ outcomeId: positions.outcomeId, sharesMicro: positions.sharesMicro })
       .from(positions)
-      .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)));
-    requireHeld(held?.sharesMicro ?? 0n, sharesMicro);
+      .where(
+        and(
+          eq(positions.accountId, accountId),
+          inArray(
+            positions.outcomeId,
+            board.rows.map((r) => r.id),
+          ),
+        ),
+      );
+    const held = heldOf(board, rows);
+    const side = sideOf(board, index);
+    requireHeld(held[side], sharesMicro);
+    pairsMicro = redeemedBy(held, side, sharesMicro);
   }
-  return priced;
+  return { ...priced, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
 }
 
 /** No naked shorts: an unbacked short takes proceeds now and owes later. */
@@ -620,15 +663,22 @@ async function runTrade(
         maxCostMicro: maxCostMicro.toString(),
       });
     }
-    requireBalance(account, priced.costMicro);
-
-    const [held] = await tx
+    // Both of the account's rows in this market, in id order: the redeem below reads and lowers both (issue #218).
+    const outcomeIds = board.rows.map((r) => r.id);
+    const heldRows = await tx
       .select()
       .from(positions)
-      .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, outcomeId)))
+      .where(and(eq(positions.accountId, accountId), inArray(positions.outcomeId, outcomeIds)))
+      .orderBy(asc(positions.outcomeId))
       .for('update');
+    const held = heldOf(board, heldRows);
+    const side = sideOf(board, index);
     // No naked shorts: that is how a balance goes negative and a maker becomes unable to pay.
-    requireHeld(held?.sharesMicro ?? 0n, sharesMicro);
+    requireHeld(held[side], sharesMicro);
+    // The pairs the account holds once this is filled are redeemed, at 1 each, in this transaction (issue #218).
+    const pairsMicro = redeemedBy(held, side, sharesMicro);
+    const payoutMicro = redeemPays(pairsMicro);
+    requireBalance(account, priced.costMicro, payoutMicro);
 
     await tx
       .update(outcomes)
@@ -643,6 +693,7 @@ async function runTrade(
         outcomeId,
         sharesMicro,
         costMicro: priced.costMicro,
+        redeemedMicro: pairsMicro,
         priceBefore: priced.priceBefore,
         priceAfter: priced.priceAfter,
         idempotencyKey,
@@ -664,7 +715,7 @@ async function runTrade(
       .where(eq(markets.id, marketId));
     await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
 
-    const balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
+    let balanceAfterMicro = await credit(tx, accountId, -priced.costMicro, 'trade', { orderId: order.id, marketId });
     await credit(tx, market.makerAccountId, priced.costMicro, 'trade', { orderId: order.id, marketId });
 
     const [position] = await tx
@@ -675,13 +726,34 @@ async function runTrade(
         set: { sharesMicro: sql`${positions.sharesMicro} + ${sharesMicro}` },
       })
       .returning();
+    let positionAfterMicro = position.sharesMicro;
+
+    if (pairsMicro > 0n) {
+      // The redeem (issue #218): the pairs leave the account's two rows and the market's two counts, and the maker pays
+      // 1 each. Its balance falls by what its cost function does, `C(q − (1, 1)) = C(q) − 1` for each pair, so it still
+      // holds `C(q)` plus the same dust, and the price (a function of the difference of the two counts) does not move.
+      const lowered = await tx
+        .update(positions)
+        .set({ sharesMicro: sql`${positions.sharesMicro} - ${pairsMicro}` })
+        .where(and(eq(positions.accountId, accountId), inArray(positions.outcomeId, outcomeIds)))
+        .returning();
+      positionAfterMicro = lowered.find((p) => p.outcomeId === outcomeId)!.sharesMicro;
+      await tx
+        .update(outcomes)
+        .set({ sharesMicro: sql`${outcomes.sharesMicro} - ${pairsMicro}` })
+        .where(inArray(outcomes.id, outcomeIds));
+      balanceAfterMicro = await credit(tx, accountId, payoutMicro, 'redeem', { orderId: order.id, marketId });
+      await credit(tx, market.makerAccountId, -payoutMicro, 'redeem', { orderId: order.id, marketId });
+    }
 
     return {
       ...priced,
+      redeemedPairsMicro: pairsMicro,
+      redeemPayoutMicro: payoutMicro,
       orderId: order.id,
       accountId,
       balanceAfterMicro,
-      positionAfterMicro: position.sharesMicro,
+      positionAfterMicro,
       createdAt: order.createdAt,
       replayed: false,
     };
@@ -713,6 +785,8 @@ export async function findFillByIdempotencyKey(
     costMicro: order.costMicro,
     priceBefore: order.priceBefore,
     priceAfter: order.priceAfter,
+    redeemedPairsMicro: order.redeemedMicro,
+    redeemPayoutMicro: redeemPays(order.redeemedMicro),
     orderId: order.id,
     accountId,
     balanceAfterMicro: account?.balanceMicro ?? 0n,
@@ -971,8 +1045,8 @@ export async function treasuryAccount(database: Executor = getDb()): Promise<sch
 /**
  * What a void moves, account by account. A void reverses every order of the
  * market (M1ngXU's review of #132): each account's stake is what it paid in
- * net, the cost of its buys minus the proceeds of its sells, and for the
- * funder also the collateral.
+ * net, the cost of its buys minus the proceeds of its sells and minus what its
+ * redeems paid it (issue #218), and for the funder also the collateral.
  *
  *  - a positive stake is paid back in full (`refunds`; the creator's is in
  *    `creatorMicro`);
@@ -994,7 +1068,9 @@ export interface VoidPlan {
 }
 
 async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Promise<VoidPlan> {
-  const net = sql<string>`sum(${orders.costMicro})`;
+  // A redeem paid the account out of the pool already, so it is not paid back again: the pool holds the collateral
+  // and each account's net, redeems included.
+  const net = sql<string>`sum(${orders.costMicro} - ${orders.redeemedMicro})`;
   const nets = await ex
     .select({ accountId: orders.accountId, netMicro: net })
     .from(orders)

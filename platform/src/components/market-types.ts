@@ -129,6 +129,9 @@ export interface QuoteJson {
   costMicro: string;
   priceBefore: number;
   priceAfter: number;
+  /** The YES and NO pairs the order closes, and what they pay (#218); `"0"` for a quote asked without credentials. */
+  redeemedPairsMicro?: string;
+  redeemPayoutMicro?: string;
 }
 
 export interface FillJson {

@@ -691,6 +691,9 @@ async function seedFollows(open: SeededMarket[], dev: Account, traders: Account[
   for (const market of [...live.slice(0, 2), ...closing.slice(0, 1)]) {
     await trade(dev.id, market.id, market.yesId, unitsToMicro(10), unitsToMicro(1000), null, db, 'web');
   }
+  // Four NO against the first market's 10 YES (#218): four pairs are redeemed in the order, at 1 each, so the dev
+  // trader's position is 6 YES and the ledger has a `redeem` pair. No random draws.
+  await trade(dev.id, live[0].id, live[0].noId, unitsToMicro(4), unitsToMicro(1000), null, db, 'web');
   const followed = [...live.slice(2, 4), ...closing.slice(1, 2)];
   for (const market of followed) await follow(dev.id, market.problemId, db);
   let count = followed.length;

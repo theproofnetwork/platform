@@ -54,15 +54,16 @@ are locked before account rows, accounts in id order (`engine.ts`, `ledger.ts`).
 
 ## How each operation moves money
 
-| Operation         | Ledger reason | What moves                                                                                                                        |
-| ----------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| New account       | `grant`       | The grant is made (a source).                                                                                                     |
-| Open a market     | `collateral`  | The funder pays the collateral `K` (stored on the market) into the new pool.                                                      |
-| Buy or sell       | `trade`       | The cost moves between trader and pool; a sell is a negative cost. No position goes below 0.                                      |
-| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                               |
-| Void (admin)      | `refund`      | Each account gets back what its orders cost net; one that gained pays back as far as it holds; the treasury pays what is missing. |
-| Send money        | `transfer`    | Sender to recipient. Paused today (#285).                                                                                         |
-| Ban, pause, block | none          | Nothing moves. A ban leaves balance and positions as they are, and the account still receives payouts, refunds and transfers.     |
+| Operation         | Ledger reason | What moves                                                                                                                    |
+| ----------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| New account       | `grant`       | The grant is made (a source).                                                                                                 |
+| Open a market     | `collateral`  | The funder pays the collateral `K` (stored on the market) into the new pool.                                                  |
+| Buy or sell       | `trade`       | The cost moves between trader and pool; a sell is a negative cost. No position goes below 0.                                  |
+| Close a pair      | `redeem`      | In the order that left a YES and a NO share together: the pool pays the account 1 for each pair, at no fee.                   |
+| Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                           |
+| Void (admin)      | `refund`      | Each account gets back its net cost less its redeems; one that gained pays back as far as it can; the treasury pays the rest. |
+| Send money        | `transfer`    | Sender to recipient. Paused today (#285).                                                                                     |
+| Ban, pause, block | none          | Nothing moves. A ban leaves balance and positions as they are, and the account still receives payouts, refunds and transfers. |
 
 ## What must hold
 
@@ -78,6 +79,13 @@ are locked before account rows, accounts in id order (`engine.ts`, `ledger.ts`).
    gains, and a YES and a NO share together cost at least the 1 they pay. A creator who trades alone in their own
    market ends with exactly what they began with.
 7. The same operations on a fresh database give the same balances.
+8. A redeem moves 1 micro-unit from the pool to the account for each micro-pair, and takes the pair out of both of the
+   account's positions and out of both of the market's share counts. Nothing is rounded, the price does not move, and
+   the pool still holds `C(q)` plus the same dust (`C(q − (1, 1)) = C(q) − 1`). After an order no account holds a YES and
+   a NO of one market together. Each order's `redeemed_micro` is what its `redeem` ledger rows paid.
+9. Buying the side opposite to one held and redeeming leaves the account with the cash that selling the shares held
+   would (to within the micro-unit, which goes to the market). A redeem never touches resting orders, a reserve or a
+   fee, none of which exist yet.
 
 ## Not yet
 
@@ -85,8 +93,6 @@ Named here so that the rule has a place for them (#363):
 
 - **Resting orders (#219):** a store for money held for open orders. The rule then reads: balances + resting orders +
   pools = sources - sinks.
-- **Pair redeem (#218):** a `redeem` ledger reason. A YES and a NO share become 1 credit, the pool and the share counts
-  fall by the pair, the price does not move.
 - A daily bonus (#223), a source. Fees and a funded treasury (#195). Crowdfunded collateral (#196). Account deletion
   (#360). Deposits (a source) and withdrawals (a sink) once the chain service exists.
 

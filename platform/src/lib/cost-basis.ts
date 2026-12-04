@@ -38,3 +38,28 @@ export function costBasis(fills: readonly Fill[]): { sharesMicro: bigint; basisM
   }
   return { sharesMicro: shares, basisMicro: shares === 0n ? 0n : basis };
 }
+
+/** A fill as the account's own orders give it, with the pairs it closed (issue #218). */
+export interface OrderFill extends Fill {
+  outcomeId: string;
+  marketId: string;
+  /** The YES and NO pairs the order closed, in micro-shares of each outcome. */
+  redeemedMicro: bigint;
+}
+
+/**
+ * The account's fills in order, each followed by the pairs it closed (issue #218): redeeming `r` pairs takes `r` shares
+ * out of both outcomes of the market, so it is replayed as a sale of `r` of each, with nothing received for the
+ * share (the pair's credit is not a price for either). The shares kept carry their average price, as after a sale.
+ * `outcomesOf` gives the outcome ids of a market.
+ */
+export function withRedeems(
+  fills: readonly OrderFill[],
+  outcomesOf: (marketId: string) => readonly string[],
+): (Fill & { outcomeId: string })[] {
+  return fills.flatMap((f) =>
+    f.redeemedMicro > 0n
+      ? [f, ...outcomesOf(f.marketId).map((outcomeId) => ({ outcomeId, sharesMicro: -f.redeemedMicro, costMicro: 0n }))]
+      : [f],
+  );
+}

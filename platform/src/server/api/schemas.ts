@@ -974,6 +974,14 @@ export const Quote = z
     }),
     priceBefore: OutcomePriceBefore,
     priceAfter: OutcomePriceAfter,
+    redeemedPairsMicro: Micro.meta({
+      description:
+        'Added 2026-12-04. The YES and NO pairs this order closes, in micro-shares of each outcome: all the pairs you would hold once it is filled, so buying the side opposite to one you hold closes as many pairs as it buys, up to your holding. `"0"` when none, and in a quote asked for without credentials. A pair is closed in the order itself, so `positionAfterMicro` is already without it and a position is never shown as a YES and a NO together.',
+    }),
+    redeemPayoutMicro: Micro.meta({
+      description:
+        'Added 2026-12-04. What the closed pairs pay you, paid in the same order on top of `costMicro`: exactly 1 `$𝕚` a pair (1 micro-unit per micro-pair), with no fee and no effect on the price. The same cash as selling the shares you held would pay, to within a micro-unit.',
+    }),
   })
   .meta({ id: 'Quote' });
 
@@ -1915,6 +1923,10 @@ export const Orders = z
         outcome: OutcomeLabel,
         sharesMicro: Micro.meta({ description: 'Signed: negative is a sell.' }),
         costMicro: Micro.meta({ description: 'Signed: a buy’s cost is positive, a sell’s proceeds negative.' }),
+        redeemedPairsMicro: Micro.meta({
+          description:
+            'Added 2026-12-04. The YES and NO pairs this order closed (the fill’s field of the same name); they paid the same number of micro-units on top of `costMicro`.',
+        }),
         priceBefore: OutcomePriceBefore,
         priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,

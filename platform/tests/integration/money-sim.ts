@@ -37,6 +37,8 @@ export type Op =
   | { kind: 'buy'; who: number; market: number; side: Side; shares: number }
   /** Sells part of the `pick`-th position held (or, when none is, one micro-share it does not hold). */
   | { kind: 'sell'; pick: number; percent: number }
+  /** Buys the other side of the `pick`-th position held, `percent` of its size: a redeem, whole or part of it (#218). */
+  | { kind: 'close'; pick: number; percent: number }
   | { kind: 'resolve'; market: number; verdict: Side }
   | { kind: 'void'; market: number; accept: boolean }
   | { kind: 'transfer'; from: number; to: number; amount: number }
@@ -66,6 +68,14 @@ export const opArb: fc.Arbitrary<Op> = fc.oneof(
       kind: fc.constant('sell' as const),
       pick: fc.nat(),
       percent: fc.integer({ min: 1, max: 120 }),
+    }),
+  },
+  {
+    weight: 5,
+    arbitrary: fc.record({
+      kind: fc.constant('close' as const),
+      pick: fc.nat(),
+      percent: fc.integer({ min: 1, max: 150 }),
     }),
   },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant('resolve' as const), market, verdict: side }) },
@@ -103,6 +113,24 @@ export const VOID_SHORTFALL: Op[] = [
 export const opsArb = fc
   .tuple(fc.array(buyArb, { minLength: 3, maxLength: 6 }), fc.array(opArb, { minLength: 4, maxLength: 24 }))
   .map(([warmUp, ops]): Op[] => [...warmUp, ...ops]);
+
+/**
+ * Pairs are redeemed (issue #218). t0 holds YES in the first market and buys NO: part of its YES, then all of it and
+ * more. t1 and t3 buy YES and NO in the second market and are paid for the pairs. The first market is then voided,
+ * the second resolved: an account that redeemed gets back what it paid net, and is paid for what it still holds.
+ */
+export const REDEEM_PAIRS: Op[] = [
+  { kind: 'buy', who: 0, market: 0, side: 'yes', shares: 80_000_000 },
+  { kind: 'buy', who: 2, market: 0, side: 'no', shares: 30_000_000 },
+  { kind: 'buy', who: 0, market: 0, side: 'no', shares: 30_000_000 },
+  { kind: 'buy', who: 0, market: 0, side: 'no', shares: 70_000_000 },
+  { kind: 'buy', who: 1, market: 1, side: 'yes', shares: 50_000_000 },
+  { kind: 'buy', who: 1, market: 1, side: 'no', shares: 20_000_000 },
+  { kind: 'buy', who: 3, market: 1, side: 'yes', shares: 140_000_000 },
+  { kind: 'buy', who: 3, market: 1, side: 'no', shares: 140_000_000 },
+  { kind: 'void', market: 0, accept: true },
+  { kind: 'resolve', market: 1, verdict: 'no' },
+];
 
 /**
  * Two markets end, one YES and one NO, with holders of both outcomes: every winning share pays 1, the losing ones
@@ -166,6 +194,8 @@ export class Sim {
   /** What each trader sent in transfers, all of it within the last 24 hours. */
   readonly sent: bigint[] = [];
   readonly banned = new Set<number>();
+  /** The pairs each trader redeemed in each market, by `<market>|<trader>`, from the model of each trade. */
+  private readonly redeemed = new Map<string, bigint>();
   /** Everything that entered: the sum of the grants. The balances must always add up to it. */
   granted = 0n;
   readonly log: string[] = [];
@@ -269,6 +299,14 @@ export class Sim {
     expect(BigInt(ledger.total)).toBe(this.granted);
     // Nobody but the treasury owes anything.
     const snap = await this.snapshot();
+    // Nobody holds a YES and a NO of one market together (#218): the pair was redeemed by the order that made it.
+    for (const m of this.markets) {
+      for (let i = 0; i < this.traders.length; i += 1) {
+        const yes = snap.values.get(`pos:t${i}:${m.name}.yes`) ?? 0n;
+        const no = snap.values.get(`pos:t${i}:${m.name}.no`) ?? 0n;
+        expect(minOf(yes, no), `t${i} holds a pair in ${m.name}`).toBe(0n);
+      }
+    }
     for (const [key, value] of snap.values) {
       if (key.startsWith('bal:') && key !== 'bal:treasury') expect(value, key).toBeGreaterThanOrEqual(0n);
       if (key.startsWith('pos:') || key.startsWith('sh:')) expect(value, key).toBeGreaterThanOrEqual(0n);
@@ -288,6 +326,7 @@ export class Sim {
     switch (op.kind) {
       case 'buy':
       case 'sell':
+      case 'close':
         return this.stepTrade(op, check);
       case 'resolve':
         return this.stepResolve(op, check);
@@ -316,17 +355,20 @@ export class Sim {
     }
   }
 
-  private async stepTrade(op: Extract<Op, { kind: 'buy' | 'sell' }>, check: boolean): Promise<string> {
+  private async stepTrade(op: Extract<Op, { kind: 'buy' | 'sell' | 'close' }>, check: boolean): Promise<string> {
     const before = await this.snapshot();
     let i: number;
     let m: SimMarket;
     let side: Side;
+    /** The position the size of a sell or a close is a share of. */
+    let pickedKey: string | null = null;
     if (op.kind === 'buy') {
       i = op.who % this.traders.length;
       m = this.marketAt(op.market);
       side = op.side;
     } else {
-      // A sell is of something held, when anything is: that is where the sells that go through are.
+      // A sell is of something held, when anything is: that is where the sells that go through are. A close buys the
+      // other side of it.
       const held = [...before.values]
         .filter(([key, value]) => key.startsWith('pos:') && value > 0n)
         .map(([key]) => key);
@@ -334,11 +376,23 @@ export class Sim {
       const [, holder, outcome] = (held.length > 0 ? held[op.pick % held.length] : 'pos:t0:m0.yes').split(':');
       i = Number(holder.slice(1));
       m = this.markets.find((x) => outcome.startsWith(`${x.name}.`))!;
-      side = outcome.endsWith('.yes') ? 'yes' : 'no';
+      const picked: Side = outcome.endsWith('.yes') ? 'yes' : 'no';
+      pickedKey = `pos:t${i}:${m.name}.${picked}`;
+      side = op.kind === 'sell' ? picked : otherSide(picked);
     }
     const trader = this.traders[i];
-    const held = before.values.get(`pos:t${i}:${m.name}.${side}`) ?? 0n;
-    const shares = op.kind === 'buy' ? BigInt(op.shares) : -max1(held, op.percent);
+    const posKey = (s: Side) => `pos:t${i}:${m.name}.${s}`;
+    const held = before.values.get(posKey(side)) ?? 0n;
+    const heldOther = before.values.get(posKey(otherSide(side))) ?? 0n;
+    const shares =
+      op.kind === 'buy'
+        ? BigInt(op.shares)
+        : op.kind === 'sell'
+          ? -max1(held, op.percent)
+          : max1(before.values.get(pickedKey!) ?? 0n, op.percent);
+    // The model of a redeem (issue #218), written here and not read from the engine: after the order the account's
+    // pairs, at 1 each, if it can be filled at all.
+    const pairs = held + shares < 0n ? 0n : minOf(held + shares, heldOther);
     const result = await this.attempt(() =>
       trade(trader.id, m.id, side === 'yes' ? m.yes : m.no, shares, MAX, null, db),
     );
@@ -353,8 +407,9 @@ export class Sim {
         else expect(['invalid_size', 'insufficient_balance', 'insufficient_shares'], label).toContain(result.code);
         if (result.code === 'insufficient_shares') expect(held + shares, label).toBeLessThan(0n);
         if (result.code === 'insufficient_balance') {
+          // What the pairs it would close pay counts towards the cost.
           const details = (result.error as { details?: { costMicro?: string } }).details;
-          expect(BigInt(details?.costMicro ?? '0'), label).toBeGreaterThan(before.values.get(`bal:t${i}`)!);
+          expect(BigInt(details?.costMicro ?? '0'), label).toBeGreaterThan(before.values.get(`bal:t${i}`)! + pairs);
         }
       }
       return `${label} -> ${result.code}`;
@@ -366,19 +421,29 @@ export class Sim {
       // No naked short: a sell is of what is held.
       expect(held + shares, label).toBeGreaterThanOrEqual(0n);
       expect(fill.costMicro === 0n, label).toBe(false);
-      // The trade moves its cost, whole, between the trader and the maker, and the shares to the trader.
+      // The trade moves its cost, whole, between the trader and the maker, and the shares to the trader. The pairs it
+      // leaves the account holding are redeemed: the maker pays 1 for each, and both outcomes lose it in the account's
+      // positions and in the market's shares.
       const expected: Changes = {};
-      add(expected, `bal:t${i}`, -fill.costMicro);
-      add(expected, `bal:maker:${m.name}`, fill.costMicro);
-      add(expected, `pos:t${i}:${m.name}.${side}`, shares);
-      add(expected, `sh:${m.name}.${side}`, shares);
+      add(expected, `bal:t${i}`, -fill.costMicro + pairs);
+      add(expected, `bal:maker:${m.name}`, fill.costMicro - pairs);
+      add(expected, posKey(side), shares - pairs);
+      add(expected, `sh:${m.name}.${side}`, shares - pairs);
+      add(expected, posKey(otherSide(side)), -pairs);
+      add(expected, `sh:${m.name}.${otherSide(side)}`, -pairs);
       expect(changes(before, after), label).toEqual(expected);
       expect(fill.balanceAfterMicro, label).toBe(after.values.get(`bal:t${i}`));
-      // A buy is paid and a sell pays, and the price moves with the trade.
+      expect(fill.positionAfterMicro, label).toBe(after.values.get(posKey(side)) ?? 0n);
+      expect(fill.redeemedPairsMicro, label).toBe(pairs);
+      expect(fill.redeemPayoutMicro, label).toBe(pairs);
+      // Nobody is left holding a pair, but one that held it before this rule.
+      expect(minOf(after.values.get(posKey('yes')) ?? 0n, after.values.get(posKey('no')) ?? 0n), label).toBe(0n);
+      // A buy is paid and a sell pays, and the price moves with the trade (and not with the redeem).
       expect(fill.costMicro > 0n, label).toBe(shares > 0n);
       expect(fill.priceAfter > fill.priceBefore, label).toBe(shares > 0n);
     }
-    return `${label} -> ${fill.costMicro}`;
+    if (pairs > 0n) this.redeemed.set(`${m.name}|t${i}`, (this.redeemed.get(`${m.name}|t${i}`) ?? 0n) + pairs);
+    return `${label} -> ${fill.costMicro}${pairs > 0n ? ` redeemed ${pairs}` : ''}`;
   }
 
   private async stepResolve(op: Extract<Op, { kind: 'resolve' }>, check: boolean): Promise<string> {
@@ -425,6 +490,11 @@ export class Sim {
     for (const o of await db.select().from(orders).where(eq(orders.marketId, m.id))) {
       const name = this.nameOf(o.accountId);
       stakes.set(name, (stakes.get(name) ?? 0n) + o.costMicro);
+    }
+    // What its redeems paid it is already out of the pool and in its balance: not paid back again (#218).
+    for (const [key, pairs] of this.redeemed) {
+      const [market, name] = key.split('|');
+      if (market === m.name) stakes.set(name, (stakes.get(name) ?? 0n) - pairs);
     }
     stakes.set(`t${m.creator}`, (stakes.get(`t${m.creator}`) ?? 0n) + m.collateralMicro);
     const expected: Changes = {};
@@ -545,6 +615,9 @@ export class Sim {
     return `${label} -> ${m.collateralMicro}`;
   }
 }
+
+const minOf = (a: bigint, b: bigint): bigint => (a < b ? a : b);
+const otherSide = (s: Side): Side => (s === 'yes' ? 'no' : 'yes');
 
 /** A sell of `percent` of `held`, in micro-shares, and at least one. */
 function max1(held: bigint, percent: number): bigint {

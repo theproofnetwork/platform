@@ -52,7 +52,7 @@ import { sourceUrl, type Verdict } from '@/lib/locators';
 import { challengeSourcePath, sourceApiPath, submissionSourcePath, type SourceOf } from '@/lib/source-view';
 import { marketLabel, marketQuestion, problemQuestion, type MarketKind } from '@/lib/market-kinds';
 import { costToTrade, prices } from '@/lib/lmsr';
-import { costBasis } from '@/lib/cost-basis';
+import { costBasis, withRedeems } from '@/lib/cost-basis';
 import { costToMicro, microToFloat } from '@/lib/money';
 import { isCursorTime } from '@/lib/cursor-time';
 import { marketPath, problemPath, problemSharePath, submissionPath, tradePath, userPath } from '@/lib/paths';
@@ -1402,7 +1402,7 @@ export function presentAccount(a: typeof accounts.$inferSelect) {
  * selling it all now would pay (`saleValueMicro`, slippage included). The two
  * are different numbers and stay differently named (AGENTS.md invariant 6).
  * `costBasisMicro` is what the shares held cost, by the average-cost method
- * (`lib/cost-basis.ts`), replayed from the account's own orders.
+ * (`lib/cost-basis.ts`), replayed from the account's own orders and the pairs they closed (#218).
  */
 export async function accountPositions(accountId: string, database: Db = getDb()) {
   const held = await database
@@ -1421,28 +1421,22 @@ export async function accountPositions(accountId: string, database: Db = getDb()
     .where(and(eq(positions.accountId, accountId), gt(positions.sharesMicro, 0n)))
     .orderBy(desc(markets.createdAt));
   if (held.length === 0) return [];
-  const fills = await database
-    .select({ outcomeId: orders.outcomeId, sharesMicro: orders.sharesMicro, costMicro: orders.costMicro })
+  // Every order in these markets, not only those on a held outcome: a pair closed by an order on the other
+  // outcome took shares from this one too (#218).
+  const marketIds = held.map((h) => h.market.id);
+  const orderRows = await database
+    .select({
+      outcomeId: orders.outcomeId,
+      marketId: orders.marketId,
+      sharesMicro: orders.sharesMicro,
+      costMicro: orders.costMicro,
+      redeemedMicro: orders.redeemedMicro,
+    })
     .from(orders)
-    .where(
-      and(
-        eq(orders.accountId, accountId),
-        inArray(
-          orders.outcomeId,
-          held.map((h) => h.outcome.id),
-        ),
-      ),
-    )
+    .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, marketIds)))
     .orderBy(asc(orders.createdAt), asc(orders.id));
-  const boards = await database
-    .select()
-    .from(outcomes)
-    .where(
-      inArray(
-        outcomes.marketId,
-        held.map((h) => h.market.id),
-      ),
-    );
+  const boards = await database.select().from(outcomes).where(inArray(outcomes.marketId, marketIds));
+  const fills = withRedeems(orderRows, (id) => boards.filter((o) => o.marketId === id).map((o) => o.id));
   return held.map(({ position, outcome, market, problemNumber, problemSlug, problemTitle }) => {
     const board = boards.filter((o) => o.marketId === market.id).sort((a, b) => a.ordinal - b.ordinal);
     const q = board.map((o) => microToFloat(o.sharesMicro));
@@ -1588,7 +1582,11 @@ export async function profilePositions(
     })),
   );
 
-  const shares = sql<string>`sum(${orders.sharesMicro})`;
+  // What the account held when the market resolved: what its orders bought, less the pairs they closed (#218), which
+  // took shares from both outcomes.
+  const closed = sql<string>`(select coalesce(sum(r.redeemed_micro), 0) from ${orders} r
+    where r.account_id = ${accountId} and r.market_id = ${markets.id})`;
+  const shares = sql<string>`sum(${orders.sharesMicro}) - ${closed}`;
   const rows = await database
     .select({
       market: markets,
@@ -1724,6 +1722,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       outcome: label,
       sharesMicro: order.sharesMicro,
       costMicro: order.costMicro,
+      redeemedPairsMicro: order.redeemedMicro,
       priceBefore: order.priceBefore,
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
@@ -1748,7 +1747,9 @@ export async function accountSettlements(
   // (M1ngXU's review of #150): the markets it held shares in or funded.
   const mine = sql`(
     select o.market_id from ${orders} o where o.account_id = ${accountId}
-    group by o.market_id, o.outcome_id having sum(o.shares_micro) > 0
+    group by o.market_id, o.outcome_id
+    having sum(o.shares_micro) > (select coalesce(sum(r.redeemed_micro), 0) from ${orders} r
+      where r.account_id = ${accountId} and r.market_id = o.market_id)
     union
     select m.id from ${markets} m where m.created_by = ${accountId} and m.collateral_sponsor_id is null
     union
@@ -1775,19 +1776,22 @@ export async function accountSettlements(
     .orderBy(desc(markets.resolvedAt), desc(markets.id))
     .limit(q.limit + 1);
   const ids = rows.map((r) => r.market.id);
-  const fills = ids.length
+  const orderRows = ids.length
     ? await database
         .select({
           marketId: orders.marketId,
           outcomeId: orders.outcomeId,
           sharesMicro: orders.sharesMicro,
           costMicro: orders.costMicro,
+          redeemedMicro: orders.redeemedMicro,
         })
         .from(orders)
         .where(and(eq(orders.accountId, accountId), inArray(orders.marketId, ids)))
         .orderBy(asc(orders.createdAt), asc(orders.id))
     : [];
   const labels = ids.length ? await database.select().from(outcomes).where(inArray(outcomes.marketId, ids)) : [];
+  // What it held at the end: its orders less the pairs they closed (#218).
+  const fills = withRedeems(orderRows, (id) => labels.filter((o) => o.marketId === id).map((o) => o.id));
   return page(
     rows.map((r) => ({ ...r, createdAt: r.market.resolvedAt!, id: r.market.id })),
     q.limit,

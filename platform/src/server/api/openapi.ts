@@ -547,7 +547,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Quote a hypothetical trade',
       description:
-        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be.',
+        'Prices the whole size, slippage included. Writes nothing. Advisory: an order is re-priced under the market lock, so pass the quoted cost as `maxCostMicro`. With credentials, a sell of more shares than you hold is refused, as the order would be, and `redeemedPairsMicro` and `redeemPayoutMicro` say what the order would close (below).',
       request: { params: idParam, ...body(S.TradeRequest) },
       ok: { status: 200, schema: S.Quote, description: 'The quote.' },
       errors: {
@@ -563,7 +563,8 @@ export function buildRegistry(): OpenAPIRegistry {
       path: '/markets/{id}/orders',
       tags: ['trading'],
       summary: 'Place an order',
-      description: 'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused.',
+      description:
+        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone: the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
       scope: 'trade',
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
