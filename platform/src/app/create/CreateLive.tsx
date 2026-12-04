@@ -152,7 +152,7 @@ function Cost({
       <KeyValue label="Your collateral cost">
         {giftAvailable ? (
           <span className="flex items-center gap-2">
-            <s className="text-muted">{money(collateralMicro)}</s>
+            <s className="text-muted decoration-down">{money(collateralMicro)}</s>
             <b className="text-down">Free</b>
           </span>
         ) : (

@@ -41,7 +41,9 @@ export function NavTabs({
             {l.label}
             {l.href === highlightedHref && (
               <>
-                <span aria-hidden="true" className="ml-1.5 size-1.5 rounded-full bg-down" />
+                <span aria-hidden="true" className="ml-1.5 font-semibold text-down">
+                  %
+                </span>
                 <span className="sr-only"> (free market available)</span>
               </>
             )}
