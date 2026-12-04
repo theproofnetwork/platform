@@ -7,7 +7,6 @@ import {
   cumulative,
   cumulativeBar,
   depthRows,
-  groupRows,
   levelRangeLabel,
   mirrorDepth,
   nearest,
@@ -20,10 +19,8 @@ import { pct, shares } from '@/lib/format';
 import { listen, say, ticketOutcome } from '@/lib/ticket-link';
 import { MakerState } from './MakerState';
 
-/** Levels shown on each side of the price until more are asked for. */
+/** Levels shown on each side of the price. */
 const NEAR = 5;
-/** The whole book is summed in bands this wide, in percentage points, so that it is about ten rows a side. */
-const BAND = 10;
 
 /**
  * The order book of a market with a book (issue #219), read from `GET /markets/{id}/book` and read again with the
@@ -101,17 +98,11 @@ export function BookDepthView({
   /** A click on a row's price: the side of the order that meets it, and the level in the shown outcome's price. */
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
-  const [whole, setWhole] = useState(false);
-  const { asks, bids, more, spread } = useMemo(() => {
+  const { asks, bids, spread } = useMemo(() => {
     const all = view ? depthRows(outcome === 'yes' ? view.depth : mirrorDepth(view.depth)) : { asks: [], bids: [] };
-    const drawn = whole ? groupRows(all, BAND) : nearest(all, NEAR);
-    return {
-      asks: cumulative(drawn.asks),
-      bids: cumulative(drawn.bids),
-      more: all.asks.length > NEAR || all.bids.length > NEAR,
-      spread: spreadPct(all),
-    };
-  }, [view, outcome, whole]);
+    const drawn = nearest(all, NEAR);
+    return { asks: cumulative(drawn.asks), bids: cumulative(drawn.bids), spread: spreadPct(all) };
+  }, [view, outcome]);
   const max = [...asks, ...bids].reduce((m, r) => (r.totalMicro > m ? r.totalMicro : m), 0n);
   const last = price === undefined ? null : outcome === 'yes' ? price : 1 - price;
 
@@ -173,22 +164,27 @@ export function BookDepthView({
           )}
         </div>
       )}
-      {view && (
-        <p className="mt-1 px-2 text-[11px] text-faint">
-          Lighter part of a bar: the market maker. A dot: your own order.
-        </p>
-      )}
-      {view && more && (
-        <button
-          type="button"
-          aria-pressed={whole}
-          onClick={() => setWhole((v) => !v)}
-          className="mt-0.5 px-2 py-1 text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:min-h-9"
-        >
-          {whole ? 'Show less' : 'Show more'}
-        </button>
-      )}
+      {view && <Legend />}
     </section>
+  );
+}
+
+/** The colours of a bar’s parts, one place for the bar and the legend. Dropping a part is deleting its line here. */
+const PART = {
+  maker: { label: 'Market maker', swatch: 'bg-ink opacity-20' },
+  yours: { label: 'You', swatch: 'bg-accent' },
+} as const;
+
+function Legend() {
+  return (
+    <p className="mt-1.5 flex flex-wrap gap-x-4 px-2 text-xs text-muted">
+      {Object.values(PART).map((p) => (
+        <span key={p.label} className="inline-flex items-center gap-1.5">
+          <span aria-hidden className={cn('size-2.5', p.swatch)} />
+          {p.label}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -211,6 +207,8 @@ function Row({
   const label = levelRangeLabel(row.from, row.to);
   const tip = `Market maker ${shares(maker, 1)} · Others ${shares(row.othersMicro, 1)} · Yours ${shares(row.yoursMicro, 1)}`;
   const color = tone === 'ask' ? 'text-down' : 'text-up';
+  // A part of the bar as a share of the bar.
+  const of = (part: number) => (bar.width > 0 ? (part / bar.width) * 100 : 0);
   const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
@@ -218,11 +216,9 @@ function Row({
     <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2">
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
         <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
-          <span
-            className={cn('h-full opacity-[0.12]', tint)}
-            style={{ width: `${bar.width > 0 ? (bar.maker / bar.width) * 100 : 0}%` }}
-          />
+          <span className={cn('h-full', PART.maker.swatch)} style={{ width: `${of(bar.maker)}%` }} />
           <span className={cn('h-full flex-1 opacity-30', tint)} />
+          <span className={cn('h-full', PART.yours.swatch)} style={{ width: `${of(bar.yours)}%` }} />
         </span>
       </span>
       <span role="cell" className="relative flex items-center gap-1">
@@ -238,7 +234,6 @@ function Row({
         ) : (
           <span className={color}>{label}</span>
         )}
-        {row.yoursMicro > 0n && <span aria-label="your order" className="size-1.5 rounded-full bg-ink" />}
       </span>
       <span role="cell" className="relative text-right" aria-label={tip}>
         {shares(maker + row.othersMicro + row.yoursMicro, 1)}

@@ -252,8 +252,8 @@ describe('the order book view', () => {
     const [a, b] = cumulative(rows);
     expect([a.totalMicro, b.totalMicro]).toEqual([6n, 10n]);
     expect([a.makerMicro, b.makerMicro]).toEqual([4n, 4n]);
-    expect(cumulativeBar(b, 10n)).toEqual({ width: 100, maker: 40 });
-    expect(cumulativeBar(a, 0n)).toEqual({ width: 0, maker: 0 });
+    expect(cumulativeBar(b, 10n)).toEqual({ width: 100, maker: 40, yours: 0 });
+    expect(cumulativeBar(a, 0n)).toEqual({ width: 0, maker: 0, yours: 0 });
   });
 
   it('gives the spread, or nothing when a side is empty', () => {

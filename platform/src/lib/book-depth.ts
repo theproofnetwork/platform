@@ -191,25 +191,29 @@ export interface CumulativeRow {
   readonly row: DepthRow;
   /** The maker’s part of that sum. */
   readonly makerMicro: bigint;
+  /** The viewer’s own part of that sum. */
+  readonly yoursMicro: bigint;
   readonly totalMicro: bigint;
 }
 
 /** The running sums of a side listed nearest the price first. */
 export function cumulative(rows: readonly DepthRow[]): CumulativeRow[] {
   let maker = 0n;
+  let yours = 0n;
   let total = 0n;
   return rows.map((row) => {
     maker += row.makerTakenMicro + row.makerOpenMicro;
+    yours += row.yoursMicro;
     total += rowTotal(row);
-    return { row, makerMicro: maker, totalMicro: total };
+    return { row, makerMicro: maker, yoursMicro: yours, totalMicro: total };
   });
 }
 
-/** The bar of a cumulative row against the largest total drawn: its whole width and the maker’s part, in percent. */
-export function cumulativeBar(row: CumulativeRow, max: bigint): { width: number; maker: number } {
-  if (max <= 0n || row.totalMicro <= 0n) return { width: 0, maker: 0 };
+/** The bar of a cumulative row against the largest total drawn: its whole width and the maker’s and the viewer’s parts of it, in percent. */
+export function cumulativeBar(row: CumulativeRow, max: bigint): { width: number; maker: number; yours: number } {
+  if (max <= 0n || row.totalMicro <= 0n) return { width: 0, maker: 0, yours: 0 };
   const w = (micro: bigint) => Math.round((Number(micro) / Number(max)) * 1000) / 10;
-  return { width: w(row.totalMicro), maker: w(row.makerMicro) };
+  return { width: w(row.totalMicro), maker: w(row.makerMicro), yours: w(row.yoursMicro) };
 }
 
 /** The gap between the best ask and the best bid in percentage points; null when a side is empty. */
