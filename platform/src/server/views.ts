@@ -1258,6 +1258,8 @@ export async function marketOrders(
     .where(
       and(
         eq(orders.marketId, marketId),
+        // A resting order's side of a fill is a row of its own, which the tape leaves out (issue #219).
+        isNull(orders.restingOrderId),
         c
           ? sql`(${orders.createdAt}, ${orders.id}) ${sql.raw(newestFirst ? '<' : '>')} (${c.createdAt}::timestamptz, ${c.id}::uuid)`
           : undefined,
@@ -1293,7 +1295,7 @@ export async function findTrade(id: string, database: Db = getDb()) {
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
     .innerJoin(problems, eq(problems.id, markets.problemId))
-    .where(eq(orders.id, id));
+    .where(and(eq(orders.id, id), isNull(orders.restingOrderId)));
   if (!row) return null;
   const { order, market: m, problem: p } = row;
   return {
@@ -2456,7 +2458,7 @@ export async function priceHistories(
     .selectDistinctOn([orders.marketId], { marketId: orders.marketId, at: orders.createdAt, yes: yes(false) })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-    .where(inArray(orders.marketId, marketIds))
+    .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId)))
     .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id));
   // A market without fills has no rows in either, so both go out together, naming every market.
   const idList = sql.join(
@@ -2476,9 +2478,9 @@ export async function priceHistories(
         ) as rn
       from ${orders} o
       join ${outcomes} oc on oc.id = o.outcome_id
-      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) group by market_id) s
+      join (select market_id, min(created_at) as t0 from ${orders} where market_id in (${idList}) and resting_order_id is null group by market_id) s
         on s.market_id = o.market_id
-      where o.market_id in (${idList}) and o.created_at <= ${now.toISOString()}::timestamptz
+      where o.market_id in (${idList}) and o.resting_order_id is null and o.created_at <= ${now.toISOString()}::timestamptz
     ) x where rn = 1`);
   const [firsts, result] = await Promise.all([firstsRead, bucketsRead]);
   const rows = result.rows.map((r) => ({ marketId: r.market_id, at: new Date(r.at), yes: Number(r.yes) }));
@@ -2508,13 +2510,13 @@ export async function pricesAt(
       .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(false) })
       .from(orders)
       .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-      .where(inArray(orders.marketId, marketIds))
+      .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId)))
       .orderBy(orders.marketId, asc(orders.createdAt), asc(orders.id)),
     database
       .selectDistinctOn([orders.marketId], { marketId: orders.marketId, yes: yes(true) })
       .from(orders)
       .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
-      .where(and(inArray(orders.marketId, marketIds), lte(orders.createdAt, at)))
+      .where(and(inArray(orders.marketId, marketIds), isNull(orders.restingOrderId), lte(orders.createdAt, at)))
       .orderBy(orders.marketId, desc(orders.createdAt), desc(orders.id)),
   ]);
   for (const r of opened) out.set(r.marketId, r.yes);

@@ -114,3 +114,13 @@ export async function cancelAllOpen(
     .where(and(eq(restingOrders.marketId, market.id), eq(restingOrders.status, 'open')));
   return open.length;
 }
+
+/** The cash each account has held for its open buys in a market, by account: to count with its balance when a void takes back gains. */
+export async function escrowByAccount(ex: Executor, marketId: string): Promise<Map<string, bigint>> {
+  const rows = await ex
+    .select({ accountId: restingOrders.accountId, total: sql<string>`sum(${restingOrders.escrowMicro})` })
+    .from(restingOrders)
+    .where(and(eq(restingOrders.marketId, marketId), eq(restingOrders.status, 'open')))
+    .groupBy(restingOrders.accountId);
+  return new Map(rows.map((r) => [r.accountId, BigInt(r.total)]));
+}

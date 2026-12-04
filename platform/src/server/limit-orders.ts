@@ -1,12 +1,55 @@
-import { and, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { markets, restingOrders, type Market, type RestingOrder as RestingRow } from '@/db/schema';
-import { leanOf, yesTicks, type Action, type Lean, type Outcome } from '@/lib/matching';
+import { isUniqueViolation } from '@/db/errors';
+import {
+  markets,
+  orders,
+  outcomes,
+  positions,
+  restingOrders,
+  type Market,
+  type RestingOrder as RestingRow,
+} from '@/db/schema';
+import { tradeFeeMicro } from '@/lib/fee';
+import {
+  MAX_FILLS_PER_ORDER,
+  MAX_OPEN_ORDERS,
+  MIN_ORDER_MICRO,
+  SelfCrossError,
+  cashAt,
+  isValidTicks,
+  leanOf,
+  makerTotal,
+  planOrder,
+  yesTicks,
+  type Action,
+  type Lean,
+  type Outcome,
+  type Plan,
+} from '@/lib/matching';
+import { pairsIn, redeemedBy, redeemPays, type Held } from '@/lib/redeem';
 import { EngineError } from './errors';
-import { lockMarket, readBoard, type Fill, type OrderVia } from './engine-core';
+import * as events from './events';
+import {
+  heldOf,
+  lockMarket,
+  outcomeIndex,
+  readBoard,
+  requireBalance,
+  requireHeld,
+  requireTradable,
+  requireTradingAccount,
+  requireUndecided,
+  sideOf,
+  type Board,
+  type Fill,
+  type OrderVia,
+} from './engine-core';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { getMaker } from './makers';
-import { openOrdersOf } from './resting-orders';
+import { participate, takenPartAt } from './participants';
+import { lockedSharesOf, matchView, openCountOf, openOrdersOf } from './resting-orders';
+import { getTradeFeeBps } from './settings';
 
 /**
  * Limit orders on a market whose maker is a book (issue #219, `specs/market-maker.md` section 9 step 8, `MONEY.md`):
@@ -88,13 +131,604 @@ export interface PlacedLimitOrder {
 }
 
 /**
- * Places a limit order: what crosses the book is filled at once, at the resting orders' and the maker's levels,
- * and what is left rests until it is filled or cancelled.
- *
- * NOT LIVE YET: this is the contract's first push (the shapes of `lib/api` are final, the engine behind them follows).
+ * Places a limit order: what crosses the book is filled at once, at the price of each resting order and level it meets,
+ * and what is left rests until it is filled, cancelled or the market ends. Refused on a market whose maker has no levels.
  */
-export async function placeLimitOrder(_input: LimitOrderInput, _database: Db = getDb()): Promise<PlacedLimitOrder> {
-  throw new Error('limit orders are not live yet');
+export async function placeLimitOrder(input: LimitOrderInput, database: Db = getDb()): Promise<PlacedLimitOrder> {
+  try {
+    const placed = await runLimitOrder(input, database);
+    if (!placed.replayed) events.log('order.placed', { accountId: input.accountId, marketId: input.marketId });
+    return placed;
+  } catch (err) {
+    // Two retries raced past the in-transaction check: the loser returns the winner's order.
+    if (input.idempotencyKey && isUniqueViolation(err)) {
+      const [prev] = await database
+        .select()
+        .from(restingOrders)
+        .where(
+          and(eq(restingOrders.accountId, input.accountId), eq(restingOrders.idempotencyKey, input.idempotencyKey)),
+        );
+      if (prev) return replayOf(prev, input);
+    }
+    throw err;
+  }
+}
+
+function replayOf(prev: RestingRow, input: LimitOrderInput): PlacedLimitOrder {
+  const same =
+    prev.marketId === input.marketId &&
+    prev.outcome === input.outcome &&
+    prev.side === input.side &&
+    prev.sizeMicro === input.sharesMicro &&
+    prev.limitTicks === input.limitLevel;
+  if (!same) throw new EngineError('idempotency_conflict', 'this key was used for another order');
+  return { order: presentLimitOrder(prev), fill: null, replayed: true };
+}
+
+async function runLimitOrder(input: LimitOrderInput, database: Db): Promise<PlacedLimitOrder> {
+  if (input.sharesMicro < MIN_ORDER_MICRO || input.sharesMicro > MAX_TRADE_MICRO) {
+    throw new EngineError(
+      'invalid_size',
+      `a limit order is from ${MIN_ORDER_MICRO} to ${MAX_TRADE_MICRO} micro-shares`,
+      {
+        sharesMicro: input.sharesMicro.toString(),
+      },
+    );
+  }
+  if (!isValidTicks(input.limitLevel)) {
+    throw new EngineError('invalid_size', 'a limit level is a whole percent from 1 to 99');
+  }
+  return database.transaction(async (tx) => {
+    // The lock that makes concurrent orders correct, as for a trade: it serializes this market only.
+    const market = await lockMarket(tx, input.marketId);
+    if (input.idempotencyKey) {
+      const [prev] = await tx
+        .select()
+        .from(restingOrders)
+        .where(
+          and(eq(restingOrders.accountId, input.accountId), eq(restingOrders.idempotencyKey, input.idempotencyKey)),
+        );
+      if (prev) return replayOf(prev, input);
+    }
+    requireTradable(market, new Date());
+    await requireUndecided(tx, market);
+    const board = await readBoard(tx, market);
+    if (!board.maker.levels) {
+      throw new EngineError(
+        'limit_orders_unsupported',
+        `market ${market.id} has no book: its market maker takes market orders only`,
+      );
+    }
+    const result = await bookTrade(tx, {
+      accountId: input.accountId,
+      market,
+      board,
+      order: {
+        outcome: input.outcome,
+        action: input.side,
+        sizeMicro: input.sharesMicro,
+        limitTicks: input.limitLevel,
+      },
+      rest: { idempotencyKey: input.idempotencyKey },
+      maxCostMicro: null,
+      idempotencyKey: null,
+      via: input.via,
+    });
+    return { order: presentLimitOrder(result.rested!), fill: result.fill, replayed: false };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// walking the book
+// ---------------------------------------------------------------------------
+
+/** The largest order the makers can price exactly (they price in numbers): as for a trade, 2^53 − 1 micro-shares. */
+const MAX_TRADE_MICRO = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** An order against the book, in the incoming order's own terms. */
+export interface BookOrder {
+  outcome: Outcome;
+  action: Action;
+  /** Positive micro-shares. */
+  sizeMicro: bigint;
+  /** Whole ticks of `outcome`, or `null` for a market order, which takes any price. */
+  limitTicks: number | null;
+}
+
+interface Walk {
+  plan: Plan;
+  /** The ordinal of the order's outcome. */
+  index: number;
+  /** What the maker's part moves, signed as the order's trade is: positive for a buy. */
+  makerSharesMicro: bigint;
+  priceBefore: number;
+  priceAfter: number;
+  /** What the maker's part costs, signed as a trade's cost is: rounded once, in its favour. */
+  makerCostMicro: bigint;
+  /** The order's cash for what crossed, signed as `Quote.costMicro` is, without the fee. */
+  costMicro: bigint;
+  /** What its shares of its outcome change by, signed. */
+  sharesMicro: bigint;
+}
+
+/**
+ * What an order does against the open orders and the maker's levels, priced: the plan of `lib/matching.ts`, with the
+ * maker's part priced once, for all its steps together (the maker's cost depends on its position alone, and rounds
+ * once, in its favour, as a trade's does), and the resting orders' cash exact. Writes nothing.
+ */
+function walkBook(board: Board, open: readonly RestingRow[], accountId: string, order: BookOrder): Walk {
+  const { maker } = board;
+  const index = board.rows.findIndex((r) => r.label === order.outcome);
+  if (index < 0 || !maker.levels) throw new EngineError('invalid_market', 'this market has no book');
+  const direction = leanOf(order.outcome, order.action) === 'bid' ? 'up' : 'down';
+  let plan: Plan;
+  try {
+    plan = planOrder(
+      {
+        accountId,
+        outcome: order.outcome,
+        action: order.action,
+        sizeMicro: order.sizeMicro,
+        limitTicks: order.limitTicks,
+      },
+      open.map(matchView),
+      maker.levels(board.state, direction),
+    );
+  } catch (err) {
+    if (err instanceof SelfCrossError) {
+      throw new EngineError(
+        'self_cross',
+        'this order would trade with one of your own resting orders: cancel it first, or choose another price',
+        { orderId: err.orderId },
+      );
+    }
+    throw err;
+  }
+  const sign = order.action === 'buy' ? 1n : -1n;
+  const makerShares = sign * makerTotal(plan);
+  let makerCostMicro = 0n;
+  let priceBefore = maker.prices(board.state)[index];
+  let priceAfter = priceBefore;
+  if (makerShares !== 0n) {
+    const priced = maker.quote(board.state, index, makerShares);
+    makerCostMicro = priced.costMicro;
+    priceBefore = priced.priceBefore;
+    priceAfter = priced.priceAfter;
+  }
+  let costMicro = makerCostMicro;
+  for (const step of plan.steps) if (step.kind === 'order') costMicro -= step.legs.takerBalanceMicro;
+  return {
+    plan,
+    index,
+    makerSharesMicro: makerShares,
+    makerCostMicro,
+    priceBefore,
+    priceAfter,
+    costMicro,
+    sharesMicro: sign * plan.filledMicro,
+  };
+}
+
+type OrderStep = Extract<Plan['steps'][number], { kind: 'order' }>;
+
+const ordersOnly = (plan: Plan): OrderStep[] => plan.steps.filter((s): s is OrderStep => s.kind === 'order');
+
+/** What a market order must have met when it is done: all of it, within the fill cap. */
+function requireWhole(walk: Walk, order: BookOrder): void {
+  if (walk.plan.stopped === 'cap') {
+    throw new EngineError(
+      'too_many_fills',
+      `this order would meet more than ${MAX_FILLS_PER_ORDER} resting orders: place it in smaller parts`,
+      { maxFills: MAX_FILLS_PER_ORDER },
+    );
+  }
+  if (walk.plan.remainingMicro > 0n) {
+    throw new EngineError('invalid_size', 'the book has nothing more to offer that far: it ends at 99% and 1%', {
+      sharesMicro: order.sizeMicro.toString(),
+      availableMicro: walk.plan.filledMicro.toString(),
+    });
+  }
+}
+
+/** What an account holds free of one market: its position less what its open sales hold. */
+function freeOf(held: Held, locked: Held): Held {
+  return { yes: held.yes - locked.yes, no: held.no - locked.no };
+}
+
+/** Price a market order against the book: the quote of `engine.quote` for a market whose maker has levels. Writes nothing. */
+export async function bookQuote(
+  ex: Executor,
+  market: Market,
+  board: Board,
+  accountId: string | null,
+  outcomeId: string,
+  sharesMicro: bigint,
+) {
+  if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
+  const index = outcomeIndex(board, outcomeId, market.id);
+  const side = sideOf(board, index);
+  const order: BookOrder = {
+    outcome: side,
+    action: sharesMicro > 0n ? 'buy' : 'sell',
+    sizeMicro: sharesMicro > 0n ? sharesMicro : -sharesMicro,
+    limitTicks: null,
+  };
+  if (order.sizeMicro > MAX_TRADE_MICRO) {
+    throw new EngineError('invalid_size', `a trade is at most ${MAX_TRADE_MICRO} micro-shares`);
+  }
+  const open = await openOrdersOf(ex, market.id);
+  // Anyone not signed in meets every order; a signed-in account is told when it would meet its own.
+  const walk = walkBook(board, open, accountId ?? NOBODY, order);
+  requireWhole(walk, order);
+  if (walk.costMicro === 0n) {
+    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 $𝕚', {
+      sharesMicro: sharesMicro.toString(),
+    });
+  }
+  const feeMicro = tradeFeeMicro(walk.sharesMicro, walk.costMicro, await getTradeFeeBps(ex));
+  let pairsMicro = 0n;
+  if (accountId) {
+    const rows = await ex
+      .select({ outcomeId: positions.outcomeId, sharesMicro: positions.sharesMicro })
+      .from(positions)
+      .where(
+        and(
+          eq(positions.accountId, accountId),
+          inArray(
+            positions.outcomeId,
+            board.rows.map((r) => r.id),
+          ),
+        ),
+      );
+    const held = heldOf(board, rows);
+    const free = freeOf(held, lockedSharesOf(open, accountId));
+    requireHeld(free[side], sharesMicro);
+    pairsMicro = redeemedBy(free, side, sharesMicro);
+  }
+  return {
+    marketId: market.id,
+    outcomeId: board.rows[index].id,
+    outcomeLabel: board.rows[index].label,
+    sharesMicro,
+    costMicro: walk.costMicro,
+    feeMicro,
+    priceBefore: walk.priceBefore,
+    priceAfter: walk.priceAfter,
+    redeemedPairsMicro: pairsMicro,
+    redeemPayoutMicro: redeemPays(pairsMicro),
+  };
+}
+
+/** An account id no one has: a quote asked for without credentials meets every resting order. */
+const NOBODY = '00000000-0000-0000-0000-000000000000';
+
+// ---------------------------------------------------------------------------
+// filling against the book
+// ---------------------------------------------------------------------------
+
+export interface BookTradeInput {
+  accountId: string;
+  /** The market, locked by the caller (`lockMarket`), open and tradable. */
+  market: Market;
+  board: Board;
+  order: BookOrder;
+  /** A limit order: what does not cross rests, and its idempotency key is on the resting row. `null`: a market order. */
+  rest: { idempotencyKey: string | null } | null;
+  /** A market order's slippage limit, signed as `Quote.costMicro`. */
+  maxCostMicro: bigint | null;
+  /** A market order's key, on its `orders` row. */
+  idempotencyKey: string | null;
+  via: OrderVia;
+}
+
+export interface BookTradeResult {
+  /** What the order did at once, as a market order's fill; `null` when nothing crossed. */
+  fill: Fill | null;
+  /** A limit order's row: open, filled, or cancelled for the fill cap. */
+  rested: RestingRow | null;
+}
+
+const empty = (): Held => ({ yes: 0n, no: 0n });
+
+/**
+ * One order against a market with a book, in the caller's transaction: the plan of `lib/matching.ts` carried out, with
+ * every account it touches paid and every share moved, the pairs closed at 1 each (`MONEY.md`).
+ *
+ * **Lock order.** The caller holds the market's lock. Here: every account the order meets, with the order's own and
+ * the maker's, in id order in one statement (`lockAccounts`); then those accounts' positions in this market, ordered by
+ * account and outcome. The resting orders that are met are read under the market's lock, so they cannot change before
+ * the accounts are locked.
+ *
+ * The incoming order pays the fee on the cash of what it fills; a resting order never pays one. Each resting order
+ * filled gets a row of `orders` of its own (with `resting_order_id`), which the tape leaves out.
+ */
+export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<BookTradeResult> {
+  const { market, board, accountId, order, rest } = input;
+  if (order.sizeMicro <= 0n || order.sizeMicro > MAX_TRADE_MICRO) {
+    throw new EngineError('invalid_size', `an order is from 1 to ${MAX_TRADE_MICRO} micro-shares`);
+  }
+  const open = await openOrdersOf(tx, market.id);
+  const walk = walkBook(board, open, accountId, order);
+  const { plan } = walk;
+  if (rest === null) requireWhole(walk, order);
+  // What of a limit order is left rests, unless it stopped at the fill cap, which drops the rest (`closed_for`).
+  const restMicro = rest !== null && plan.stopped !== 'cap' ? plan.remainingMicro : 0n;
+  const droppedMicro = rest !== null && plan.stopped === 'cap' ? plan.remainingMicro : 0n;
+  if (restMicro > 0n && (await openCountOf(tx, market.id, accountId)) >= MAX_OPEN_ORDERS) {
+    throw new EngineError('too_many_orders', `at most ${MAX_OPEN_ORDERS} open orders in a market: cancel one first`, {
+      maxOpen: MAX_OPEN_ORDERS,
+    });
+  }
+  const crossed = plan.filledMicro > 0n;
+  // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
+  if (crossed && walk.costMicro === 0n) {
+    throw new EngineError('invalid_size', 'too small a trade: it would cost 0 $𝕚', {
+      sharesMicro: plan.filledMicro.toString(),
+    });
+  }
+
+  const steps = ordersOnly(plan);
+  const owners = [...new Set(steps.map((s) => s.order.accountId))];
+  const locked = await lockAccounts(tx, [accountId, market.makerAccountId, ...owners]);
+  const account = requireTradingAccount(
+    locked.find((a) => a.id === accountId),
+    accountId,
+  );
+  const outcomeIds = board.rows.map((r) => r.id);
+  const parties = [...new Set([accountId, ...owners])];
+  const heldRows = await tx
+    .select()
+    .from(positions)
+    .where(and(inArray(positions.accountId, parties), inArray(positions.outcomeId, outcomeIds)))
+    .orderBy(asc(positions.accountId), asc(positions.outcomeId))
+    .for('update');
+  const heldBy = (id: string) =>
+    heldOf(
+      board,
+      heldRows.filter((r) => r.accountId === id),
+    );
+
+  // No naked shorts, and no sale of what another open sale holds: a sale needs its whole size free.
+  const side = order.outcome;
+  if (order.action === 'sell') {
+    requireHeld(freeOf(heldBy(accountId), lockedSharesOf(open, accountId))[side], -order.sizeMicro);
+  }
+
+  // What every account's shares change by, and what its open sales still hold afterwards: the pairs it then holds free
+  // are closed at 1 each, whoever's order it was (a pair is never left standing, `MONEY.md`).
+  const change = new Map<string, Held>();
+  const move = (id: string, s: Held) => {
+    const now = change.get(id) ?? empty();
+    change.set(id, { yes: now.yes + s.yes, no: now.no + s.no });
+  };
+  if (walk.makerSharesMicro !== 0n) move(accountId, shareOf(side, walk.makerSharesMicro));
+  for (const s of steps) {
+    move(accountId, s.legs.takerShares);
+    move(s.order.accountId, s.legs.restingShares);
+  }
+  const pairs = new Map<string, bigint>();
+  if (crossed) {
+    for (const id of parties) {
+      const holds = lockedSharesOf(open, id);
+      for (const s of steps) {
+        if (s.order.accountId === id && s.order.action === 'sell') holds[s.order.outcome] -= s.sizeMicro;
+      }
+      if (id === accountId && order.action === 'sell') holds[side] += restMicro;
+      const now = heldBy(id);
+      const d = change.get(id) ?? empty();
+      const p = pairsIn(freeOf({ yes: now.yes + d.yes, no: now.no + d.no }, holds));
+      if (p > 0n) pairs.set(id, p);
+    }
+  }
+  const takerPairs = pairs.get(accountId) ?? 0n;
+  const feeMicro = crossed ? tradeFeeMicro(walk.sharesMicro, walk.costMicro, await getTradeFeeBps(tx)) : 0n;
+  if (rest === null && input.maxCostMicro !== null && walk.costMicro > input.maxCostMicro) {
+    throw new EngineError('slippage_exceeded', 'price moved past the limit', {
+      costMicro: walk.costMicro.toString(),
+      maxCostMicro: input.maxCostMicro.toString(),
+    });
+  }
+  // A buy that rests keeps its cash in the maker's account, at its limit price for what is left of it.
+  const escrowMicro =
+    rest !== null && order.action === 'buy' && restMicro > 0n ? cashAt(order.limitTicks!, restMicro) : 0n;
+  requireBalance(account, walk.costMicro + feeMicro + escrowMicro, redeemPays(takerPairs), feeMicro);
+
+  // -- writes ------------------------------------------------------------------------------------------------------
+  const ordinalOf = (outcome: Outcome) => board.rows.findIndex((r) => r.label === outcome);
+  let fill: Fill | null = null;
+  let balanceAfterMicro = account.balanceMicro;
+  let positionAfterMicro = 0n;
+  const makerId = market.makerAccountId;
+
+  if (crossed) {
+    const [mine] = await tx
+      .insert(orders)
+      .values({
+        accountId,
+        marketId: market.id,
+        outcomeId: board.rows[walk.index].id,
+        sharesMicro: walk.sharesMicro,
+        costMicro: walk.costMicro,
+        feeMicro,
+        redeemedMicro: takerPairs,
+        priceBefore: walk.priceBefore,
+        priceAfter: walk.priceAfter,
+        idempotencyKey: input.idempotencyKey,
+        via: input.via,
+      })
+      .returning();
+    // A row for each resting order met, in the owner's name: its shares and its cash. The pairs its owner now closes
+    // are on the first of its rows.
+    const rowOf = new Map<string, string>();
+    const counted = new Set<string>();
+    for (const s of steps) {
+      const o = s.order;
+      const buys = o.action === 'buy';
+      const sameOutcome = o.outcome === order.outcome;
+      const [row] = await tx
+        .insert(orders)
+        .values({
+          accountId: o.accountId,
+          marketId: market.id,
+          outcomeId: board.rows[ordinalOf(o.outcome)].id,
+          sharesMicro: buys ? s.sizeMicro : -s.sizeMicro,
+          costMicro: buys ? s.legs.cashMicro : -s.legs.cashMicro,
+          feeMicro: 0n,
+          redeemedMicro: counted.has(o.accountId) ? 0n : (pairs.get(o.accountId) ?? 0n),
+          priceBefore: sameOutcome ? walk.priceBefore : 1 - walk.priceBefore,
+          priceAfter: sameOutcome ? walk.priceAfter : 1 - walk.priceAfter,
+          restingOrderId: o.id,
+        })
+        .returning();
+      counted.add(o.accountId);
+      if (!rowOf.has(o.accountId)) rowOf.set(o.accountId, row.id);
+      const left = o.remainingMicro - s.sizeMicro;
+      await tx
+        .update(restingOrders)
+        .set({
+          remainingMicro: left,
+          escrowMicro: buys ? cashAt(o.limitTicks, left) : 0n,
+          status: left === 0n ? 'filled' : 'open',
+          closedAt: left === 0n ? sql`clock_timestamp()` : null,
+        })
+        .where(eq(restingOrders.id, o.id));
+      await participate(market.problemId, o.accountId, takenPartAt.order(row.id), tx);
+    }
+
+    // The share counts: the maker's part, the pairs made and handed back, less the pairs closed below.
+    const counts = [0n, 0n];
+    counts[walk.index] += walk.makerSharesMicro;
+    for (const s of steps) {
+      counts[0] += s.legs.countsMicro;
+      counts[1] += s.legs.countsMicro;
+    }
+    const closedPairs = [...pairs.values()].reduce((a, b) => a + b, 0n);
+    for (let i = 0; i < 2; i += 1) {
+      const delta = counts[i] - closedPairs;
+      if (delta !== 0n) {
+        await tx
+          .update(outcomes)
+          .set({ sharesMicro: sql`${outcomes.sharesMicro} + ${delta}` })
+          .where(eq(outcomes.id, board.rows[i].id));
+      }
+    }
+    const after =
+      walk.makerSharesMicro !== 0n ? board.maker.apply(board.state, walk.index, walk.makerSharesMicro) : board.state;
+    const tradedMicro = walk.costMicro < 0n ? -walk.costMicro : walk.costMicro;
+    await tx
+      .update(markets)
+      .set({
+        volumeMicro: sql`${markets.volumeMicro} + ${tradedMicro}`,
+        feePotMicro: sql`${markets.feePotMicro} + ${feeMicro}`,
+        orderCount: sql`${markets.orderCount} + 1`,
+        lastTradeAt: mine.createdAt,
+        headline: board.maker.yesPrice(after),
+      })
+      .where(eq(markets.id, market.id));
+    await participate(market.problemId, accountId, takenPartAt.order(mine.id), tx);
+
+    // Money: each account's net for the order in one pair of rows with the maker's, as the legs say (they add up to zero).
+    balanceAfterMicro = await credit(tx, accountId, -walk.costMicro, 'trade', {
+      orderId: mine.id,
+      marketId: market.id,
+    });
+    const makerNet = steps.reduce((sum, s) => sum + s.legs.makerBalanceMicro, walk.makerCostMicro);
+    await credit(tx, makerId, makerNet, 'trade', { orderId: mine.id, marketId: market.id });
+    const paid = new Map<string, bigint>();
+    for (const s of steps)
+      paid.set(s.order.accountId, (paid.get(s.order.accountId) ?? 0n) + s.legs.restingBalanceMicro);
+    for (const [id, micro] of [...paid].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      await credit(tx, id, micro, 'trade', { orderId: rowOf.get(id)!, marketId: market.id });
+    }
+    if (feeMicro > 0n) {
+      // The fee goes from the trader to the maker's account, into the market's pot, counted apart from the pool.
+      balanceAfterMicro = await credit(tx, accountId, -feeMicro, 'fee', { orderId: mine.id, marketId: market.id });
+      await credit(tx, makerId, feeMicro, 'fee', { orderId: mine.id, marketId: market.id });
+    }
+
+    // Positions, in account order: the fills' shares, then the pairs closed.
+    for (const id of parties) {
+      const d = change.get(id) ?? empty();
+      for (const i of [0, 1]) {
+        const delta = i === 0 ? d.yes : d.no;
+        if (delta === 0n) continue;
+        await tx
+          .insert(positions)
+          .values({ accountId: id, outcomeId: board.rows[i].id, sharesMicro: delta })
+          .onConflictDoUpdate({
+            target: [positions.accountId, positions.outcomeId],
+            set: { sharesMicro: sql`${positions.sharesMicro} + ${delta}` },
+          });
+      }
+    }
+    for (const [id, p] of [...pairs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      await tx
+        .update(positions)
+        .set({ sharesMicro: sql`${positions.sharesMicro} - ${p}` })
+        .where(and(eq(positions.accountId, id), inArray(positions.outcomeId, outcomeIds)));
+      const orderId = id === accountId ? mine.id : rowOf.get(id)!;
+      const after = await credit(tx, id, redeemPays(p), 'redeem', { orderId, marketId: market.id });
+      await credit(tx, makerId, -redeemPays(p), 'redeem', { orderId, marketId: market.id });
+      if (id === accountId) balanceAfterMicro = after;
+    }
+    const [position] = await tx
+      .select({ sharesMicro: positions.sharesMicro })
+      .from(positions)
+      .where(and(eq(positions.accountId, accountId), eq(positions.outcomeId, board.rows[walk.index].id)));
+    positionAfterMicro = position?.sharesMicro ?? 0n;
+    fill = {
+      marketId: market.id,
+      outcomeId: board.rows[walk.index].id,
+      outcomeLabel: board.rows[walk.index].label,
+      sharesMicro: walk.sharesMicro,
+      costMicro: walk.costMicro,
+      feeMicro,
+      priceBefore: walk.priceBefore,
+      priceAfter: walk.priceAfter,
+      redeemedPairsMicro: takerPairs,
+      redeemPayoutMicro: redeemPays(takerPairs),
+      orderId: mine.id,
+      accountId,
+      balanceAfterMicro,
+      positionAfterMicro,
+      createdAt: mine.createdAt,
+      replayed: false,
+    };
+  }
+
+  let rested: RestingRow | null = null;
+  if (rest !== null) {
+    const status = restMicro > 0n ? 'open' : droppedMicro > 0n ? 'cancelled' : 'filled';
+    [rested] = await tx
+      .insert(restingOrders)
+      .values({
+        marketId: market.id,
+        accountId,
+        outcome: order.outcome,
+        side: order.action,
+        limitTicks: order.limitTicks!,
+        sizeMicro: order.sizeMicro,
+        remainingMicro: restMicro + droppedMicro,
+        escrowMicro,
+        status,
+        closedFor: status === 'cancelled' ? 'fill_cap' : null,
+        closedAt: status === 'open' ? null : sql`clock_timestamp()`,
+        idempotencyKey: rest.idempotencyKey,
+        via: input.via,
+      })
+      .returning();
+    if (escrowMicro > 0n) {
+      const left = await credit(tx, accountId, -escrowMicro, 'escrow', { marketId: market.id });
+      await credit(tx, makerId, escrowMicro, 'escrow', { marketId: market.id });
+      if (fill) fill = { ...fill, balanceAfterMicro: left };
+    }
+  }
+  return { fill, rested };
+}
+
+/** `size` micro-shares of `outcome`, signed, as a change of what an account holds. */
+function shareOf(outcome: Outcome, size: bigint): Held {
+  return outcome === 'yes' ? { yes: size, no: 0n } : { yes: 0n, no: size };
 }
 
 /**

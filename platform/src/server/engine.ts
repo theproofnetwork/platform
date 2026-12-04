@@ -20,11 +20,13 @@ import { redeemedBy, redeemPays } from '@/lib/redeem';
 import { EngineError } from './errors';
 import * as events from './events';
 import { recordShadowFill } from './ladder-shadow';
+import { bookQuote, bookTrade } from './limit-orders';
 import { getMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
+import { cancelAllOpen, escrowByAccount, ownersOfOpen } from './resting-orders';
 import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
 import { requireCurrent } from './verifier-deprecation';
 import {
@@ -431,6 +433,8 @@ export async function quote(
   requireTradable(market, new Date());
   await requireUndecided(database, market);
   const board = await readBoard(database, market);
+  // A market with a book: the walk through its resting orders and its levels (`limit-orders.ts`).
+  if (board.maker.levels) return bookQuote(database, market, board, accountId, outcomeId, sharesMicro);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
   // The fee at the setting now: the same rule and the same number the order below charges (issue #408).
@@ -524,14 +528,34 @@ async function runTrade(
     requireTradable(market, new Date());
     await requireUndecided(tx, market);
 
+    const board = await readBoard(tx, market);
+    const index = outcomeIndex(board, outcomeId, marketId);
+    if (board.maker.levels) {
+      // A market with a book: the order meets its resting orders first, then the maker's levels (`limit-orders.ts`),
+      // and locks the accounts it meets, with its own and the maker's, in id order.
+      const { fill } = await bookTrade(tx, {
+        accountId,
+        market,
+        board,
+        order: {
+          outcome: sideOf(board, index),
+          action: sharesMicro > 0n ? 'buy' : 'sell',
+          sizeMicro: sharesMicro > 0n ? sharesMicro : -sharesMicro,
+          limitTicks: null,
+        },
+        rest: null,
+        maxCostMicro,
+        idempotencyKey,
+        via,
+      });
+      return fill!;
+    }
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const locked = await lockAccounts(tx, [accountId, market.makerAccountId]);
     const account = requireTradingAccount(
       locked.find((a) => a.id === accountId),
       accountId,
     );
-    const board = await readBoard(tx, market);
-    const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);
     // The fee is on the cash leg and never in the maker's price (issue #408): read under the lock, as the cost is, so
     // that the order pays the fee its quote said unless the setting changed in between.
@@ -774,10 +798,14 @@ export async function resolveIf(
     const funderId = market.collateralSponsorId ?? market.createdBy;
     await lockAccounts(tx, [
       ...winners,
+      ...(await ownersOfOpen(tx, marketId)),
       market.makerAccountId,
       funderId,
       ...(market.feePotMicro > 0n && treasury ? [treasury.id] : []),
     ]);
+    // Every open limit order ends first (issue #219): the cash held for the buys goes back to its owners, so that the
+    // maker holds the pool and the fee pot and nothing of anyone else's when it pays the winners.
+    await cancelAllOpen(tx, market, 'resolved');
     for (const position of held) {
       if (position.outcomeId === winner.id && position.sharesMicro > 0n) {
         await credit(tx, position.accountId, position.sharesMicro, 'settlement', { marketId });
@@ -1023,7 +1051,11 @@ async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Pro
   const funderId = market.collateralSponsorId ?? market.createdBy;
   stakes.set(funderId, (stakes.get(funderId) ?? 0n) + market.collateralMicro);
 
-  const ids = [...new Set([market.makerAccountId, ...stakes.keys()])];
+  // The cash held for open limit orders goes back to their owners before anything else (issue #219): counted with the
+  // owner's balance (for what a void takes back) and not with the maker's, and the owners are locked with the rest.
+  const escrow = await escrowByAccount(ex, market.id);
+  const escrowTotal = [...escrow.values()].reduce((sum, v) => sum + v, 0n);
+  const ids = [...new Set([market.makerAccountId, ...stakes.keys(), ...escrow.keys()])];
   if (lock) ids.push((await treasuryAccount(ex)).id);
   const query = ex.select().from(accounts).where(inArray(accounts.id, ids)).orderBy(asc(accounts.id));
   const rows = lock ? await query.for('update') : await query;
@@ -1041,14 +1073,16 @@ async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Pro
       else refunds.push({ accountId, handle: account.handle, refundMicro: stake });
     } else if (stake < 0n) {
       const owedMicro = -stake;
-      const collectedMicro = account.balanceMicro < owedMicro ? max0(account.balanceMicro) : owedMicro;
+      const balanceMicro = account.balanceMicro + (escrow.get(accountId) ?? 0n);
+      const collectedMicro = balanceMicro < owedMicro ? max0(balanceMicro) : owedMicro;
       clawbacks.push({ accountId, handle: account.handle, owedMicro, collectedMicro });
     }
   }
   const paidOut = refunds.reduce((sum, r) => sum + r.refundMicro, creatorMicro);
   const collected = clawbacks.reduce((sum, c) => sum + c.collectedMicro, 0n);
-  const shortfallMicro = max0(paidOut - maker.balanceMicro - collected);
-  return { refunds, clawbacks, creatorMicro, shortfallMicro, makerMicro: maker.balanceMicro };
+  const makerMicro = maker.balanceMicro - escrowTotal;
+  const shortfallMicro = max0(paidOut - makerMicro - collected);
+  return { refunds, clawbacks, creatorMicro, shortfallMicro, makerMicro };
 }
 
 function max0(x: bigint): bigint {
@@ -1129,6 +1163,8 @@ export async function voidMarket(
           { shortfallMicro: plan.shortfallMicro.toString(), maxShortfallMicro: maxShortfallMicro.toString() },
         );
       }
+      // Every open limit order ends first, its escrow back with its owner (`planVoid` counted it there).
+      await cancelAllOpen(tx, market, 'voided');
       const maker = market.makerAccountId;
       const move = async (from: string, to: string, amount: bigint) => {
         if (amount === 0n) return;

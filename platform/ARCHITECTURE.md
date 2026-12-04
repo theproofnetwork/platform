@@ -327,6 +327,33 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
 - **Unreadable rungs.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 - **Not a shadow target.** A ladder market writes no `maker_shadow_fills` row: it has nothing to be compared with.
 
+### Limit orders on a book (issue #219)
+
+A market whose maker offers levels (`MarketMaker.levels`, today the ladder) also takes limit orders: one YES-priced book of
+the open orders and the maker's levels, in whole percent. Every other market (the LMSR) refuses them
+(`limit_orders_unsupported`) and its trades are untouched. The rules of matching are pure (`lib/matching.ts`, unit and
+property tests); `server/limit-orders.ts` carries them out and `server/resting-orders.ts` reads and closes the orders.
+
+- **One path.** A market order and a limit order are the same walk (`bookTrade`): the open orders and the levels, price
+  order, the oldest first at equal prices, a resting order before a level at its price, at most 50 fills. What crosses
+  fills at once at the resting order's price, and the rest of a limit order rests (at most 20 open orders an account and
+  market, at least 1 share). `quote` and `trade` use it for a market with a book, and the same code fills both.
+- **Fills.** A buy meets a sale as a transfer of shares and cash. Two buys of opposite outcomes make a pair (the pool grows
+  by 1 a pair), two sales of opposite outcomes hand a pair back. Every account a fill touches then has its free pairs
+  closed, and each resting owner gets a row of `orders` of its own (`resting_order_id`) that the tape, the price history
+  and the site statistics leave out. The fee is on the incoming order's whole cash, never on a resting order.
+- **Escrow.** A resting buy's cash is held in the maker's account (`escrow` ledger rows, `resting_orders.escrow_micro`) and
+  counted apart from the pool, as the fee pot is; a resting sale locks the shares in place (an account's free shares are
+  its position less its open sales). `money-check` includes both.
+- **Locks.** The market first, then the accounts the order meets with the maker's in one statement in id order, then their
+  positions by account and outcome. A resolve or a void cancels every open order first (the escrow back to its owner) and
+  then pays as before. A pause refuses a new order and allows a cancel.
+- **The API.** `POST /markets/{id}/limit-orders`, `DELETE /limit-orders/{id}`, `GET /me/limit-orders` (an account's own
+  orders, open and closed, filled shares included) and `GET /markets/{id}/book` (the depth by level: the maker's shares, the
+  others' and the viewer's own, never who). `Market.hasBook` says whether a market takes limit orders.
+- **Tests.** `matching` (unit and property), `limit-orders` (the engine: money, locks, caps, resolve and void) and
+  `money-limit-orders` (random sequences with `checkMoney` after every step).
+
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,
