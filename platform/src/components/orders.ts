@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { money, shares } from '@/lib/format';
+import { money, pairs, shares } from '@/lib/format';
 import type { OutcomeLabel } from './market-types';
 import { track } from '@/lib/track';
 
@@ -75,12 +75,17 @@ export function useOrder(marketId: string, onFilled: () => void) {
       if (res.ok) {
         const c = BigInt(body.costMicro);
         const sell = sharesMicro.startsWith('-');
+        // The pairs the order closed (#218): paid 1 each, on top of the cost.
+        const closed = BigInt(body.redeemedPairsMicro ?? '0');
+        const other = outcome === 'yes' ? 'NO' : 'YES';
         track('order_placed', { side: sell ? 'sell' : 'buy', outcome });
         result = {
           ok: true,
           text: sell
             ? `Sold ${shares(sharesMicro.slice(1), 2)} ${label} for ${money(-c)}.`
-            : `Staked ${money(c)} on ${label}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
+            : closed > 0n
+              ? `Staked ${money(c)} on ${label}. It closed ${pairs(closed)} of your ${other} and returned ${money(BigInt(body.redeemPayoutMicro))}.`
+              : `Staked ${money(c)} on ${label}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
         };
         idempotencyKey.current = null;
         onFilled();

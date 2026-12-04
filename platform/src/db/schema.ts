@@ -609,6 +609,14 @@ export const orders = pgTable(
       .references(() => outcomes.id, { onDelete: 'cascade' }),
     sharesMicro: money('shares_micro').notNull(),
     costMicro: money('cost_micro').notNull(),
+    /**
+     * The YES and NO pairs this order closed (issue #218), in micro-shares of each outcome. Each paid exactly 1
+     * micro-unit, as a `redeem` pair of ledger rows. What an account still holds is what its orders bought less this
+     * for both outcomes of the market, and its net stake in a market is its cost less what the redeems paid it.
+     */
+    redeemedMicro: money('redeemed_micro')
+      .notNull()
+      .default(sql`0`),
     priceBefore: doublePrecision('price_before').notNull(),
     priceAfter: doublePrecision('price_after').notNull(),
     idempotencyKey: text('idempotency_key'),
@@ -620,6 +628,7 @@ export const orders = pgTable(
       .default(sql`clock_timestamp()`),
   },
   (t) => [
+    check('orders_redeemed_not_negative', sql`${t.redeemedMicro} >= 0`),
     index('orders_market_created_idx').on(t.marketId, t.createdAt),
     // Trending (`server/trending.ts`) reads the last day's or week's trades.
     index('orders_created_idx').on(t.createdAt),
@@ -712,7 +721,10 @@ export const positions = pgTable(
   (t) => [primaryKey({ columns: [t.accountId, t.outcomeId] }), index('positions_outcome_id_idx').on(t.outcomeId)],
 );
 
-/** `refund`: what a voided market gives back, to its traders and its creator (issue #16). */
+/**
+ * `refund`: what a voided market gives back, to its traders and its creator (issue #16). `redeem`: a YES and a NO
+ * share paid out as 1 credit from the market's pool, the pool's half negative (issue #218).
+ */
 export const ledgerReason = pgEnum('ledger_reason', [
   'grant',
   'trade',
@@ -721,6 +733,7 @@ export const ledgerReason = pgEnum('ledger_reason', [
   'adjustment',
   'refund',
   'transfer',
+  'redeem',
 ]);
 
 /**

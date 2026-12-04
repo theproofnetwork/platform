@@ -173,6 +173,33 @@ async function checkMarkets(ex: Executor, problems: string[]): Promise<void> {
     );
 }
 
+/**
+ * Each order's `redeemed_micro` is what its `redeem` ledger rows paid the account (#218): the order says how many pairs
+ * it closed, the ledger says what the pool paid for them, and the two are written together or not at all. Without
+ * this, a market's shares and its pool could fall by different amounts and the other checks, which compare each with
+ * its own side only, would see nothing wrong until a market ended.
+ */
+async function checkRedeems(ex: Executor, problems: string[]): Promise<void> {
+  const wrong = await rows(
+    ex,
+    sql`
+      select o.id, o.redeemed_micro as redeemed,
+        coalesce(sum(l.delta_micro) filter (where l.delta_micro > 0), 0) as paid
+      from orders o left join ledger_entries l on l.order_id = o.id and l.reason = 'redeem'
+      group by o.id, o.redeemed_micro
+      having o.redeemed_micro <> coalesce(sum(l.delta_micro) filter (where l.delta_micro > 0), 0)
+      order by o.id`,
+  );
+  if (wrong.length > 0) {
+    problems.push(
+      `${wrong.length} orders closed a number of pairs that is not what their redeem ledger rows paid, for example ${wrong
+        .slice(0, EXAMPLES)
+        .map((r) => `${asText(r.id)}: closed ${asBig(r.redeemed)}, paid ${asBig(r.paid)}`)
+        .join('; ')}${more(wrong.length)}`,
+    );
+  }
+}
+
 async function readReport(ex: Executor): Promise<MoneyReport> {
   const sources = SOURCE_REASONS as readonly string[];
   const sinks = SINK_REASONS as readonly string[];
@@ -244,6 +271,7 @@ async function readReport(ex: Executor): Promise<MoneyReport> {
   }
 
   await checkMarkets(ex, problems);
+  await checkRedeems(ex, problems);
   return {
     sourcesMicro,
     sinksMicro,

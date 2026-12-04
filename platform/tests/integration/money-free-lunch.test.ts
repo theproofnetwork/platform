@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { markets, outcomes } from '@/db/schema';
+import { markets, outcomes, positions } from '@/db/schema';
 import { resolve, trade } from '@/server/engine';
 import { balanceOf, closePool, db, makeMarket, makeTrader, resetDatabase, STARTING_MICRO } from './helpers';
 
@@ -46,6 +46,13 @@ async function sell(accountId: string, m: Market, side: Side, shares: number | b
   return trade(accountId, m.marketId, outcomeOf(m, side), -BigInt(shares), MAX, null, db);
 }
 
+/** What an account holds of a market's YES and NO. A YES and a NO bought together are redeemed (#218), so it is not what it bought. */
+async function holdings(accountId: string, m: Market): Promise<Record<Side, bigint>> {
+  const rows = await db.select().from(positions).where(eq(positions.accountId, accountId));
+  const of = (outcomeId: string) => rows.find((p) => p.outcomeId === outcomeId)?.sharesMicro ?? 0n;
+  return { yes: of(m.yes), no: of(m.no) };
+}
+
 /** The shares of a market's outcomes, YES then NO. */
 async function sharesOf(m: Market): Promise<bigint[]> {
   const rows = await db.select().from(outcomes).where(eq(outcomes.marketId, m.marketId));
@@ -74,14 +81,14 @@ describe('no free money (issue #363)', () => {
           const trader = await newTrader('trader');
           const m = await makeMarket(creator.id, nextName('round-trip'));
           const start = await balanceOf(trader.id);
-          const held: Record<Side, bigint> = { yes: 0n, no: 0n };
           let orders = 0;
           for (const b of buys) {
             await buy(trader.id, m, b.side, b.shares);
-            held[b.side] += BigInt(b.shares);
             orders += 1;
           }
-          // Everything back, in pieces: the market is where it began, in shares.
+          // Everything back, in pieces: the market is where it began, in shares. What it holds is what is left after
+          // the pairs it made were redeemed (#218); they paid exactly what they cost to close, so the loss is the same.
+          const held = await holdings(trader.id, m);
           for (const side of ['yes', 'no'] as const) {
             if (held[side] === 0n) continue;
             for (const piece of inPieces(held[side], pieces)) {
@@ -111,11 +118,8 @@ describe('no free money (issue #363)', () => {
           const creator = await newTrader('alone');
           const start = await balanceOf(creator.id);
           const m = await makeMarket(creator.id, nextName('alone'));
-          const held: Record<Side, bigint> = { yes: 0n, no: 0n };
-          for (const b of buys) {
-            await buy(creator.id, m, b.side, b.shares);
-            held[b.side] += BigInt(b.shares);
-          }
+          for (const b of buys) await buy(creator.id, m, b.side, b.shares);
+          const held = await holdings(creator.id, m);
           for (const side of ['yes', 'no'] as const) if (held[side] > 0n) await sell(creator.id, m, side, held[side]);
           // The rounding went to the maker, and the maker's rest goes back to the creator when the market ends.
           await resolve(m.marketId, verdict, null, db);
@@ -211,14 +215,11 @@ describe('no free money (issue #363)', () => {
           const trader = await newTrader('slip');
           const m = await makeMarket(creator.id, nextName('slip'));
           for (const t of before) await buy(trader.id, m, t.side, t.shares);
-          const held: Record<Side, bigint> = { yes: 0n, no: 0n };
-          for (const t of before) held[t.side] += BigInt(t.shares);
           for (const t of trades) {
             const bought = await buy(trader.id, m, t.side, t.shares);
-            held[t.side] += BigInt(t.shares);
             // The spot price is for the first share; the rest are dearer. A micro-unit of slack for the float.
             expect(Number(bought.costMicro)).toBeGreaterThanOrEqual(t.shares * bought.priceBefore - 1e-3);
-            const size = (held[t.side] * BigInt(t.sellPercent)) / 100n;
+            const size = ((await holdings(trader.id, m))[t.side] * BigInt(t.sellPercent)) / 100n;
             if (size === 0n) continue;
             const sold = await trade(trader.id, m.marketId, outcomeOf(m, t.side), -size, MAX, null, db).catch(
               (err: { code?: string }) => {
@@ -228,7 +229,6 @@ describe('no free money (issue #363)', () => {
               },
             );
             if (!sold) continue;
-            held[t.side] -= size;
             expect(Number(-sold.costMicro)).toBeLessThanOrEqual(Number(size) * sold.priceBefore + 1e-3);
           }
         },

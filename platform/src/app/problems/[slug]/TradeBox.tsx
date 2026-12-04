@@ -10,8 +10,10 @@ import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { parseAmount } from '@/lib/money';
+import { redeemedBy } from '@/lib/redeem';
 import { MIN_STAKE_MICRO } from '@/lib/stake';
 import { FirstTradeDialog, firstTradeDue, markFirstTradeShown } from './FirstTrade';
+import { heldIn, RedeemNote } from './RedeemNote';
 
 /** The quick amounts under the amount: each adds to it. */
 export const QUICK_ADD = [10, 100, 500, 1000] as const;
@@ -110,6 +112,8 @@ export function TradeBox({
         : -value;
   const quote = useQuote(market.id, side, order !== null && order !== 0n ? order : null, market.outcomes);
   const cost = quote ? BigInt(quote.costMicro) : null;
+  // The pairs this order closes, said before it (#218): the engine's rule on what the page shows the account holds.
+  const redeemPairs = quote && order !== null && signedIn ? redeemedBy(heldIn(positions, market.id), side, order) : 0n;
 
   function add(units: number) {
     const now = value !== null && value > 0n ? value : 0n;
@@ -262,10 +266,20 @@ export function TradeBox({
             ) : quote && cost !== null && order !== null ? (
               mode === 'buy' ? (
                 <p className="flex justify-between">
-                  <span>
-                    To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
-                  </span>
-                  <b className="font-mono text-[15px] text-up">{money(order)}</b>
+                  {order > redeemPairs ? (
+                    <>
+                      <span>
+                        To win if {side === 'yes' ? 'proved' : 'not proved'} · avg {pct(Number(cost) / Number(order))}
+                      </span>
+                      <b className="font-mono text-[15px] text-up">{money(order - redeemPairs)}</b>
+                    </>
+                  ) : (
+                    // Every share bought is closed against the other side at once: nothing is left to win.
+                    <>
+                      <span>You pay · avg {pct(Number(cost) / Number(order))}</span>
+                      <b className="font-mono text-[15px] text-ink">{money(cost)}</b>
+                    </>
+                  )}
                 </p>
               ) : (
                 <p className="flex justify-between">
@@ -278,6 +292,7 @@ export function TradeBox({
                 You hold {sharesText(held, 2)} {side.toUpperCase()}.
               </p>
             ) : null}
+            {redeemPairs > 0n && <RedeemNote pairsMicro={redeemPairs} side={side} mode={mode} />}
             {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
           </div>
 

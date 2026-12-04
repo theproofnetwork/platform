@@ -85,16 +85,14 @@ describe('My positions on the home page', () => {
     });
     const id = created.body.id;
     const problemId = created.body.problem.id;
-    await trade(bob.token, id, 'no', '3000000');
     await trade(bob.token, id, 'yes', '20000000');
     await trade(bob.token, id, 'yes', '-20000000');
     await trade(bob.token, id, 'yes', '5000000');
+    // The NO that follows closes 3 of the 5 YES at once (#218): a market is held on one side only.
+    await trade(bob.token, id, 'no', '3000000');
 
     const held = await heldShares(bob.account.id, [problemId]);
-    expect(held.get(problemId)?.map((h) => [h.outcome, h.sharesMicro])).toEqual([
-      ['yes', 5_000_000n],
-      ['no', 3_000_000n],
-    ]);
+    expect(held.get(problemId)?.map((h) => [h.outcome, h.sharesMicro])).toEqual([['yes', 2_000_000n]]);
     expect((await heldShares(alice.account.id, [problemId])).has(problemId)).toBe(false);
     expect((await heldShares(bob.account.id, [])).size).toBe(0);
   });
