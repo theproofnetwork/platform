@@ -1226,6 +1226,37 @@ theorem r55 : SimpleGraph.ramseyNumber 5 5 = 43 := sorry
 end Challenges.Ramsey
 `,
   },
+  // Problems with prize money someone else offers (`lib/prizes.ts`): the problem itself, and a variant of one.
+  prize: {
+    slug: 'p-ne-np',
+    title: 'P ≠ NP',
+    description:
+      'There is a language decidable in nondeterministic polynomial time but not in deterministic polynomial time.',
+    module: 'FormalConjectures.Millennium.PvsNP',
+    theorem: 'ComplexityTheory.P_ne_NP',
+    lean: `namespace ComplexityTheory
+
+/-- The classes P and NP differ. -/
+theorem P_ne_NP : P ≠ NP := sorry
+
+end ComplexityTheory
+`,
+  },
+  prizeVariant: {
+    slug: 'erdos-142-lower',
+    title: 'Erdős Problem 142 (variant lower)',
+    description:
+      'A lower bound for $r_k(N)$, the size of the largest subset of $[1, N]$ with no $k$-term arithmetic progression.',
+    module: 'FormalConjectures.ErdosProblems.Erdos142',
+    theorem: 'Erdos142.erdos_142.variants.lower',
+    lean: `namespace Erdos142
+
+/-- A lower bound on sets without long arithmetic progressions. -/
+theorem erdos_142.variants.lower : True := sorry
+
+end Erdos142
+`,
+  },
 };
 
 /** Lots of tags, to overflow the tag row (MAX_TAGS). */
@@ -1279,7 +1310,7 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
         .orderBy(desc(accounts.balanceMicro))
         .limit(1)
     )[0].id;
-  const make = async (seed: (typeof VARIETY)[keyof typeof VARIETY], on: Verifier, dueInDays: number[]) => {
+  const make = async (seed: (typeof VARIETY)[keyof typeof VARIETY], on: Verifier, dueInDays: number[], by?: string) => {
     const { challenge } = await createChallenge(
       {
         title: seed.title,
@@ -1290,7 +1321,7 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
           git: { repoUrl: 'https://github.com/theproofnetwork/challenges', commit: sha1(`challenge:${seed.slug}`) },
           params: { module: seed.module, theorem: seed.theorem },
         },
-        createdBy: pick(people).id,
+        createdBy: by ?? pick(people).id,
       },
       db,
     );
@@ -1366,6 +1397,9 @@ async function seedVariety(verifier: Verifier, admin: Account, people: Account[]
     },
     db,
   );
+  // Prize problems, made by the admin with no trades: no random draw, so the steps after see the same numbers.
+  await make(VARIETY.prize, verifier, [10 * 365], admin.id);
+  await make(VARIETY.prizeVariant, verifier, [5 * 365], admin.id);
   return Object.keys(VARIETY).length;
 }
 
