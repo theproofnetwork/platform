@@ -1,5 +1,5 @@
 import type { Statement } from '@/lib/statement';
-import { challengeStatement } from './challenge-source';
+import { challengeImports, challengeStatement } from './challenge-source';
 import { highlightLean } from './highlight';
 import { findChallenge, findVerifier } from './views';
 
@@ -13,7 +13,14 @@ export async function highlightedStatements(challengeIds: Iterable<string>): Pro
     const challenge = await findChallenge(challengeId);
     const verifier = challenge && (await findVerifier(challenge.verifierId));
     const statement = challenge && verifier ? await challengeStatement(challenge, verifier) : null;
-    if (statement) out[challengeId] = { ...statement, tokens: await highlightLean(statement.code) };
+    if (challenge && statement) {
+      out[challengeId] = {
+        ...statement,
+        tokens: await highlightLean(statement.code),
+        // The definitions it imports that the saved copy holds are linked in the box (#227).
+        imports: await challengeImports(challenge),
+      };
+    }
   }
   return out;
 }
