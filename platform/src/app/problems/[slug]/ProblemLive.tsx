@@ -580,9 +580,13 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </>
             }
           />
+          {tradeMarket && marketHasBook(tradeMarket) && (
+            <div className="mt-8">
+              <BookDepth market={tradeMarket} tick={problem} />
+            </div>
+          )}
           <div className="mt-8">
             {tradingWidget}
-            {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
             {viewer.isAdmin && <BookAdmin market={picked ?? market} />}
           </div>
