@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { institutionPath } from '@/lib/institutions';
 
 /** How long each name takes to scroll past, so the strip's speed doesn't grow with the list. */
 const SECONDS_PER_NAME = 4;
@@ -17,7 +18,7 @@ function shuffle<T>(items: readonly T[]): T[] {
 
 /**
  * "Join traders from" and a slow strip of the institutions traders are from (`rankedInstitutions`, the ranking's
- * boards, #239), under the home page's headline, in a fresh random order on every render, each linked to its board;
+ * boards, #239), under the home page's headline, in a fresh random order on every render, each linked to its page (#362);
  * the strip stops while the pointer is on it. Names, not logos: a logo reads as an endorsement the institution never
  * gave. Pure CSS: the row is drawn twice and slid by half its width, so it loops without a seam. Under reduced
  * motion it stands still, and the second copy is hidden.
@@ -33,7 +34,7 @@ export function InstitutionStrip({ names }: { names: string[] }) {
       {order.map((name) => (
         <li key={name} className="shrink-0 whitespace-nowrap after:px-5 after:text-faint after:content-['·']">
           <Link
-            href={`/ranking?${new URLSearchParams({ institution: name })}`}
+            href={institutionPath(name)}
             tabIndex={copy > 0 ? -1 : undefined}
             className="text-inherit hover:underline"
           >

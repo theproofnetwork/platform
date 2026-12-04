@@ -1,5 +1,5 @@
 {
-  "id": "a9475173-8e91-4bdd-994f-53b4bd877287",
+  "id": "d40b0509-a40c-4655-ad21-39e52524fcb0",
   "prevId": "8017081d-f835-4e14-a134-fd2ef91dbcf0",
   "version": "7",
   "dialect": "postgresql",
@@ -344,6 +344,21 @@
             }
           ],
           "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "accounts_handle_lower_idx": {
+          "name": "accounts_handle_lower_idx",
+          "columns": [
+            {
+              "expression": "lower(\"handle\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1603,6 +1618,112 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.handle_history": {
+      "name": "handle_history",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "handle_lower": {
+          "name": "handle_lower",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "changed_at": {
+          "name": "changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reserved_until": {
+          "name": "reserved_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "handle_history_handle_idx": {
+          "name": "handle_history_handle_idx",
+          "columns": [
+            {
+              "expression": "handle_lower",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "handle_history_account_idx": {
+          "name": "handle_history_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "changed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "handle_history_account_id_accounts_id_fk": {
+          "name": "handle_history_account_id_accounts_id_fk",
+          "tableFrom": "handle_history",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "handle_history_reserved_after_change": {
+          "name": "handle_history_reserved_after_change",
+          "value": "\"handle_history\".\"reserved_until\" > \"handle_history\".\"changed_at\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.invites": {
@@ -3232,12 +3353,6 @@
         "slug": {
           "name": "slug",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "collateral_micro": {
-          "name": "collateral_micro",
-          "type": "bigint",
           "primaryKey": false,
           "notNull": false
         },

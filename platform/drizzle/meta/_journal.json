@@ -313,8 +313,22 @@
     {
       "idx": 44,
       "version": "7",
-      "when": 1796399014314,
-      "tag": "0044_pending_market_collateral",
+      "when": 1796398675678,
+      "tag": "0044_handle_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796398685340,
+      "tag": "0045_account_deletion",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796402689498,
+      "tag": "0046_pending_market_collateral",
       "breakpoints": true
     }
   ]

@@ -48,13 +48,17 @@ describe('#78: the source line count', () => {
     expect(stored.sourceLines).toBe(48_213);
     const statement = await challengeStatement(stored, { manifest: standIn }, { db });
     expect(statement?.totalLines).toBe(48_213);
+    // The page says it is the repository’s (#385).
+    expect(statement?.linesOf).toBe('repository');
   });
 
   it('is the module file’s when the snapshot gave none, as from an old fetch node', async () => {
     const challenge = await challengeWith(null);
     const [stored] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
     expect(stored.sourceLines).toBeNull();
-    expect((await challengeStatement(stored, { manifest: standIn }, { db }))?.totalLines).toBe(5);
+    const statement = await challengeStatement(stored, { manifest: standIn }, { db });
+    expect(statement?.totalLines).toBe(5);
+    expect(statement?.linesOf).toBe('module');
   });
 });
 

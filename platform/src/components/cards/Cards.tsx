@@ -6,8 +6,11 @@ import {
   cardKind,
   challengeForecasts,
   openMarkets,
+  pointsAbs,
+  pointsLabel,
   priceChange,
-  shiftArrow,
+  shiftLabel,
+  shiftTone,
   totalVolumeMicro,
   type CardJson,
   type CardMarket,
@@ -132,19 +135,14 @@ function Volume({ micro, className }: { micro: bigint; className?: string }) {
   );
 }
 
-/** ▲ green or ▼ red. */
-function Arrow({ up }: { up: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn('mr-1 inline-block align-[0.05em] text-[13px] leading-none', up ? 'text-up' : 'text-down')}
-    >
-      {up ? '▲' : '▼'}
-    </span>
-  );
-}
+/** The colour of 𝔼's move in days: later red, earlier green, none grey (`shiftTone`). */
+const SHIFT_TEXT = { later: 'text-down', earlier: 'text-up', same: 'text-faint' } as const;
 
-/** A market's YES price with its change over the last day; its outcome once resolved. */
+/**
+ * A market's YES price, then its change over the last day, as on a stock
+ * ticker: the price in the card's own colour, the change beside it, signed in
+ * points and coloured (the owner, on #382). Its outcome once resolved.
+ */
 function Price({ m, className }: { m: CardMarket; className?: string }) {
   if (m.status === 'resolved' && m.resolvedOutcome)
     return (
@@ -154,12 +152,12 @@ function Price({ m, className }: { m: CardMarket; className?: string }) {
     );
   const d = priceChange(m);
   return (
-    <CardTip
-      content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pct(Math.abs(d), true)} in a day`}
-    >
+    <CardTip content={d === null ? 'YES price' : `YES price, ${d > 0 ? 'up' : 'down'} ${pointsAbs(d)} points in a day`}>
       <span className={cn('font-mono text-[15px] whitespace-nowrap', className)}>
-        {d !== null && <Arrow up={d > 0} />}
         {pct(m.yes)}
+        {d !== null && (
+          <span className={cn('ml-1.5 text-[13px]', d > 0 ? 'text-up' : 'text-down')}>{pointsLabel(d)}</span>
+        )}
       </span>
     </CardTip>
   );
@@ -202,7 +200,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
 
 /**
  * A problem with several open markets (issue #77): the expected solve date 𝔼
- * from all of them and how it moved in a day (in days; later is ▼ red, as the prices behind it sank), the
+ * from all of them and how it moved in a day (in days, signed, with no arrow: later red, earlier green, none grey), the
  * verifier, the total volume; `wide` and `large` add the prediction plot. In
  * `narrow`, without a forecast, the next market and its price stand in.
  */
@@ -228,15 +226,8 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
           shift ? `𝔼 moved ${Math.abs(shift)} days ${shift > 0 ? 'later' : 'earlier'} in a day` : 'No change in a day'
         }
       >
-        <span className="font-mono text-[15px] whitespace-nowrap">
-          {shift ? (
-            <>
-              <Arrow up={shiftArrow(shift) === 'up'} />
-              {Math.abs(shift)}d
-            </>
-          ) : (
-            <span className="text-faint">±0d</span>
-          )}
+        <span className={cn('font-mono text-[15px] whitespace-nowrap', SHIFT_TEXT[shiftTone(shift ?? 0)])}>
+          {shiftLabel(shift ?? 0)}
         </span>
       </CardTip>
     ) : (

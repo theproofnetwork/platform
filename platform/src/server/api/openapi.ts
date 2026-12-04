@@ -1,6 +1,7 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31, type RouteConfig } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import * as S from './schemas';
+import * as IS from './institution-schemas';
 import { TRANSFER_DAILY_MAX_MICRO, TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { CONTACT_EMAIL } from '@/lib/contact';
 
@@ -33,7 +34,7 @@ function op(
     alsoOk?: { status: 200 | 201 | 202; schema: z.ZodType; description: string };
     scope?: Scope;
     sessionOnly?: boolean;
-    errors?: Partial<Record<400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
+    errors?: Partial<Record<307 | 400 | 401 | 402 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 503, string>>;
   },
 ): RouteConfig {
   const { ok, alsoOk, scope, sessionOnly, errors = {}, ...rest } = config;
@@ -496,7 +497,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['accounts'],
       summary: 'Institutions with a board on the ranking',
       description:
-        'Each institution an account shows (#370: `showInstitution`, on unless the person turned it off), with how many show it. `GET /ranking?institution=` ranks one among itself.',
+        'Each institution an account shows (#370: `showInstitution`, on unless the person turned it off), with how many accounts are from it, those who hide it included. `GET /ranking?institution=` ranks one among itself, without the accounts that hide it.',
       ok: { status: 200, schema: S.RankedInstitutions, description: 'The institutions.' },
     }),
   );
@@ -509,6 +510,19 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Fills, oldest first, or newest first with `order=desc`.',
       request: { params: idParam, query: S.TapeQuery },
       ok: { status: 200, schema: S.Tape, description: 'A page of fills.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/markets/{id}/holders',
+      tags: ['markets'],
+      summary: 'Who holds the market',
+      description:
+        'The accounts that hold it, with exact shares on each side: the same positions as `GET /accounts/{handle}/positions`, seen from the market (#217). Once it is resolved, every account that traded in it, with what it held when it resolved and its profit in it, to two significant figures, the most first. The tape stays anonymous: no fills, no times.',
+      request: { params: idParam, query: S.HoldersQuery },
+      ok: { status: 200, schema: S.MarketHolders, description: 'The holders, the first `limit` of them.' },
       errors: { 404: 'not_found' },
     }),
   );
@@ -857,13 +871,42 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'get',
+      path: '/institutions',
+      tags: ['accounts'],
+      summary: 'The institutions, ranked against each other',
+      description:
+        'Each institution the ranking shows (#362), with how many traders are from it, their total gain, the average gain per trader and their accepted proofs. By default the total gain, the most first; `sort=average` ranks by the gain per trader, which a big institution does not win by size alone. People who hide their institution are counted in these figures; they are not listed on its board. Amounts are to two significant figures, and no count of trades or markets is given.',
+      request: { query: IS.InstitutionsQuery },
+      ok: { status: 200, schema: IS.InstitutionRanking, description: 'The institutions.' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/institutions/{name}',
+      tags: ['accounts'],
+      summary: 'One institution',
+      description:
+        'The numbers of an institution the ranking shows, where it stands under each way of ranking, and its best trader among those listed on its board. An institution the ranking does not show is answered as one that does not exist.',
+      request: { params: z.object({ name: z.string() }) },
+      ok: { status: 200, schema: IS.Institution, description: 'The institution.' },
+      errors: { 404: 'not_found' },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'get',
       path: '/accounts/{handle}',
       tags: ['accounts'],
       summary: 'A trader’s profile',
-      description: 'A person’s or an agent’s public profile, by handle. Never their balance.',
+      description:
+        'A person’s or an agent’s public profile, by handle. Never their balance. A handle its person has changed is answered with a 307 to the same path under the current one, as for `/comments` and `/positions` below (#360).',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.Profile, description: 'The profile.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
     }),
   );
   r.registerPath(
@@ -875,7 +918,10 @@ export function buildRegistry(): OpenAPIRegistry {
       description: 'Newest first, keyset-paginated, each with the problem it is on.',
       request: { params: z.object({ handle: z.string() }), query: S.PageQuery },
       ok: { status: 200, schema: S.AccountCommentList, description: 'A page of comments.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
     }),
   );
 
@@ -889,7 +935,23 @@ export function buildRegistry(): OpenAPIRegistry {
         'Exact shares in every market, grouped by problem: `open` (trading, or due and waiting for a verdict) and `resolved` (what they held when it resolved, won or lost). People and agents alike.',
       request: { params: z.object({ handle: z.string() }) },
       ok: { status: 200, schema: S.ProfilePositions, description: 'Their positions.' },
-      errors: { 404: 'not_found' },
+      errors: {
+        307: 'handle_changed: the handle was changed; `Location` is the same path under the current one (not permanent: it can change again).',
+        404: 'not_found',
+      },
+    }),
+  );
+
+  r.registerPath(
+    op({
+      method: 'get',
+      path: '/handles/{handle}',
+      tags: ['accounts'],
+      summary: 'Whether a handle can be chosen',
+      description:
+        'For a form that checks a handle while a person types it: `free`, `taken` or `invalid`. Public, and it says nothing that the ranking and the profiles do not show: a handle someone holds, one someone changed away from in the last 90 days and one the platform keeps all answer `taken`, in the same words. Without credentials it is limited per client IP (30 at once, then one a second); with them, from the account’s own search bucket, and the handle the account changed away from is `free` for it. The server stays the authority: a handle that was free can be taken before it is chosen (`409 handle_taken`).',
+      request: { params: z.object({ handle: S.Ref }) },
+      ok: { status: 200, schema: S.HandleCheck, description: 'The handle as stored, and whether it is free.' },
     }),
   );
 
@@ -1157,6 +1219,45 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
+      path: '/me/handle',
+      tags: ['me'],
+      summary: 'Change your handle',
+      description:
+        'The same rules as for the handle chosen with the first name (see `GET /handles/{handle}`), once every 30 days, never for the platform’s account or an admin’s. The old handle is reserved for your account for 90 days, and its profile, `/u/<old>`, and the API’s lookups by handle (`GET /accounts/{handle}`…) lead to the new one. An `@old` mention in a comment still links to you. Your sessions, API keys, positions and orders belong to the account, not the handle, and stay. `GET /me` says whether a change is allowed now (`handleChange`). A signed-in session only, never an API key.',
+      sessionOnly: true,
+      request: body(S.ChangeHandleRequest),
+      ok: { status: 200, schema: S.Me, description: 'The account, with its new handle.' },
+      errors: {
+        403: 'session_required, account_banned, or forbidden: the platform’s account and admins keep their handle.',
+        409: 'handle_taken: someone has it, or has it reserved, or the platform keeps it. handle_cooldown: changed less than 30 days ago; `details.availableAt` says when it can be again.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
+      path: '/me/delete',
+      tags: ['me'],
+      summary: 'Delete your account',
+      description:
+        'Asked for by sending your own handle. The account is disabled at once: every session and API key of it ends, and no one can act as it. After 7 days (`deletesAt`) the daily job deletes it, unless you sign in again before that, which cancels the deletion. Deleted means: the handle becomes `deleted-<short id>` and the name "Deleted user"; the email address, institution, profile links, follows and former handles are removed, and the sign-in with its sessions and keys is deleted. **Frozen, not burnt:** the cash and the open positions stay on the account, nothing is sold and no money moves; what a market pays it later is credited as before, and it is out of the ranking and the search. Comments, proofs and markets stay, under the name "Deleted user". A keyed hash of the address is kept so that it cannot sign up again for a second starting grant. Not for the platform’s account, an admin’s or the house’s. A signed-in session only, never an API key; a banned account may delete itself.',
+      sessionOnly: true,
+      request: body(S.DeleteAccountRequest),
+      ok: {
+        status: 200,
+        schema: S.AccountDeletion,
+        description: 'When the account is deleted, unless you sign in before.',
+      },
+      errors: {
+        400: 'validation_error: the handle is not your own.',
+        403: 'session_required, or forbidden: the platform’s account, an admin’s and the house’s cannot be deleted.',
+        503: 'deletion_unavailable: this site has no key for the address hashes yet.',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
       path: '/me/terms',
       tags: ['me'],
       summary: 'Agree to the terms of use',
@@ -1368,7 +1469,7 @@ export function openApiDocument() {
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +
-        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`.',
+        'Changes: 2026-11-29 (issue #16): market `status` can be `voided`; markets have optional `pause` and `voided`, submissions an optional `held`; new error codes `market_paused`, `market_not_paused`, `void_shortfall`, `admin_has_stake` and `challenge_blocked`; new admin endpoints `POST /markets/{id}/pause`, `/resume`, `/void`, `GET /markets/{id}/void/preview` and `PUT /challenges/{id}/block`, and blocking a verifier now pauses its markets. 2026-12-01 (issue #276): admins invite single addresses at `GET`/`POST /admin/invites` and `POST /admin/invites/{id}/revoke`; new error codes `account_exists` and `invite_used`. 2026-12-02: new error code `challenge_solved`: `POST /markets` refuses a challenge on which a submission has passed. 2026-12-03 (issue #314): admins remove a comment at `DELETE /admin/comments/{id}`; comments carry `removed`. 2026-12-03 (issue #154): admins deprecate verifiers at `PUT /verifiers/{id}/deprecate`; verifiers have `deprecated`; new error code `verifier_deprecated`: `POST /markets` refuses a new challenge or market on a deprecated verifier. 2026-12-03 (issue #371): profiles and `GET /me` carry `links` (GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn, a website; public, not verified), set with `PATCH /me`. 2026-12-03 (issue #217): `GET /markets/{id}/holders` lists who holds a market and, once it is resolved, what each account made in it. 2026-12-03 (issue #370): `traders` in `GET /ranking/institutions` counts the accounts that hide their institution too. 2026-12-04 (issue #384): `priceBefore` and `priceAfter` of a quote, a fill, a trade, the tape and `/me/orders` are documented as the price of `outcome`, so for `no` they are the NO price (1 − YES); their values are unchanged.',
     },
     servers: [{ url: '/api/v1' }],
     tags: [

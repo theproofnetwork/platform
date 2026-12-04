@@ -56,6 +56,8 @@ export async function mailMentions(commentId: string, database: Database = getDb
         eq(accounts.isBot, false),
         eq(accounts.isHouse, false),
         isNull(accounts.bannedAt),
+        // Deleting (#360): from the request on, no mail.
+        isNull(accounts.deletionRequestedAt),
         eq(user.emailVerified, true),
       ),
     );
