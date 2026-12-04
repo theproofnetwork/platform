@@ -137,6 +137,30 @@ export function defaultDue(now: Date = new Date()): string {
   return localInputValue(d);
 }
 
+/**
+ * The default due date for another market on a statement (issue #388): the usual one, a year from now, but not on a
+ * day the statement already has a market due. Two people adding a market on the same day would get the same
+ * default, and the second would be refused as `market_exists`; so it moves on by 30 days until the day is free.
+ * `dues` are the existing markets' due dates, ISO.
+ */
+export function freeDefaultDue(dues: string[], now: Date = new Date()): string {
+  const days = new Set(dues.map((d) => localInputValue(new Date(d)).slice(0, 10)));
+  const date = new Date(now);
+  date.setFullYear(date.getFullYear() + 1);
+  date.setHours(23, 59, 0, 0);
+  // A statement has a handful of markets: this ends within as many steps.
+  for (let step = 0; step <= dues.length && days.has(localInputValue(date).slice(0, 10)); step += 1) {
+    date.setDate(date.getDate() + 30);
+  }
+  return localInputValue(date);
+}
+
+/** Whether a market on the statement is already due at exactly this time (what `POST /markets` refuses as `market_exists`). */
+export function dueIsTaken(dueLocal: string, dues: string[], now?: Date): boolean {
+  const due = dueFromLocal(dueLocal, now);
+  return 'dueAt' in due && dues.some((d) => new Date(d).getTime() === new Date(due.dueAt).getTime());
+}
+
 /** A slug as `MARKET_SLUG` takes it, or empty for the default. */
 function slugOf(text: string): { slug?: string } | { problem: string } {
   const slug = text.trim();
@@ -216,12 +240,13 @@ export function buildAnotherMarket(
 
 /** What `POST /markets` refusing means, to a person. Codes not here show the API's own message. */
 export const CREATE_MESSAGES: Record<string, string> = {
-  insufficient_balance: 'Your balance is below the collateral you chose.',
+  insufficient_balance:
+    'Your balance is below the collateral. Lower it with the slider, or trade until you have enough.',
   invalid_collateral: 'The collateral is outside what a market may have. Move the slider and try again.',
-  market_exists: 'A market on this statement with this due date already exists.',
+  market_exists: 'A market on this statement with this due date already exists. Pick another due date.',
   challenge_solved: 'This statement is already proved: a submission on it passed, so it takes no new markets.',
   slug_taken: 'That slug is taken. Pick another, or leave it empty.',
-  invalid_due_date: 'The due date must be in the future.',
+  invalid_due_date: 'The due date must be in the future. Pick a later one.',
   verifier_not_ready: 'The verifier is being prepared. Try again in a few minutes.',
   repository_unreachable: 'The repository could not be reached. It must be public on github.com.',
   commit_not_found: 'That commit is not in the repository.',
@@ -231,8 +256,8 @@ export const CREATE_MESSAGES: Record<string, string> = {
   snapshots_busy: 'Many repositories are being copied right now. Try again in a minute.',
   too_many_snapshots: 'You have too many repositories being copied. Wait for one to finish.',
   quota_exhausted: 'Your verification quota is used up, and the verifier must check the statement first.',
-  unauthorized: 'You are signed out: your session has ended.',
-  rate_limited: 'Too many requests. Wait a moment.',
+  unauthorized: 'You are signed out: your session has ended. Sign in again to open the market.',
+  rate_limited: 'Too many requests. Wait a moment, then press Open market again.',
 };
 
 /** Why a pending market was not opened, to a person: its `reason`. Others show only the message. */

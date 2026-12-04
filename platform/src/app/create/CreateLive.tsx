@@ -32,6 +32,8 @@ import {
   defaultVerifierIndex,
   DUE_PRESETS,
   dueFromLocal,
+  dueIsTaken,
+  freeDefaultDue,
   marketSource,
   pathOf,
   PENDING_LABEL,
@@ -201,6 +203,7 @@ function useCreate() {
       if (res.status === 201) {
         track('market_created', { pending: false });
         router.push(pathOf(body.url));
+        router.refresh(); // the balance in the header: the collateral has just left it
         return;
       }
       if (res.status === 202) {
@@ -260,9 +263,16 @@ function DueField({ value, onChange, disabled }: { value: string; onChange: (v: 
 
 const noSubscribe = () => () => {};
 
-/** The due date typed, or by default a year from now in the browser's time zone (none on the server). */
-function useDefaultDue(initial: string | null = null): [string, (v: string) => void] {
-  const fallback = useSyncExternalStore(noSubscribe, defaultDue, () => '');
+/**
+ * The due date typed, or by default a year from now in the browser's time zone (none on the server); with `dues`,
+ * the existing markets' (ISO), on a day none of them has (issue #388).
+ */
+function useDefaultDue(initial: string | null = null, dues: string[] = []): [string, (v: string) => void] {
+  const fallback = useSyncExternalStore(
+    noSubscribe,
+    () => (dues.length > 0 ? freeDefaultDue(dues) : defaultDue()),
+    () => '',
+  );
   const [typed, setTyped] = useState<string | null>(initial);
   return [typed ?? fallback, setTyped];
 }
@@ -368,7 +378,7 @@ export function NewForm({
                   name="repository"
                   value={repo}
                   onChange={(e) => changeRepo(e.target.value)}
-                  placeholder="https://github.com/you/statements"
+                  placeholder="https://github.com/you/repo/blob/<commit>/File.lean"
                   autoComplete="off"
                   spellCheck={false}
                   disabled={disabled}
@@ -537,10 +547,12 @@ export function AnotherForm({
     return Math.max(0, was >= 0 ? was : targets.findIndex((t) => t.ready));
   });
   const target = targets[index] as AnotherTarget | undefined;
-  const [due, setDue] = useDefaultDue(kept?.due || null);
+  const [due, setDue] = useDefaultDue(kept?.due || null, target?.dues);
   // No custom URL any more (#171): the slug is always made from the statement and the due date.
   const slug = '';
   const { busy, note, send } = useCreate();
+  // Said before the button, not after it is refused (issue #388): a market is already due at exactly that time.
+  const taken = target !== undefined && due !== '' && dueIsTaken(due, target.dues);
   const disabled = !target?.ready || busy || short;
   const keep = () => target && saveDraft(anotherKey(problem.id), { challengeId: target.challengeId, due, slug });
 
@@ -594,8 +606,9 @@ export function AnotherForm({
 
       <SectionHeading className="mt-6 mb-1">The market</SectionHeading>
       <DueField value={due} onChange={setDue} disabled={disabled} />
+      {taken && <Note ok={false}>A market on this statement is already due at that time. Pick another due date.</Note>}
       {depth && <CollateralField depth={depth} disabled={disabled} />}
-      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled} busy={busy} />
+      <OpenButton signedOut={signedOut} keep={keep} disabled={disabled || taken} busy={busy} />
       {note && <Note ok={note.ok}>{note.text}</Note>}
       <Fine>It is listed under P{problem.number}, beside the statement’s other markets.</Fine>
     </form>
@@ -690,7 +703,7 @@ export function CreateIntro({ add }: { add: boolean }) {
   return (
     <>
       <h1 className="mt-2 mb-1 text-center text-[30px] leading-tight font-normal max-sm:text-2xl">
-        {add ? 'Add Due Date' : 'Open a market'}
+        {add ? 'Add a due date' : 'Open a market'}
       </h1>
       {!add && (
         <p className="mx-auto mt-2 max-w-[640px] text-center text-[15px] leading-[1.55] text-subtle">
