@@ -323,6 +323,9 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   1.20 / 0.82 / 0.26 times at 60 / 70 / 80 / 90 / 95 / 99%. After a long one-way move `R` is small (15.2 at 90% for a
   maker that took the whole move): a fresh layer then has about 5% of the depth, and re-entering at the old state is
   much cheaper. Which of the two to use is a threshold on `b·KL` against `R` (open: the value).
+  **Off for now (Dec 5 review):** the reference price is the mid of the whole book, and with one side's quotes pulled a
+  0.01-share order far away sets it. In a test a layer re-anchored at 74% in a market at 50% and sold NO at 27%. Until
+  there is an anchor that costs something to move, the maker always comes back at the old state (`reanchor: false`).
 - **Budget.** At all times: the worst-case exposure of everything the maker holds plus the reserve of the levels it
   has posted is at most `K`. Each re-anchor is sized from `R = K − exposure`, so the bound is by construction.
 - **Timing.** Each step out waits for depth that has rested for a time `T` (a resting order can be cancelled, so only
