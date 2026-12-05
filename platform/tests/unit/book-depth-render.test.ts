@@ -46,6 +46,15 @@ describe('F-219-book-render: the book is drawn for a book market that carries th
     expect(html).toContain('52%');
     expect(html).toContain('Spread');
   });
+
+  it('uses one price button per level and stretches it across its row in the Book tab', () => {
+    const props = { view, failed: false, maker: makerInfo(undefined), onPick: vi.fn() };
+    const html = renderToStaticMarkup(createElement(BookDepthView, { ...props, inTab: true }));
+    const buttons = [...html.matchAll(/<button[^>]*aria-label="(?:Buy|Sell) YES at [^"]+"[^>]*>/g)];
+    expect(buttons).toHaveLength(4);
+    expect(buttons.every(([button]) => button.includes('after:inset-0'))).toBe(true);
+    expect(renderToStaticMarkup(createElement(BookDepthView, props))).not.toContain('after:inset-0');
+  });
 });
 
 describe('F-219-book-render: the book shows when the market is chosen by ?market=', () => {

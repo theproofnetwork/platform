@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { cn, Dialog, DialogContent, DialogTitle, DialogTrigger, SectionHeading } from '@/components/ui';
+import { Button, cn, Dialog, DialogContent, DialogTitle, DialogTrigger, SectionHeading } from '@/components/ui';
 import type { OutcomeLabel } from '@/components/market-types';
 import {
   cumulative,
@@ -134,6 +134,7 @@ export function BookDepthView({
                   spread={spread}
                   last={last}
                   outcome={outcome}
+                  pickRow={inTab}
                   onPick={
                     onPick &&
                     ((side, level) => {
@@ -159,6 +160,7 @@ export function BookDepthView({
           spread={spread}
           last={last}
           outcome={outcome}
+          pickRow={inTab}
           onPick={onPick}
           label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
         />
@@ -234,6 +236,7 @@ function BookTable({
   last,
   outcome,
   onPick,
+  pickRow,
   label,
 }: {
   asks: Line[];
@@ -242,6 +245,7 @@ function BookTable({
   last: number | null;
   outcome: OutcomeLabel;
   onPick?: (side: 'buy' | 'sell', level: number) => void;
+  pickRow?: boolean;
   label: string;
 }) {
   // Each level's bar against the largest single level shown.
@@ -254,7 +258,7 @@ function BookTable({
         </span>
       </div>
     ) : (
-      <Row key={l.r.row.key} r={l.r} max={max} tone={tone} outcome={outcome} onPick={onPick} />
+      <Row key={l.r.row.key} r={l.r} max={max} tone={tone} outcome={outcome} pickRow={pickRow} onPick={onPick} />
     );
   return (
     <div className="mt-2 text-xs tabular-nums" role="table" aria-label={label}>
@@ -306,12 +310,14 @@ function Row({
   tone,
   outcome,
   onPick,
+  pickRow,
 }: {
   r: CumulativeRow;
   max: bigint;
   tone: 'ask' | 'bid';
   outcome: OutcomeLabel;
   onPick?: (side: 'buy' | 'sell', level: number) => void;
+  pickRow?: boolean;
 }) {
   const { row } = r;
   const bar = levelBar(r.row, max);
@@ -322,6 +328,8 @@ function Row({
   const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
+  // Stretch the price button to the row without adding a second keyboard stop.
+  const stretch = pickRow && !!onPick;
   return (
     <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2 max-sm:h-11">
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
@@ -330,16 +338,23 @@ function Row({
           <span className={cn('h-full opacity-50', PART.yours.swatch)} style={{ width: `${bar.yours}%` }} />
         </span>
       </span>
-      <span role="cell" className="relative flex items-center gap-1 max-sm:self-stretch">
+      <span role="cell" className={cn('flex items-center gap-1 max-sm:self-stretch', !stretch && 'relative')}>
         {onPick ? (
-          <button
+          <Button
             type="button"
-            className={cn('cursor-pointer hover:underline max-sm:h-full max-sm:min-w-16 max-sm:text-left', color)}
+            size="text"
+            variant="ghost"
+            className={cn(
+              'hover:underline max-sm:h-full max-sm:min-w-16 max-sm:text-left',
+              tone === 'ask' ? 'text-down hover:text-down' : 'text-up hover:text-up',
+              stretch &&
+                'after:absolute after:inset-0 after:z-10 after:content-[""] hover:after:bg-ink/5 focus-visible:outline-none focus-visible:after:outline-1 focus-visible:after:-outline-offset-1 focus-visible:after:outline-ink',
+            )}
             onClick={() => onPick(tone === 'ask' ? 'buy' : 'sell', level)}
             aria-label={`${tone === 'ask' ? 'Buy' : 'Sell'} ${outcome.toUpperCase()} at ${levelRangeLabel(level, level)}`}
           >
-            {label}
-          </button>
+            <span className="relative">{label}</span>
+          </Button>
         ) : (
           <span className={color}>{label}</span>
         )}
