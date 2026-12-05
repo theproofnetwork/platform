@@ -67,7 +67,7 @@ export function ContractBody({ market }: { market: MarketJson }) {
           </Row>
           <Row label="Collateral">
             {money(market.collateralMicro)}
-            {market.gifted && ' (funded by the platform)'}
+            {market.gifted && ` (${money(market.sponsoredCollateralMicro)} from the platform)`}
           </Row>
           {sizeLabel && (
             <Row label={`${sizeLabel[0].toUpperCase()}${sizeLabel.slice(1)}`}>

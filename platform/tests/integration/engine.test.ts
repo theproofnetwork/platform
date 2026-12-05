@@ -121,7 +121,7 @@ describe('createMarket', () => {
     expect(await reconcileBalances(db)).toEqual([]);
   });
 
-  it('returns gifted collateral to its sponsor on resolution and void', async () => {
+  it('returns legacy gifted collateral to its sponsor on resolution and void', async () => {
     const creator = await makeTrader('creator', 0n);
     const actor = await makeTrader('operator', 0n);
     const treasuryId = await givenGiftTreasury(2n);
@@ -130,6 +130,7 @@ describe('createMarket', () => {
 
     const resolved = await makeMarket(creator.id, 'resolves');
     const voided = await makeMarket(creator.id, 'voids');
+    await db.update(markets).set({ sponsoredCollateralMicro: null });
     expect(await balanceOf(treasuryId)).toBe(0n);
     expect(await resolve(resolved.marketId, 'no', null, db)).toBe(true);
     expect(await balanceOf(treasuryId)).toBe(collateral);

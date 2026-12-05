@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, challenges, markets, outcomes, pendingMarkets, verifiers } from '@/db/schema';
+import { accounts, challenges, markets, outcomes, pendingMarkets, settings, verifiers } from '@/db/schema';
 import { MAX_MARKET_COLLATERAL_MICRO } from '@/lib/market-depth';
 import { problemForecast } from '@/server/cards';
 import {
@@ -14,6 +14,8 @@ import {
 } from '@/server/engine';
 import { EngineError } from '@/server/errors';
 import { settlePendingMarkets } from '@/server/pending-markets';
+import { TRADE_FEE_BPS_KEY } from '@/server/settings';
+import { accountSettlements } from '@/server/views';
 import { decideCheck, standInChecking } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
 import {
@@ -385,44 +387,87 @@ describe('F-386: a market that waits for a check keeps the chosen collateral', (
   });
 });
 
-describe('F-386 and #381: a free creation covers the usual collateral only', () => {
-  it('a larger collateral is paid by the creator, who keeps the free creation; the usual one is the treasury’s', async () => {
-    const creator = await makeTrader('creator');
-    const treasuryId = await givenGiftTreasury(4n);
+describe('#429: the gift covers the standard part of any collateral', () => {
+  it('charges only the excess and refuses a required gift after it has been used', async () => {
+    const { account: creator, token } = await personWithToken('alice');
+    const treasuryId = await givenGiftTreasury(2n);
     const usual = marketCollateralMicro();
+    const extra = 50n * UNIT;
     const before = await totalBalance();
-    const more = 200n * UNIT;
-    const paid = await open(creator.id, more);
-    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
-    expect(await balanceOf(treasuryId)).toBe(4n * usual);
-    const [market] = await db.select().from(markets).where(eq(markets.id, paid.marketId));
-    expect(market.collateralSponsorId).toBeNull();
+    const challenge = await makeChallenge('gifted-depth');
+    const ask = (days: number, requireGift: boolean) =>
+      api('POST', '/markets', {
+        token,
+        body: { challenge: challenge.slug, dueAt: inDays(days), collateralMicro: String(usual + extra), requireGift },
+      });
+
+    expect(await ask(30, true)).toMatchObject({
+      status: 201,
+      body: { gifted: true, collateralMicro: String(usual + extra), sponsoredCollateralMicro: String(usual) },
+    });
+    const [market] = await db.select().from(markets);
+    expect(market.collateralSponsorId).toBe(treasuryId);
+    expect(await balanceOf(market.makerAccountId)).toBe(usual + extra);
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - extra);
+    expect(await balanceOf(treasuryId)).toBe(usual);
+    expect(await totalBalance()).toBe(before);
+
+    expect(await ask(60, true)).toMatchObject({ status: 409, body: { error: { code: 'market_gift_unavailable' } } });
+    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - extra);
+    expect(await db.select().from(markets)).toHaveLength(1);
+    expect((await api('GET', '/me', { token })).body.freeMarketCreations).toBe(0);
+  });
+
+  it('retains the gift and both balances when the creator cannot pay the excess', async () => {
+    const creator = await makeTrader('creator', 49n * UNIT);
+    const treasuryId = await givenGiftTreasury(1n);
+    const usual = marketCollateralMicro();
+    await expect(open(creator.id, usual + 50n * UNIT)).rejects.toMatchObject({ code: 'insufficient_balance' });
+    expect(await db.select().from(markets)).toHaveLength(0);
+    expect(await balanceOf(creator.id)).toBe(49n * UNIT);
+    expect(await balanceOf(treasuryId)).toBe(usual);
     const [account] = await db.select().from(accounts).where(eq(accounts.id, creator.id));
     expect(account.freeMarketCreations).toBe(1);
 
-    // Asking for a gift with more than the usual collateral is refused before anything moves.
-    made += 1;
-    const challenge = await makeChallenge(`depth-${made}`);
-    await expect(
-      createMarket(
-        {
-          challengeId: challenge.id,
-          creatorId: creator.id,
-          dueAt: inDays(30),
-          collateralMicro: more,
-          requireGift: true,
-        },
-        db,
-      ),
-    ).rejects.toMatchObject({ code: 'market_gift_unavailable' });
-    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
+    await open(creator.id, usual + 49n * UNIT);
+    expect(await balanceOf(creator.id)).toBe(0n);
+    expect(await balanceOf(treasuryId)).toBe(0n);
+  });
 
-    // The usual collateral is the gift: the treasury pays, the creator keeps their balance and spends the creation.
-    const gifted = await open(creator.id);
-    expect(await balanceOf(creator.id)).toBe(STARTING_MICRO - more);
-    expect(await balanceOf(treasuryId)).toBe(3n * usual);
-    const [giftedMarket] = await db.select().from(markets).where(eq(markets.id, gifted.marketId));
-    expect(giftedMarket.collateralSponsorId).toBe(treasuryId);
+  it('returns each contribution on void and splits the remainder on resolution', async () => {
+    const creator = await makeTrader('creator', 100n * UNIT);
+    const actor = await makeTrader('operator', 0n);
+    const trader = await makeTrader('trader');
+    const treasuryId = await givenGiftTreasury(2n);
+    const usual = marketCollateralMicro();
+    const extra = 50n * UNIT;
+    const total = usual + extra;
+    const before = await totalBalance();
+    await db.update(accounts).set({ freeMarketCreations: 2 }).where(eq(accounts.id, creator.id));
+    await db.insert(settings).values({ key: TRADE_FEE_BPS_KEY, value: 500 });
+
+    const resolved = await open(creator.id, total);
+    const voided = await open(creator.id, total);
+    const [yes] = resolved.outcomeIds;
+    const fill = await trade(trader.id, resolved.marketId, yes, 50n * UNIT, STARTING_MICRO, null, db);
+    const remainder = (await balanceOf(await makerOf(resolved.marketId))) - 50n * UNIT - fill.feeMicro;
+    expect(fill.feeMicro).toBeGreaterThan(0n);
+    expect(total - remainder).toBeGreaterThan(fill.feeMicro);
+    const creatorPart = (remainder * extra) / total;
+    expect(await resolve(resolved.marketId, 'yes', null, db)).toBe(true);
+    const creatorFee = (fill.feeMicro * extra) / total;
+    const treasuryPart = remainder - creatorPart + fill.feeMicro - creatorFee;
+    expect(await balanceOf(creator.id)).toBe(creatorPart + creatorFee);
+    expect(await balanceOf(treasuryId)).toBe(treasuryPart);
+    expect((await accountSettlements(creator.id, { limit: 10 }, db)).items).toMatchObject([
+      { collateral: { collateralMicro: extra, returnedMicro: creatorPart } },
+    ]);
+
+    const refund = await voidMarket(voided.marketId, actor.id, 'test void', db);
+    expect(refund.creatorMicro).toBe(extra);
+    expect(refund.refunds).toMatchObject([{ accountId: treasuryId, refundMicro: usual }]);
+    expect(await balanceOf(creator.id)).toBe(creatorPart + creatorFee + extra);
+    expect(await balanceOf(treasuryId)).toBe(treasuryPart + usual);
     expect(await totalBalance()).toBe(before);
   });
 });
