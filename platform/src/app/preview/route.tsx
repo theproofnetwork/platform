@@ -35,7 +35,7 @@ async function draw(): Promise<Response> {
   const headline = HEADLINES[HEADLINE_DEFAULT];
 
   return new ImageResponse(
-    <Frame foot="Prediction markets, settled by the Lean proof checker">
+    <Frame foot="Prediction markets, settled by machine-checked proofs">
       <div style={{ display: 'flex', fontFamily: SERIF, fontSize: 54, lineHeight: 1.1 }}>
         {plainTitle(headline.title)}
       </div>

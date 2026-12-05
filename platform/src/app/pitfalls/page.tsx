@@ -16,7 +16,7 @@ export default function PitfallsPage() {
   return (
     <ProsePage
       title="Common pitfalls"
-      intro="A problem's title and description are written by whoever opened it, and nobody checks them. A market resolves on its Lean statement alone, checked by its verifier. Before you trade, make sure you know what that statement says."
+      intro="A problem's title and description are written by whoever opened it, and nobody checks them. A market resolves under its pinned challenge and verifier rules. Read both before trading. The examples below use Lean."
     >
       <ProseSection title="Check your understanding">
         <ul className="list-disc space-y-2 pl-5">

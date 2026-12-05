@@ -92,3 +92,77 @@ verifiers/tools/local.py manifest.json --image "ghcr.io/you/run@sha256:…=$PWD/
 Images must be public, pinned by digest, for linux/amd64, under 10 GB packed, and on ghcr.io, docker.io, quay.io, registry.gitlab.com or public.ecr.aws. Write the registry's name even for Docker Hub. The platform copies them when you register (`POST /api/v1/verifiers`), so a market keeps working if you delete them. The verifier is `preparing` until that is done; then it is `ready` for markets.
 
 Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}`: at most 5 tools, each a lower-case name (`a-z0-9-`) and a plain version (letters, digits and `.-+_`, at most 40 characters, not starting with `-`, and not a word for a moving target such as `latest`, `stable`, `nightly`, `main`, `master`, `head`, `any` or `none`). Its page shows them; the card shows them for an official verifier only. The slugs `lean`, `official` and `admin`, and those starting `lean-v<digit>`, `qed` or `proofexchange`, are reserved for admins. They belong to the commit you register and can't be changed later, so take them from that commit: for the Lean verifier, the workflow that publishes its images prints them (`versions.json`, read from its `toolchain/toolchain.lock`).
+
+## Challenge presentation
+
+Put challenge presentation in `presentation.challenge`. Use `titleFrom` to suggest the editable market
+title from a declared string field. Set `titleStyle` to `identifier` to turn a dotted identifier into a readable title.
+Use `moduleFromLink` with a `field` and an `extension` to turn a pinned file link into a dotted module name.
+Use `rules.text` for what traders should know and `rules.docsPath`
+for a file in the verifier repository, linked at the registered commit. Any declared field can have an
+`example` that passes that field's validation.
+
+A statement preview has a `label`, optional `language`, and a `source`. A repository-backed challenge
+can use a required string field with `format: "repo_path"`:
+
+```json
+{
+  "titleFrom": "task",
+  "statement": {
+    "label": "Challenge statement",
+    "language": "text",
+    "source": { "kind": "snapshotFile", "pathField": "statement_path" }
+  },
+  "rules": {
+    "text": "The certificate must establish the identity for every natural number n.",
+    "docsPath": "docs/rules.md"
+  }
+}
+```
+
+For a tailored preview, set `source` to `{ "kind": "checkOutput", "ref": "statement.preview" }`.
+The named `check_challenge` step declares that output as JSON, at most 160 KB, and lists it in `evidence`.
+Its value has a `text` string of up to 20,000 characters, and optionally a `location` with `path`,
+`startLine`, and `endLine` in the pinned challenge snapshot. Only the first passing check supplies the
+preview. Supported highlighting includes Lean 4, Python and JavaScript. Other languages display plain text.
+The preview is for reading and search. Use the existing `results` mapping for files later entry points judge.
+
+## Submission methods
+
+Use `submissionMethods` to offer several workflows, including several with the same source. Each method
+names an entry point and its fields. Use the same ID in `presentation.submissionMethods` to give the method
+a label and optional instructions, a repository-relative documentation path, and upload picker hints.
+
+```json
+{
+  "submissionMethods": {
+    "compiled": {
+      "source": "upload",
+      "entrypoint": "verify_compiled",
+      "fields": {
+        "target": { "type": "string", "label": "Target declaration" }
+      }
+    }
+  },
+  "presentation": {
+    "submissionMethods": {
+      "compiled": {
+        "label": "Upload a compiled proof",
+        "instructions": "Build the export using the tools for this release.",
+        "docsPath": "docs/export.md",
+        "upload": { "extensions": [".zst"], "mediaTypes": ["application/zstd"] }
+      }
+    }
+  }
+}
+```
+
+Declare the referenced pipeline in `entrypoints`. A repository method takes `job.submission` and receives
+its fields in `submission.params` in `/in/job.json`. An upload method takes `job.export` and receives its
+fields in `export.params`. Both can read the pinned challenge and the applicable results of `check_challenge`.
+Each needs a trusted check. The file picker hints help users choose a file. The entry point validates the bytes.
+
+Clients read `GET /verifiers/{id}` for the available methods and send the method ID as `method` alongside
+the submission `locator`. When several methods share the locator's source type, the ID is required. Upload
+clients can supply the market ID, method ID and field values to `POST /exports` for validation before upload.
+Manifests without `submissionMethods` keep using `verify` and optionally `verify_export`.

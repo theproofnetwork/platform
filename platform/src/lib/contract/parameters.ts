@@ -6,16 +6,21 @@ import { z } from 'zod';
  * small, and checking a value runs nothing of the verifier's.
  */
 
-const FieldName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
+export const FieldName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
+const REPO_PATH = /^(?:(?!\.{1,2}(?:\/|$))[A-Za-z0-9._ -]+\/)*(?!\.{1,2}$)[A-Za-z0-9._ -]+$/;
+export const RepositoryPath = z.string().max(512).regex(REPO_PATH);
+const Example = z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.string().max(100)).max(50)]);
 const base = {
   label: z.string().trim().min(1).max(60),
   description: z.string().max(500).optional(),
   optional: z.boolean().default(false),
+  example: Example.optional(),
 };
 const Choice = z.string().min(1).max(100);
 
 /** Names the platform knows how to show: a Lean module's file, a declaration in it. No patterns of the verifier's own. */
 export const FORMATS = {
+  repo_path: REPO_PATH,
   text: /^[^\p{Cc}]*$/u,
   lean_module: /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/,
   lean_name: /^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/,
@@ -25,7 +30,7 @@ const Field = z.discriminatedUnion('type', [
   z.strictObject({
     ...base,
     type: z.literal('string'),
-    format: z.enum(['text', 'lean_module', 'lean_name']).default('text'),
+    format: z.enum(['text', 'repo_path', 'lean_module', 'lean_name']).default('text'),
     maxLength: z.number().int().min(1).max(2000).default(200),
   }),
   z.strictObject({
@@ -41,7 +46,14 @@ const Field = z.discriminatedUnion('type', [
 ]);
 export type Field = z.infer<typeof Field>;
 
-const Fields = z.record(FieldName, Field).refine((f) => Object.keys(f).length <= 20, 'at most 20 fields');
+export const Fields = z.record(FieldName, Field).superRefine((fields, ctx) => {
+  if (Object.keys(fields).length > 20) ctx.addIssue({ code: 'custom', message: 'at most 20 fields' });
+  for (const [name, field] of Object.entries(fields)) {
+    if (field.example !== undefined && checkValue(field, field.example) === null) {
+      ctx.addIssue({ code: 'custom', path: [name, 'example'], message: 'example must be a valid field value' });
+    }
+  }
+});
 export type Fields = z.infer<typeof Fields>;
 
 export const Parameters = z.strictObject({
@@ -93,7 +105,7 @@ function checkValue(field: Field, value: Value): Value | null {
         value.length <= field.maxLength &&
         // Half a character can't be stored.
         value.isWellFormed() &&
-        FORMATS[field.format].test(value)
+        (field.format === 'repo_path' ? RepositoryPath.safeParse(value).success : FORMATS[field.format].test(value))
         ? value
         : null;
     case 'integer':

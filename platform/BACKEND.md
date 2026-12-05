@@ -2,6 +2,14 @@
 
 What is built, why, and how to run it (issues #8 and #10). Not in production yet. The formats are in `src/lib/contract` (JSON Schemas: `../contract`); writing a verifier: [verifiers/README.md](../verifiers/README.md); the Lean verifier: [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-verifier).
 
+## Statement previews and proof uploads
+
+The application records a verifier-authored preview after its first passing challenge check, from a declared
+retained JSON report. Snapshot previews read the selected path when the platform copies the challenge.
+Both store preview text in the existing statement search column. Renderers treat the text as untrusted display
+data. New proof uploads use an extension-free, account-scoped content key. The store also checks for older
+`.zst` keys, and queued leases retain the key they already carry.
+
 ## Parts
 
 | Part                                               | Where                                          | Task                                                                                                | Can reach                                                                                                             |

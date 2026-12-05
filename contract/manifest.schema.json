@@ -131,6 +131,28 @@
                         "default": false,
                         "type": "boolean"
                       },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
+                      },
                       "type": {
                         "type": "string",
                         "const": "string"
@@ -140,6 +162,7 @@
                         "type": "string",
                         "enum": [
                           "text",
+                          "repo_path",
                           "lean_module",
                           "lean_name"
                         ]
@@ -172,6 +195,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -210,6 +255,28 @@
                         "default": false,
                         "type": "boolean"
                       },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
+                      },
                       "type": {
                         "type": "string",
                         "const": "boolean"
@@ -236,6 +303,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -274,6 +363,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -334,6 +445,28 @@
                         "default": false,
                         "type": "boolean"
                       },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
+                      },
                       "type": {
                         "type": "string",
                         "const": "string"
@@ -343,6 +476,7 @@
                         "type": "string",
                         "enum": [
                           "text",
+                          "repo_path",
                           "lean_module",
                           "lean_name"
                         ]
@@ -375,6 +509,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -413,6 +569,28 @@
                         "default": false,
                         "type": "boolean"
                       },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
+                      },
                       "type": {
                         "type": "string",
                         "const": "boolean"
@@ -439,6 +617,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -477,6 +677,28 @@
                       "optional": {
                         "default": false,
                         "type": "boolean"
+                      },
+                      "example": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2000
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 50,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 100
+                            }
+                          }
+                        ]
                       },
                       "type": {
                         "type": "string",
@@ -723,6 +945,511 @@
         ],
         "additionalProperties": false
       }
+    },
+    "submissionMethods": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "repository",
+              "upload"
+            ]
+          },
+          "entrypoint": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "fields": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "optional": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "example": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "string"
+                    },
+                    "format": {
+                      "default": "text",
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "repo_path",
+                        "lean_module",
+                        "lean_name"
+                      ]
+                    },
+                    "maxLength": {
+                      "default": 200,
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2000
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "optional": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "example": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "integer"
+                    },
+                    "min": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "max": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "optional": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "example": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "boolean"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "optional": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "example": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "choice"
+                    },
+                    "options": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "type",
+                    "options"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 60
+                    },
+                    "description": {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    "optional": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "example": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "maxLength": 100
+                          }
+                        }
+                      ]
+                    },
+                    "type": {
+                      "type": "string",
+                      "const": "choices"
+                    },
+                    "options": {
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      }
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "type",
+                    "options"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "source",
+          "entrypoint"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "presentation": {
+      "type": "object",
+      "properties": {
+        "submissionMethods": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "docsPath": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^(?:(?!\\.{1,2}(?:\\/|$))[A-Za-z0-9._ -]+\\/)*(?!\\.{1,2}$)[A-Za-z0-9._ -]+$"
+              },
+              "upload": {
+                "type": "object",
+                "properties": {
+                  "extensions": {
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\.[a-z0-9][a-z0-9.+-]{0,20}$"
+                    }
+                  },
+                  "mediaTypes": {
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9.+-]{0,62}\\/[a-z0-9][a-z0-9.+-]{0,62}$"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "challenge": {
+          "type": "object",
+          "properties": {
+            "titleFrom": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,31}$"
+            },
+            "titleStyle": {
+              "type": "string",
+              "enum": [
+                "text",
+                "identifier"
+              ]
+            },
+            "moduleFromLink": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                },
+                "extension": {
+                  "type": "string",
+                  "pattern": "^\\.[a-z0-9][a-z0-9.+-]{0,20}$"
+                }
+              },
+              "required": [
+                "field",
+                "extension"
+              ],
+              "additionalProperties": false
+            },
+            "rules": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "docsPath": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^(?:(?!\\.{1,2}(?:\\/|$))[A-Za-z0-9._ -]+\\/)*(?!\\.{1,2}$)[A-Za-z0-9._ -]+$"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "statement": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "language": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_+-]{0,31}$"
+                },
+                "source": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "snapshotFile"
+                        },
+                        "pathField": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "pathField"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "checkOutput"
+                        },
+                        "ref": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,31}\\.[a-z][a-z0-9_]{0,31}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "ref"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "label",
+                "source"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

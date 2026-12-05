@@ -1,5 +1,7 @@
 'use client';
 
+import { FORMATS, RepositoryPath } from '@/lib/contract/parameters';
+
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
@@ -38,6 +40,7 @@ import {
   PENDING_LABEL,
   presetDue,
   suggestedMarketTitle,
+  pinnedFilePath,
   type Built,
   type CreateVerifier,
   type PendingMarketJson,
@@ -372,18 +375,52 @@ export function NewForm({
   const source = marketSource(repo);
   const commit = editedCommit ?? source.commit ?? '';
   const fields = Object.entries(verifier?.fields ?? {});
-  const moduleField = fields.find(([, field]) => field.type === 'string' && field.format === 'lean_module');
-  const moduleSuggestion =
-    verifier?.source === 'required' &&
-    moduleField?.[1].type === 'string' &&
-    source.module &&
-    source.module.length <= moduleField[1].maxLength &&
-    inputs[moduleField[0]] === undefined
-      ? source.module
+  const display = verifier?.presentation;
+  const snapshot = display?.statement?.source;
+  const moduleLink = display?.moduleFromLink;
+  const path = pinnedFilePath(repo);
+  const localPath = RepositoryPath.safeParse(path).data;
+  const moduleName =
+    moduleLink && localPath?.endsWith(moduleLink.extension)
+      ? localPath.slice(0, -moduleLink.extension.length).replaceAll('/', '.')
       : null;
-  const values = moduleField && moduleSuggestion ? { ...inputs, [moduleField[0]]: moduleSuggestion } : inputs;
-  const theoremField = fields.find(([, field]) => field.type === 'string' && field.format === 'lean_name');
-  const title = editedTitle ?? suggestedMarketTitle(theoremField ? inputs[theoremField[0]] : undefined);
+  const moduleField = display?.statement
+    ? undefined
+    : fields.find(([, field]) => field.type === 'string' && field.format === 'lean_module');
+  const sourceField = snapshot?.kind === 'snapshotFile' ? snapshot.pathField : (moduleLink?.field ?? moduleField?.[0]);
+  const suggested = snapshot?.kind === 'snapshotFile' ? localPath : moduleLink ? moduleName : source.module;
+  const field = sourceField ? verifier?.fields[sourceField] : undefined;
+  const sourceSuggestion =
+    verifier?.source === 'required' &&
+    sourceField &&
+    field?.type === 'string' &&
+    suggested &&
+    suggested.length <= field.maxLength &&
+    FORMATS[field.format].test(suggested) &&
+    inputs[sourceField] === undefined
+      ? suggested
+      : null;
+  const values = sourceField && sourceSuggestion ? { ...inputs, [sourceField]: sourceSuggestion } : inputs;
+  const theoremField = fields.find(([, spec]) => spec.type === 'string' && spec.format === 'lean_name');
+  const titleField = display?.titleFrom ? verifier?.fields[display.titleFrom] : undefined;
+  const pathExample =
+    field?.type === 'string' && typeof field.example === 'string' && snapshot?.kind === 'snapshotFile'
+      ? field.example
+      : moduleLink
+        ? `File${moduleLink.extension}`
+        : moduleField || !display
+          ? 'File.lean'
+          : 'challenge.txt';
+  const suggestedTitle = display?.titleFrom ? values[display.titleFrom] : undefined;
+  const title =
+    editedTitle ??
+    (display?.titleFrom
+      ? display.titleStyle === 'identifier'
+        ? suggestedMarketTitle(suggestedTitle)
+        : typeof suggestedTitle === 'string' && suggestedTitle.trim().length <= 300
+          ? suggestedTitle.trim()
+          : ''
+      : suggestedMarketTitle(theoremField ? inputs[theoremField[0]] : undefined));
 
   function changeRepo(text: string) {
     const next = marketSource(text);
@@ -438,7 +475,7 @@ export function NewForm({
                   name="repository"
                   value={repo}
                   onChange={(e) => changeRepo(e.target.value)}
-                  placeholder="https://github.com/you/repo/blob/<commit>/File.lean"
+                  placeholder={`https://github.com/you/repo/blob/<commit>/${pathExample}`}
                   autoComplete="off"
                   spellCheck={false}
                   disabled={disabled}
@@ -475,8 +512,8 @@ export function NewForm({
                   disabled={disabled}
                   showRequirement
                 />
-                {name === moduleField?.[0] && moduleSuggestion && (
-                  <Fine>Suggested from the file path. Check the module name.</Fine>
+                {name === sourceField && sourceSuggestion && (
+                  <Fine>Suggested from the repository link. Check this value.</Fine>
                 )}
               </div>
             ))}
@@ -488,13 +525,15 @@ export function NewForm({
           name="title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="There are infinitely many twin primes"
+          placeholder={typeof titleField?.example === 'string' ? titleField.example : 'A short title for the challenge'}
           maxLength={300}
           disabled={disabled}
           required
         />
         {title && editedTitle === null && (
-          <span className="block text-xs text-faint">Suggested from the theorem name. You can edit it.</span>
+          <span className="block text-xs text-faint">
+            Suggested from {titleField?.label ?? 'the theorem name'}. You can edit it.
+          </span>
         )}
       </Field>
       <div className="mt-2.5 font-sans text-[13px] text-muted">

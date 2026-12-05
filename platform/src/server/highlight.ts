@@ -14,7 +14,7 @@ let highlighter: Promise<HighlighterCore> | null = null;
 function load(): Promise<HighlighterCore> {
   highlighter ??= createHighlighterCore({
     themes: [import('@shikijs/themes/github-light')],
-    langs: [import('@shikijs/langs/lean4')],
+    langs: [import('@shikijs/langs/lean4'), import('@shikijs/langs/python'), import('@shikijs/langs/javascript')],
     engine: createJavaScriptRegexEngine({ forgiving: true }),
   });
   return highlighter;
@@ -26,12 +26,13 @@ export const MAX_HIGHLIGHT_LINE = 2000;
 /** And a statement longer than this in all is shown plain too (#78's review): tokens cost several times the text. */
 export const MAX_HIGHLIGHT_TOTAL = 20_000;
 
-export async function highlightLean(code: string): Promise<StatementToken[][] | null> {
+export async function highlightStatement(code: string, language = 'lean4'): Promise<StatementToken[][] | null> {
+  if (!['lean4', 'python', 'javascript'].includes(language)) return null;
   if (code.length > MAX_HIGHLIGHT_TOTAL || code.split('\n').some((line) => line.length > MAX_HIGHLIGHT_LINE))
     return null;
   try {
     const h = await load();
-    const { tokens } = h.codeToTokens(code, { lang: 'lean4', theme: 'github-light' });
+    const { tokens } = h.codeToTokens(code, { lang: language, theme: 'github-light' });
     return tokens.map((line) =>
       line.map((t) => ({
         text: t.content,
@@ -45,3 +46,5 @@ export async function highlightLean(code: string): Promise<StatementToken[][] | 
     return null;
   }
 }
+
+export const highlightLean = highlightStatement;

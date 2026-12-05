@@ -1,3 +1,5 @@
+import type { StatementLocation } from '@/lib/contract';
+import type { Prize } from '@/lib/prizes';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -419,6 +421,7 @@ export const challenges = pgTable(
      * again (the API shows both as null). Display and search only, like `source`.
      */
     statement: text('statement'),
+    statementLocation: jsonb('statement_location').$type<StatementLocation>(),
     /**
      * How many lines the repository has at the commit (#78): every text file's, as its snapshot counted them
      * (`lineCount` in a fetch node's report). Null from a node from before it, or before this column: the
@@ -542,6 +545,8 @@ export const problems = pgTable(
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
+    /** A prize association curated by the platform. */
+    prize: jsonb('prize').$type<Prize>(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /** The latest comment's time, for "recently active" (`server/comments.ts`). */
@@ -1166,6 +1171,8 @@ export const submissions = pgTable(
     exportSource: text('export_source'),
     /** The values of the verifier's fields for a submission. */
     params: jsonb('params').$type<Values>().notNull(),
+    /** The method in the pinned manifest. Null uses the original method for the source type. */
+    method: text('method'),
     status: submissionStatus('status').notNull().default('queued'),
     /** A stable reason code from the verifier or runner, such as `disallowed_axiom`. */
     reason: text('reason'),
@@ -1205,11 +1212,26 @@ export const submissions = pgTable(
     index('submissions_account_id_idx').on(t.accountId),
     // One live submission per account, locator and pair: whose quota a run needs must not matter to others. One without a verdict may be tried again.
     uniqueIndex('submissions_locator_key')
-      .on(t.challengeId, t.verifierId, t.accountId, t.repoUrl, t.commit, sql`md5(${t.params}::text)`)
+      .on(
+        t.challengeId,
+        t.verifierId,
+        t.accountId,
+        t.repoUrl,
+        t.commit,
+        sql`coalesce(${t.method}, '')`,
+        sql`md5(${t.params}::text)`,
+      )
       .where(sql`status not in ('couldnt_finish', 'stalled')`),
     // The same for exports, which have no repository: one live submission per account, file and pair.
     uniqueIndex('submissions_export_key')
-      .on(t.challengeId, t.verifierId, t.accountId, t.sha256)
+      .on(
+        t.challengeId,
+        t.verifierId,
+        t.accountId,
+        t.sha256,
+        sql`coalesce(${t.method}, '')`,
+        sql`md5(${t.params}::text)`,
+      )
       .where(sql`export_bytes is not null and status not in ('couldnt_finish', 'stalled')`),
     check(
       'submissions_repository_or_export',

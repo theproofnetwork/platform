@@ -1,4 +1,4 @@
-import type { Manifest } from '@/lib/contract';
+import { MAX_STATEMENT_TEXT, type Manifest } from '@/lib/contract';
 import { randomBytes } from 'node:crypto';
 import { and, count, eq, gt, isNull } from 'drizzle-orm';
 import { getDb } from '@/db';
@@ -114,9 +114,22 @@ export async function createChallenge(
   const found = await existing();
   if (found) return { challenge: found, created: false };
 
-  const moduleName = valueOf(fields, 'lean_module', params);
-  const theorem = valueOf(fields, 'lean_name', params);
-  const taken = git ? await snapshot(git, moduleName ? modulePath(moduleName) : undefined, input.createdBy) : null;
+  const display = verifier.manifest.presentation?.challenge?.statement?.source;
+  const moduleName = display ? null : valueOf(fields, 'lean_module', params);
+  const theorem = display ? null : valueOf(fields, 'lean_name', params);
+  const path =
+    display?.kind === 'snapshotFile'
+      ? String(params[display.pathField])
+      : moduleName
+        ? modulePath(moduleName)
+        : undefined;
+  const taken = git ? await snapshot(git, path, input.createdBy) : null;
+  const statement =
+    display?.kind === 'snapshotFile'
+      ? (taken?.keptFile?.slice(0, MAX_STATEMENT_TEXT).toWellFormed().replaceAll('\0', '�') ?? null)
+      : taken?.keptFile && theorem
+        ? (fullStatement(taken.keptFile, theorem) ?? '')
+        : null;
   try {
     const challenge = await withFreeSlug(input.slug ?? slugify(input.title, 'challenge'), !!input.slug, (slug) =>
       database.transaction(async (tx) => {
@@ -134,8 +147,9 @@ export async function createChallenge(
             sha256: taken?.snapshot.sha256 ?? null,
             bundleSha256: taken?.snapshot.bundleSha256 ?? null,
             sourcesSha256: taken?.sources?.sha256 ?? null,
-            source: taken?.keptFile ?? null,
-            statement: taken?.keptFile && theorem ? (fullStatement(taken.keptFile, theorem) ?? '') : null,
+            source: display ? null : (taken?.keptFile ?? null),
+            statement,
+            statementLocation: display?.kind === 'snapshotFile' && path && statement ? { path } : null,
             // The repository's lines, from the snapshot (#78); null from a fetch node from before it.
             sourceLines: taken?.lineCount ?? null,
             createdBy: input.createdBy,

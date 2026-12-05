@@ -1,7 +1,7 @@
-import { desc, like } from 'drizzle-orm';
-import type { Challenge, Verifier } from '@/db/schema';
+import { and, desc, eq, isNull, like } from 'drizzle-orm';
+import { challenges, type Challenge, type Verifier } from '@/db/schema';
 import { runs, type Run, type RunPayload } from '@/db/verify-schema';
-import { CHECK_CHALLENGE, type Manifest } from '@/lib/contract';
+import { CHECK_CHALLENGE, StatementPreview, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
@@ -44,7 +44,24 @@ export async function checkState(
   const count = checks.length;
   const last = checks[0] as Run | undefined;
   if (last?.status === 'running') return { state: 'running', count };
-  if (checks.some(passed)) return { state: 'passed', count };
+  const firstPassed = checks.filter(passed).at(-1);
+  if (firstPassed) {
+    const preview = verifier.manifest.presentation?.challenge?.statement?.source;
+    if (preview?.kind === 'checkOutput' && challenge.statement === null) {
+      const [step, name] = preview.ref.split('.');
+      const reports = await reportsOf(database, firstPassed.id);
+      const output = reports.find((r) => r.step === step)?.outputs.find((o) => o.name === name);
+      const result = StatementPreview.safeParse(output?.value);
+      await database
+        .update(challenges)
+        .set({
+          statement: result.success ? result.data.text : '',
+          statementLocation: result.success && challenge.repoUrl ? (result.data.location ?? null) : null,
+        })
+        .where(and(eq(challenges.id, challenge.id), isNull(challenges.statement)));
+    }
+    return { state: 'passed', count };
+  }
   const recent = final || (last?.endedAt && now.getTime() - last.endedAt.getTime() < FAILED_FOR_MS);
   if (last && recent && last.status === 'stalled') {
     return { state: 'failed', error: notChecked('too many failures on our side'), count };

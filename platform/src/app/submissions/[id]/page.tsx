@@ -76,7 +76,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
   const pending = isPending(s.status);
   // The end of a failed step's log comes on lines of its own (#313): plain text, in a block of its own.
   const message = s.message && !pending ? messageParts(s.message) : null;
-  const params_ = isExport(s.locator) ? [] : Object.entries(s.locator.params);
+  const params_ = Object.entries(s.locator.params ?? {});
   // Admins can move a stalled submission on (issue #109).
   const operator = s.status === 'stalled' && (await viewerFromHeaders(await headers()))?.isAdmin === true;
 
@@ -173,6 +173,11 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
               )}
             </KeyValue>
           </>
+        )}
+        {s.methodLabel && (
+          <KeyValue label="Submission method">
+            <span className="text-xs">{s.methodLabel}</span>
+          </KeyValue>
         )}
         {params_.map(([k, v]) => (
           <KeyValue key={k} label={k}>

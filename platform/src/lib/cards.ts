@@ -41,6 +41,14 @@ export interface CardVerifier {
   versions: Record<string, string>;
 }
 
+export type VerifierSource = Pick<CardVerifier, 'repoUrl' | 'folder'>;
+
+/** Releases from the same verifier repository and folder belong to one verifier. */
+export function hasMultipleVerifiers(verifiers: VerifierSource[]): boolean {
+  const first = verifiers[0];
+  return verifiers.some((v) => v.repoUrl !== first.repoUrl || v.folder !== first.folder);
+}
+
 export interface CardJson {
   problem: { id: string; number: number; slug: string; title: string };
   verifier: CardVerifier;

@@ -1,6 +1,6 @@
 /**
  * The home page's headline, A/B tested (#171): an action ("Bet on what gets proved.") against what it is
- * ("Prediction markets for math problems."). Each visitor gets one arm, kept in a cookie, and Umami tags
+ * ("Prediction markets for verifiable problems."). Each visitor gets one arm, kept in a cookie, and Umami tags
  * every hit of theirs with it (`headline-a`, `headline-b`), so the arms' bounce rates can be compared in its
  * dashboard (filter by tag). No account, no personal data: only which arm.
  *
@@ -13,10 +13,10 @@ export const HEADLINE_COOKIE = 'headline';
 export const HEADLINE_TEST_RUNNING: boolean = false;
 
 export const HEADLINES = {
-  a: { title: 'Bet on what gets proved.', subtitle: 'Prediction markets on math, settled by the Lean proof checker.' },
+  a: { title: 'Bet on what gets proved.', subtitle: 'Prediction markets settled by machine-checked proofs.' },
   b: {
-    title: 'Prediction markets for math problems.',
-    subtitle: 'Bet on which theorems will be proven in Lean, and when.',
+    title: 'Prediction markets for verifiable problems.',
+    subtitle: 'Bet on which problems will be solved, and when.',
   },
 } as const;
 

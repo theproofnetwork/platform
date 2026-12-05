@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { expectedShiftDays, forecast, incoherent, isotonic } from '@/lib/forecast';
+import { expectedShiftDays, forecast, forecastLabel, incoherent, isotonic } from '@/lib/forecast';
 import { costToTrade, prices } from '@/lib/lmsr';
 import { betToPrice, expectedGain, logit, priceAfterSpend } from '@/lib/lmsr-curve';
 
@@ -164,4 +164,13 @@ describe('I77-AC4: a belief becomes the bets that move each market to it, and ba
     expect(incoherent([0.1, 0.5, 0.2])).toBe(true);
     expect(incoherent([0.1, 0.1, 0.2])).toBe(false);
   });
+});
+
+it('disambiguates challenge titles and verifier release names in forecast choices', () => {
+  const a = { challenge: { title: 'Theorem', slug: 'first' }, verifier: { name: 'Lean', slug: 'lean-a' } };
+  const b = { ...a, challenge: { ...a.challenge, slug: 'second' } };
+  const c = { ...a, verifier: { ...a.verifier, slug: 'lean-b' } };
+  expect(forecastLabel(a, [a])).toBe('Theorem · Lean');
+  expect(forecastLabel(a, [a, b])).toBe('Theorem (first) · Lean');
+  expect(forecastLabel(a, [a, c])).toBe('Theorem · Lean (lean-a)');
 });

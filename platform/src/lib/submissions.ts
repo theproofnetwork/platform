@@ -42,6 +42,7 @@ export interface RepositoryLocator {
 export interface ExportLocatorJson {
   export: { sha256: string; bytes: number };
   source: string | null;
+  params?: Values;
 }
 
 export function isExport(locator: SubmissionJson['locator']): locator is ExportLocatorJson {
@@ -61,6 +62,8 @@ export interface SubmissionJson {
   url: string;
   challengeId: string;
   verifierId: string;
+  method?: string;
+  methodLabel?: string;
   submitter: string;
   locator: RepositoryLocator | ExportLocatorJson;
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;

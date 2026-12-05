@@ -63,6 +63,33 @@ describe('verify_export in a manifest (issue #33)', () => {
   });
 });
 
+describe('named submission methods', () => {
+  const withMethods = {
+    ...manifest(good),
+    submissionMethods: {
+      compiled: { source: 'upload', entrypoint: 'verify_export' },
+    },
+    presentation: { submissionMethods: { compiled: { label: 'Upload a proof' } } },
+  };
+
+  it('requires a presentation and a compatible submission entry point', () => {
+    expect(Manifest.safeParse(withMethods).success).toBe(true);
+    expect(Manifest.safeParse({ ...withMethods, presentation: {} }).success).toBe(false);
+    expect(
+      Manifest.safeParse({
+        ...withMethods,
+        submissionMethods: { compiled: { source: 'repository', entrypoint: 'verify_export' } },
+      }).success,
+    ).toBe(false);
+    expect(
+      Manifest.safeParse({
+        ...withMethods,
+        submissionMethods: { compiled: { source: 'upload', entrypoint: 'check_challenge' } },
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe('the upload (issue #33)', () => {
   const now = new Date('2026-11-29T12:00:00Z');
   const acct = '0b0e1f2a-0000-4000-8000-000000000001';
@@ -101,6 +128,19 @@ describe('the upload (issue #33)', () => {
     expect(there).toEqual({ bytes: 77, uploadedAt: now.toISOString() });
     expect(await exportStored(store, acct, sha('1'), now, answer(404))).toBeNull();
     await expect(exportStored(store, acct, sha('1'), now, answer(500))).rejects.toThrow();
+  });
+
+  it('uses the old suffix only when the format-neutral export is missing', async () => {
+    const keys: string[] = [];
+    const send = async (url: string | URL | Request) => {
+      const key = new URL(String(url)).pathname;
+      keys.push(key);
+      return key.endsWith('.zst')
+        ? new Response(null, { headers: { 'content-length': '77', 'last-modified': now.toUTCString() } })
+        : new Response(null, { status: 404 });
+    };
+    expect(await exportStored(store, acct, sha('2'), now, send)).toMatchObject({ bytes: 77, legacy: true });
+    expect(keys).toEqual([`/b/${exportKey(acct, sha('2'))}`, `/b/${exportKey(acct, sha('2'), true)}`]);
   });
 
   it('I33-AC9: a source is a plain https link, or none', () => {

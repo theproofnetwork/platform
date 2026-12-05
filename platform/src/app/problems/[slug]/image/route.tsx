@@ -90,7 +90,7 @@ async function draw(ref: string, options: ImageOptions): Promise<Response> {
   const facts = [
     ...(markets.length > 1 ? [`${markets.length} markets`] : []),
     ...(view.traderCount >= MIN_TRADERS ? [`${view.traderCount} traders`] : []),
-    'settled in Lean',
+    'machine-checked proofs',
   ];
 
   return new ImageResponse(

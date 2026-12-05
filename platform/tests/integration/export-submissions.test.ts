@@ -202,6 +202,56 @@ describe('submitting an export (issue #33)', () => {
     expect(leased?.job.group).toBe('unpack');
   });
 
+  it('selects a named upload entry point and scopes reuse to the method and its values', async () => {
+    const { token, account } = await personWithToken('prover');
+    const original = verifier.manifest;
+    const pipeline = original.entrypoints.verify_export;
+    const manifest = Manifest.parse({
+      ...original,
+      entrypoints: {
+        check_challenge: original.entrypoints.check_challenge,
+        check_first: pipeline,
+        check_second: pipeline,
+      },
+      submissionMethods: {
+        first: { source: 'upload', entrypoint: 'check_first', fields: { level: { type: 'integer', label: 'Level' } } },
+        second: { source: 'upload', entrypoint: 'check_second' },
+      },
+      presentation: { submissionMethods: { first: { label: 'First' }, second: { label: 'Second' } } },
+    });
+    await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, verifier.id));
+    const hash = sha('1');
+    const upload = (method?: string, params?: object) =>
+      api('POST', '/exports', { token, body: { marketId, sha256: hash, bytes: 10, method, params } });
+    const make = (method?: string, params?: object) =>
+      api('POST', `/markets/${marketId}/submissions`, {
+        token,
+        body: { method, locator: { export: { sha256: hash }, params } },
+      });
+
+    expect(await upload()).toMatchObject({ status: 422 });
+    expect(await upload('first')).toMatchObject({ status: 422 });
+    expect(await upload('first', { level: 1 })).toMatchObject({ status: 200 });
+    store.upload(account.id, hash, 10);
+    expect(await make()).toMatchObject({ status: 422 });
+    expect(await make('check_challenge')).toMatchObject({ status: 422 });
+    const first = await make('first', { level: 1 });
+    expect(first).toMatchObject({ status: 201, body: { method: 'first', locator: { params: { level: 1 } } } });
+    expect(await make('first', { level: 1 })).toMatchObject({ status: 200, body: { id: first.body.id } });
+    const differentParams = await make('first', { level: 2 });
+    expect(differentParams.status).toBe(201);
+    const second = await make('second');
+    expect(second).toMatchObject({ status: 201, body: { method: 'second' } });
+    const started = await db.select().from(runs);
+    expect(started.find((r) => r.subject === `submission:${first.body.id}`)).toMatchObject({
+      entrypoint: 'check_first',
+      payload: { params: { export: { params: { level: 1 } } } },
+    });
+    expect(started.find((r) => r.subject === `submission:${second.body.id}`)).toMatchObject({
+      entrypoint: 'check_second',
+    });
+  });
+
   it('I33-AC6: refuses a file the account didn’t ask to upload, that isn’t there, or that is too old', async () => {
     const { token, account } = await personWithToken('prover');
     store.upload(account.id, sha('2'), 10);

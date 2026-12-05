@@ -70,7 +70,16 @@ const render = (status: VerifierStatus, signedIn: boolean) => {
   const initial: SubmitInitial = {
     problem: { id: 'p', number: 100, title: 'Collatz', url: '/problems/100', markets: [market] },
     statements: {},
-    fields: { v: {} },
+    methods: {
+      v: {
+        repository: {
+          source: 'repository',
+          entrypoint: 'verify',
+          fields: {},
+          presentation: { label: 'A repository' },
+        },
+      },
+    },
     challengeFields: { v: {} },
     verifiers: { v: status },
     submissions: { items: [], nextCursor: null },

@@ -6,7 +6,6 @@ import { Suspense } from 'react';
 import { BlockSkeleton } from '@/components/Skeleton';
 import { shortId } from '@/lib/problem-numbers';
 import type { MarketJson, PositionJson } from '@/components/market-types';
-import { VERIFY_EXPORT } from '@/lib/contract';
 import { queryString, submitPath } from '@/lib/paths';
 import { SUBMISSIONS_PAGE, type SubmissionJson } from '@/lib/submissions';
 import { toWire } from '@/server/api/http';
@@ -87,18 +86,16 @@ async function Submit({ found }: { found: NonNullable<Awaited<ReturnType<typeof 
   const problem = await presentProblem(found);
 
   // The fields each verifier wants of a submission, beside its repository, and whether it takes one now.
-  const fields: SubmitInitial['fields'] = {};
+  const methods: SubmitInitial['methods'] = {};
   const challengeFields: SubmitInitial['challengeFields'] = {};
   const verifiers: SubmitInitial['verifiers'] = {};
-  const exports: NonNullable<SubmitInitial['exports']> = {};
   for (const id of new Set(problem.markets.map((m) => m.verifier.id))) {
     const verifier = await findVerifier(id);
     if (!verifier) continue;
     const detail = await presentVerifierDetail(verifier);
-    fields[id] = detail.parameters.submission.fields;
+    methods[id] = detail.submissionMethods;
     challengeFields[id] = detail.parameters.challenge.fields;
     verifiers[id] = { state: detail.state, reason: detail.stateReason };
-    exports[id] = VERIFY_EXPORT in verifier.manifest.entrypoints;
   }
 
   const viewer = await viewerFromHeaders(await headers());
@@ -117,11 +114,10 @@ async function Submit({ found }: { found: NonNullable<Awaited<ReturnType<typeof 
       url: problem.url,
       markets: toWire(problem.markets) as MarketJson[],
     },
-    fields,
+    methods,
     challengeFields,
     statements,
     verifiers,
-    exports,
     submissions: toWire(submissions) as { items: SubmissionJson[]; nextCursor: string | null },
     viewer: { signedIn: account !== null, positions: toWire(positions) as PositionJson[] },
   };

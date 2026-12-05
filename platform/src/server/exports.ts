@@ -1,7 +1,7 @@
 import { and, eq, gt, isNotNull, notInArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { exportUploads, markets, submissions, verifiers } from '@/db/schema';
-import { VERIFY_EXPORT } from '@/lib/contract';
+import { checkValues } from '@/lib/contract/parameters';
 import {
   EXPORT_BYTES_PER_DAY,
   EXPORT_FRESH_MS,
@@ -11,7 +11,9 @@ import {
 } from '@/lib/exports';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
+import type { StoredExport } from '@/verify-worker/exports';
 import type { Db, Executor } from './ledger';
+import { requireSubmissionMethod } from './submission-methods';
 
 /**
  * Exports their submitters upload instead of a repository (issue #33). The bytes go straight to the store
@@ -24,7 +26,7 @@ export interface ExportStore {
     sha256: string,
     bytes: number,
   ): Promise<{ url: string; method: 'PUT'; headers: Record<string, string>; expiresAt: string }>;
-  exportStored(accountId: string, sha256: string): Promise<{ bytes: number; uploadedAt: string } | null>;
+  exportStored(accountId: string, sha256: string): Promise<StoredExport | null>;
 }
 
 let store: ExportStore | null = null;
@@ -53,7 +55,7 @@ export async function requestUpload(
 ) {
   const placing = storeOrThrow();
   // Before anything is counted or sent: what the market would refuse after the upload.
-  if (file.marketId) await requireTakesExports(accountId, file.marketId, file.sha256, database, now);
+  if (file.marketId) await requireTakesExports(accountId, file.marketId, file, database, now);
   // Signed before it is counted: an account isn't charged for a URL it never got.
   const upload = await placing.placeExport(accountId, file.sha256, file.bytes);
   await database.transaction(async (tx) => {
@@ -86,16 +88,16 @@ export async function requestUpload(
  * past its due date, unless this account's same file couldn't finish lately and may be submitted again (issue #85).
  * The same rules as `createExportSubmission`, asked before the upload.
  */
-async function requireTakesExports(accountId: string, marketId: string, sha256: string, database: Db, now: Date) {
+async function requireTakesExports(accountId: string, marketId: string, file: UploadRequest, database: Db, now: Date) {
   const [market] = await database
     .select({ market: markets, manifest: verifiers.manifest })
     .from(markets)
     .innerJoin(verifiers, eq(verifiers.id, markets.verifierId))
     .where(eq(markets.id, marketId));
   if (!market) throw new ApiError(404, 'not_found', `no market ${marketId}`);
-  if (!market.manifest.entrypoints[VERIFY_EXPORT]) {
-    throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
-  }
+  const method = requireSubmissionMethod(market.manifest, 'upload', file.method);
+  const checked = checkValues(method.fields, file.params ?? {});
+  if ('problem' in checked) throw new ApiError(422, 'invalid_job', `params.${checked.problem}`);
   const { market: m } = market;
   if (m.status !== 'open') throw new ApiError(409, 'market_not_open', `market ${m.id} is ${m.status}`);
   if (now.getTime() < m.dueAt.getTime()) return;
@@ -108,7 +110,9 @@ async function requireTakesExports(accountId: string, marketId: string, sha256: 
         eq(submissions.verifierId, m.verifierId),
         eq(submissions.accountId, accountId),
         isNotNull(submissions.exportBytes),
-        eq(submissions.sha256, sha256),
+        eq(submissions.sha256, file.sha256),
+        eq(submissions.params, checked.values),
+        sql`${submissions.method} is not distinct from ${method.storedId}::text`,
         eq(submissions.status, 'couldnt_finish'),
         gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
         notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
@@ -130,7 +134,7 @@ export async function uploadedExport(
   database: Executor = getDb(),
   now: Date = new Date(),
   status: 409 | 422 = 422,
-): Promise<number> {
+): Promise<StoredExport> {
   const asked = await database
     .select({ bytes: exportUploads.bytes })
     .from(exportUploads)
@@ -147,5 +151,5 @@ export async function uploadedExport(
   if (there.bytes < 1 || there.bytes > MAX_EXPORT_BYTES || !asked.some((a) => a.bytes === there.bytes)) {
     throw new ApiError(status, 'export_not_uploaded', 'the stored file is not the one asked for; upload it again');
   }
-  return there.bytes;
+  return there;
 }

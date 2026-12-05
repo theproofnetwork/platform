@@ -407,6 +407,13 @@
       "when": 1796489111737,
       "tag": "0057_market_gift_contributions",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796489576991,
+      "tag": "0058_verifier_presentation",
+      "breakpoints": true
     }
   ]
 }

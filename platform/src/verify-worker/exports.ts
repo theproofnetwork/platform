@@ -43,6 +43,7 @@ export function placeExport(
 export interface StoredExport {
   bytes: number;
   uploadedAt: string;
+  legacy?: true;
 }
 
 /** The file as the store has it, or null. */
@@ -53,11 +54,15 @@ export async function exportStored(
   now: Date,
   send: typeof fetch = fetch,
 ): Promise<StoredExport | null> {
-  const res = await send(presign(store, 'HEAD', exportKey(accountId, sha256), 60, {}, now), { method: 'HEAD' });
+  const head = (legacy: boolean) =>
+    send(presign(store, 'HEAD', exportKey(accountId, sha256, legacy), 60, {}, now), { method: 'HEAD' });
+  const primary = await head(false);
+  const legacy = primary.status === 404;
+  const res = legacy ? await head(true) : primary;
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`asking for an export answered ${res.status}`);
   const bytes = Number(res.headers.get('content-length'));
   const modified = Date.parse(res.headers.get('last-modified') ?? '');
   if (!Number.isInteger(bytes) || Number.isNaN(modified)) throw new Error('the store answered without a size or date');
-  return { bytes, uploadedAt: new Date(modified).toISOString() };
+  return { bytes, uploadedAt: new Date(modified).toISOString(), ...(legacy && { legacy: true }) };
 }

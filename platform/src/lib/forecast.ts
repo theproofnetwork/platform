@@ -127,3 +127,39 @@ export function incoherent(beliefs: number[]): boolean {
 export function curveWithOrigin(f: Forecast): Point[] {
   return [{ at: f.from, price: 0 }, ...f.curve];
 }
+
+/** A series compares due dates for the same challenge under the same verifier release. */
+export function forecastPair(market: { challenge: { id: string }; verifier: { id: string } }): string {
+  return `${market.challenge.id}:${market.verifier.id}`;
+}
+
+export function forecastGroups<M extends Parameters<typeof forecastPair>[0]>(markets: M[]): M[][] {
+  const groups = new Map<string, M[]>();
+  for (const market of markets) {
+    const key = forecastPair(market);
+    const group = groups.get(key);
+    if (group) group.push(market);
+    else groups.set(key, [market]);
+  }
+  return [...groups.values()];
+}
+
+type ForecastContract = {
+  challenge: { title: string; slug: string };
+  verifier: { name: string; slug: string };
+};
+
+/** Distinguish forecast and trading choices when a problem has more than one contract. */
+export function forecastLabel(market: ForecastContract, alternatives: ForecastContract[]): string {
+  const { challenge, verifier } = market;
+  const matching = alternatives.filter(
+    (m) => m.challenge.title === challenge.title && m.verifier.name === verifier.name,
+  );
+  const title = matching.some((m) => m.challenge.slug !== challenge.slug)
+    ? `${challenge.title} (${challenge.slug})`
+    : challenge.title;
+  const release = matching.some((m) => m.verifier.slug !== verifier.slug)
+    ? `${verifier.name} (${verifier.slug})`
+    : verifier.name;
+  return `${title} · ${release}`;
+}

@@ -41,7 +41,10 @@ export async function retrySubmission(id: string, database: Db = getDb()): Promi
     throw new ApiError(409, 'not_copied', 'its repository was never copied, so there is nothing to run; give up on it');
   }
   // The store deletes uploads after a few days: a run of one that is gone could only stall again.
-  if (stalled.exportBytes !== null) await uploadedExport(stalled.accountId, stalled.sha256, database, new Date(), 409);
+  const upload =
+    stalled.exportBytes === null
+      ? null
+      : await uploadedExport(stalled.accountId, stalled.sha256, database, new Date(), 409);
   const [counted] = await database
     .select({ id: markets.id })
     .from(markets)
@@ -78,7 +81,10 @@ export async function retrySubmission(id: string, database: Db = getDb()): Promi
         .select({ n: count() })
         .from(runs)
         .where(or(eq(runs.subject, subjectOf(id)), like(runs.subject, `${subjectOf(id)}:%`)));
-      await runSubmission(tx, queued, pair.challenge, pair.verifier.manifest, made.n);
+      await runSubmission(tx, queued, pair.challenge, pair.verifier.manifest, {
+        attempt: made.n,
+        legacyUpload: upload?.legacy,
+      });
       return queued;
     });
   } catch (err) {

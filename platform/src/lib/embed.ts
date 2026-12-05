@@ -281,7 +281,7 @@ export function embedHtml(input: EmbedInput): string {
     `<span class="id">${html(input.id)}</span><span class="title">${html(input.title)}</span>` +
     head +
     chart +
-    `<span class="foot"><span class="brand">qedmarket<i></i></span><span>settled in Lean</span></span>` +
+    `<span class="foot"><span class="brand">qedmarket<i></i></span><span>machine-checked proofs</span></span>` +
     `</a></body></html>`
   );
 }

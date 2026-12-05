@@ -175,11 +175,42 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 ## Verifiers
 
 - **Challenge:** belongs to one verifier and has the values of the fields that verifier declares. Whether it has a repository depends on the verifier.
-- **Submission:** a repository at a commit, and the values of the verifier's fields for submissions.
+- **Submission:** a repository at a commit or an uploaded file, the selected method, and that method's field values.
 - **Run:** one use of a verifier on a submission. Its steps run in sandboxes without network; trusted checks accept or reject, and only `src/lib/contract/verdict.ts` makes a verdict of that.
 
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
+
+### Verifier presentation
+
+The registered manifest carries the challenge and submission presentation for that exact verifier release.
+Challenge presentation names an optional title field and supplies rules with a documentation link pinned to
+the verifier commit. For a statement preview, a verifier can point to a required repository path field or to
+a bounded JSON output of its first passing challenge check. Both use the pinned challenge or its check. The
+platform stores the preview text for the API and search, and renders it as text or highlighted code. The run
+and its verdict continue to use the declared verification inputs. Existing Lean releases keep using the
+platform's declaration extractor until a release declares its own preview.
+
+Market cards label their verifier when the displayed list contains markets from different verifier sources.
+Releases from the same repository and folder count as one source. Forecasts compare due dates within each
+challenge and verifier release pair. The problem API provides one series per pair and keeps the original summary
+for a single series.
+Prize associations come from platform-owned problem data. A curated catalog still covers existing official
+Lean challenges from trusted repositories.
+
+### Submission methods
+
+A verifier release can declare several `submissionMethods` with stable IDs. A method selects a repository or
+upload source, an entry point, and the fields for that pipeline. The verifier declares labels, instructions,
+pinned documentation paths and file picker hints in `presentation.submissionMethods`. The app and API read both
+from the pinned manifest so a verifier can offer different workflows for the same source. The chosen method and
+canonical field values are part of proof identity for retries, verdict reuse and due-date holds. Passing any offered
+method settles markets on the challenge by the usual rules, because all offered methods belong to its published
+verifier contract.
+
+Manifests without named methods keep their original `verify` and optional `verify_export` behavior. Existing rows
+store a null method and derive the legacy ID from the source. This preserves the identity of proofs already submitted
+and lets old clients omit the method when the source identifies it unambiguously.
 
 ### Deprecated, not blocked, when a new version comes (issue #154)
 
@@ -387,14 +418,14 @@ exactly: the LMSR has none, and a book has none until limit orders rest in it, s
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,
-compressed with zstd), for a verifier whose manifest has the entry point `verify_export`. It is for proofs whose
+compressed with zstd), for a verifier that offers an upload method (or the legacy entry point `verify_export`). It is for proofs whose
 build is too large or slow for our machines: none of the prover's code runs here, only the checks, on the exported
 terms. The choices, and why:
 
 - **Straight to R2.** The browser or agent PUTs the file to a presigned URL (`src/verify-worker/exports.ts`). A Worker's
   request body is far smaller than an export, and only the verification Worker holds the store's credentials, so the
   web app asks it to sign. The URL signs the length and the sha256, so R2 takes no other bytes under that name.
-- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>.zst`, `exportKey`). A file counts as uploaded only
+- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>`, `exportKey`). A file counts as uploaded only
   by whoever sent its bytes: the hash is public on every submission's page, so a content-only key would let anyone
   submit someone else's export as their own. What is judged is still the hash: a pass on it is everybody's, as a
   commit's is.

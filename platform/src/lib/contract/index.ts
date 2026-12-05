@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Parameters } from './parameters';
+import { FieldName, Fields, Parameters, RepositoryPath } from './parameters';
 
 /**
  * The contract between the verification Worker, the nodes and verifiers: the
@@ -154,6 +154,93 @@ export const VERIFY_EXPORT = 'verify_export';
 /** Looks at a challenge before there is a market on it. What it makes of it, `verify` gets: made once, and fixed. */
 export const CHECK_CHALLENGE = 'check_challenge';
 
+export const SubmissionMethodId = Name;
+export const SubmissionMethod = z.strictObject({
+  source: z.enum(['repository', 'upload']),
+  entrypoint: Name,
+  fields: Fields.default({}),
+});
+export type SubmissionMethod = z.infer<typeof SubmissionMethod>;
+export const SubmissionMethodPresentation = z.strictObject({
+  label: z.string().trim().min(1).max(80),
+  instructions: z.string().trim().min(1).max(4000).optional(),
+  docsPath: RepositoryPath.optional(),
+  upload: z
+    .strictObject({
+      extensions: z
+        .array(z.string().regex(/^\.[a-z0-9][a-z0-9.+-]{0,20}$/))
+        .max(12)
+        .optional(),
+      mediaTypes: z
+        .array(z.string().regex(/^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+-]{0,62}$/))
+        .max(12)
+        .optional(),
+    })
+    .optional(),
+});
+export type SubmissionMethodPresentation = z.infer<typeof SubmissionMethodPresentation>;
+export const ChallengePresentation = z.strictObject({
+  titleFrom: FieldName.optional(),
+  titleStyle: z.enum(['text', 'identifier']).optional(),
+  moduleFromLink: z
+    .strictObject({
+      field: FieldName,
+      extension: z.string().regex(/^\.[a-z0-9][a-z0-9.+-]{0,20}$/),
+    })
+    .optional(),
+  rules: z
+    .strictObject({
+      text: z.string().trim().min(1).max(4000),
+      docsPath: RepositoryPath.optional(),
+    })
+    .optional(),
+  statement: z
+    .strictObject({
+      label: z.string().trim().min(1).max(80),
+      language: z
+        .string()
+        .regex(/^[a-z][a-z0-9_+-]{0,31}$/)
+        .optional(),
+      source: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('snapshotFile'), pathField: FieldName }),
+        z.strictObject({ kind: z.literal('checkOutput'), ref: Ref }),
+      ]),
+    })
+    .optional(),
+});
+export const ChallengePresentationView = ChallengePresentation.extend({ rulesUrl: z.string().optional() });
+export type ChallengePresentationView = z.infer<typeof ChallengePresentationView>;
+
+export const StatementLocation = z
+  .strictObject({
+    path: RepositoryPath,
+    startLine: z.number().int().min(1).max(1_000_000).optional(),
+    endLine: z.number().int().min(1).max(1_000_000).optional(),
+  })
+  .refine(
+    (location) =>
+      location.endLine === undefined || (location.startLine !== undefined && location.endLine >= location.startLine),
+    'invalid statement line range',
+  );
+export type StatementLocation = z.infer<typeof StatementLocation>;
+
+export const MAX_STATEMENT_TEXT = 20_000;
+export const StatementPreview = z.strictObject({
+  text: z
+    .string()
+    .min(1)
+    .max(MAX_STATEMENT_TEXT)
+    .refine((text) => text.isWellFormed() && !text.includes('\0')),
+  location: StatementLocation.optional(),
+});
+
+export const SubmissionMethodView = SubmissionMethod.extend({
+  presentation: SubmissionMethodPresentation,
+  docsUrl: z.string().optional(),
+  legacy: z.boolean().optional(),
+});
+export type SubmissionMethodView = z.infer<typeof SubmissionMethodView>;
+
 /** Cross-references are checked here and aren't part of the JSON Schema. */
 export const Manifest = z
   .strictObject({
@@ -162,6 +249,13 @@ export const Manifest = z
     groups: z.record(Name, Group),
     parameters: Parameters.default(Parameters.parse({})),
     entrypoints: z.record(Name, Entrypoint),
+    submissionMethods: z.record(SubmissionMethodId, SubmissionMethod).optional(),
+    presentation: z
+      .strictObject({
+        submissionMethods: z.record(SubmissionMethodId, SubmissionMethodPresentation).optional(),
+        challenge: ChallengePresentation.optional(),
+      })
+      .optional(),
   })
   .superRefine((m, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -173,26 +267,85 @@ export const Manifest = z
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
     const check = m.entrypoints[CHECK_CHALLENGE];
     const source = m.parameters.challenge.source === 'required' ? ['challenge'] : [];
-    const given: Record<string, string[]> = {
-      [VERIFY]: [...source, 'submission', ...Object.keys(check?.results ?? {})],
-      [CHECK_CHALLENGE]: source,
-      [VERIFY_EXPORT]: [...source, 'export', ...Object.keys(check?.results ?? {})],
-    };
-    for (const [name, inputs] of Object.entries(given)) {
-      const unknown = m.entrypoints[name]?.inputs.filter((i) => !inputs.includes(i)) ?? [];
-      if (unknown.length > 0) fail(`nothing gives "${name}" the inputs ${unknown.join(', ')}`);
+    const display = m.presentation?.challenge;
+    const fields = m.parameters.challenge.fields;
+    if (
+      display?.titleFrom &&
+      (!Object.hasOwn(fields, display.titleFrom) || fields[display.titleFrom].type !== 'string')
+    ) {
+      fail('presentation.challenge.titleFrom must name a challenge string field');
     }
-    const verify = m.entrypoints[VERIFY];
-    if (!verify) fail('a manifest needs the entry point "verify"');
-    else if (!verify.steps.some((s) => s.check && !s.untrusted))
-      fail('"verify" needs a check that runs no submitted code');
-    const exported = m.entrypoints[VERIFY_EXPORT];
-    if (exported && !exported.steps.some((s) => s.check && !s.untrusted))
-      fail('"verify_export" needs a check that runs no submitted code');
-    if (exported && Object.hasOwn(check?.results ?? {}, 'export'))
-      fail('with "verify_export", no result of "check_challenge" may be called "export"');
+    if (display?.titleStyle && !display.titleFrom) fail('titleStyle needs titleFrom');
+    if (display?.moduleFromLink) {
+      const field = display.moduleFromLink.field;
+      if (source.length === 0 || !Object.hasOwn(fields, field) || fields[field].type !== 'string') {
+        fail('moduleFromLink needs a challenge repository and a string field');
+      }
+    }
+    const preview = display?.statement?.source;
+    if (preview?.kind === 'snapshotFile') {
+      const field = Object.hasOwn(fields, preview.pathField) ? fields[preview.pathField] : undefined;
+      if (source.length === 0 || field?.type !== 'string' || field.format !== 'repo_path' || field.optional) {
+        fail('snapshotFile needs a required repo_path field and a challenge repository');
+      }
+    }
+    if (preview?.kind === 'checkOutput') {
+      const [step, name] = preview.ref.split('.');
+      const producer = check?.steps.find((s) => s.name === step);
+      const output = producer?.outputs.find((o) => o.name === name);
+      if (!check?.evidence.includes(preview.ref) || !output?.json || producer?.forEach || output.maxBytes > 160_000) {
+        fail('checkOutput needs a retained JSON output of check_challenge, at most 160 KB');
+      }
+    }
+    const presentations = m.presentation?.submissionMethods ?? {};
+    const methods = submissionMethodsOf(m);
+    if (m.submissionMethods && (Object.keys(methods).length < 1 || Object.keys(methods).length > 16))
+      fail('declare between 1 and 16 submission methods');
+    for (const id of Object.keys(presentations)) {
+      if (!m.submissionMethods || !Object.hasOwn(m.submissionMethods, id))
+        fail(`presentation refers to unknown submission method "${id}"`);
+    }
+
+    const checkInputs = check?.inputs.filter((input) => !source.includes(input)) ?? [];
+    const results = Object.keys(check?.results ?? {});
+    if (m.submissionMethods && source.some((input) => results.includes(input))) {
+      fail(`a result of "${CHECK_CHALLENGE}" cannot replace a challenge source`);
+    }
+    if (checkInputs.length) fail(`nothing gives "${CHECK_CHALLENGE}" the inputs ${checkInputs.join(', ')}`);
+    for (const [id, method] of Object.entries(methods)) {
+      const entry = Object.hasOwn(m.entrypoints, method.entrypoint) && m.entrypoints[method.entrypoint];
+      if (!entry || method.entrypoint === CHECK_CHALLENGE) {
+        fail(`submission method "${id}" needs a submission entry point "${method.entrypoint}"`);
+        continue;
+      }
+      const input = method.source === 'upload' ? 'export' : 'submission';
+      const given = [...source, input, ...results];
+      const unknown = entry.inputs.filter((name) => !given.includes(name));
+      if (unknown.length) fail(`nothing gives "${method.entrypoint}" the inputs ${unknown.join(', ')}`);
+      if (m.submissionMethods && !entry.inputs.includes(input))
+        fail(`submission method "${id}" must read job.${input}`);
+      if (!entry.steps.some((step) => step.check && !step.untrusted))
+        fail(`"${method.entrypoint}" needs a check that runs no submitted code`);
+      if ((m.submissionMethods && results.includes(input)) || (input === 'export' && results.includes('export')))
+        fail(`no result of "${CHECK_CHALLENGE}" may be called "${input}"`);
+      if (m.submissionMethods && !Object.hasOwn(presentations, id))
+        fail(`submission method "${id}" needs presentation`);
+      if (presentations[id]?.upload && method.source !== 'upload') fail(`submission method "${id}" is not an upload`);
+    }
   });
 export type Manifest = z.infer<typeof Manifest>;
+
+/** The methods supported by a pinned manifest, including the original two entry points. */
+export function submissionMethodsOf(manifest: Manifest): Record<string, SubmissionMethod> {
+  if (manifest.submissionMethods) return manifest.submissionMethods;
+  const methods: Record<string, SubmissionMethod> = {
+    repository: { source: 'repository', entrypoint: VERIFY, fields: manifest.parameters.submission.fields },
+  };
+  if (manifest.entrypoints[VERIFY_EXPORT]) {
+    methods.export = { source: 'upload', entrypoint: VERIFY_EXPORT, fields: {} };
+  }
+  return methods;
+}
 
 export function atLeast(r: Resources, min: Resources): boolean {
   return r.cpus >= min.cpus && r.memoryMb >= min.memoryMb && r.diskMb >= min.diskMb;

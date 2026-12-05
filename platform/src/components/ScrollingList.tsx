@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { ProblemCard } from '@/components/cards/Cards';
-import type { CardJson } from '@/lib/cards';
+import { ProblemCard, VerifierLabelScope } from '@/components/cards/Cards';
+import type { CardJson, VerifierSource } from '@/lib/cards';
 import { Badge, Button } from '@/components/ui';
 
 /** A row of the main list, as `/markets/more` sends it. */
@@ -28,6 +28,7 @@ export function CreatorBanned() {
 export function ScrollingList({
   children,
   ids,
+  initialVerifiers,
   query,
   next: firstNext,
   shown: firstShown,
@@ -38,6 +39,8 @@ export function ScrollingList({
   children: ReactNode;
   /** Their ids, so a later page doesn't repeat one. */
   ids: string[];
+  /** Verifier sources of the initial rows, compared with any rows loaded later. */
+  initialVerifiers: VerifierSource[];
   /** The list's search, status and sort, as a query string. */
   query: string;
   /** The cursor of the page after them, or `null` at the end. */
@@ -90,16 +93,18 @@ export function ScrollingList({
   return (
     <>
       {/* Two columns of wide cards (issue #77); one on a phone. */}
-      <ul className="grid gap-3 md:grid-cols-2">
-        {children}
-        {rows.map((r) => (
-          <li key={r.id} className="[&>article]:h-full">
-            <ProblemCard card={r.card} size="wide">
-              {r.creatorBanned && <CreatorBanned />}
-            </ProblemCard>
-          </li>
-        ))}
-      </ul>
+      <VerifierLabelScope verifiers={[...initialVerifiers, ...rows.map((r) => r.card.verifier)]}>
+        <ul className="grid gap-3 md:grid-cols-2">
+          {children}
+          {rows.map((r) => (
+            <li key={r.id} className="[&>article]:h-full">
+              <ProblemCard card={r.card} size="wide">
+                {r.creatorBanned && <CreatorBanned />}
+              </ProblemCard>
+            </li>
+          ))}
+        </ul>
+      </VerifierLabelScope>
       {next && total < max && (
         <nav aria-label="Pages" className="mt-3 flex justify-center font-serif text-sm">
           <Button asChild variant="quiet">

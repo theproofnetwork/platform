@@ -1,10 +1,11 @@
 import { eq } from 'drizzle-orm';
 import { submissions, type Challenge, type Submission } from '@/db/schema';
 import type { RunPayload } from '@/db/verify-schema';
-import { VERIFY, VERIFY_EXPORT, type Manifest } from '@/lib/contract';
+import type { Manifest } from '@/lib/contract';
 import { exportKey } from '@/lib/exports';
 import type { Executor, Tx } from '../ledger';
 import { snapshotKey } from '../snapshots/key';
+import { requireSubmissionMethod } from '../submission-methods';
 import { reusedArchives } from './archive';
 import { challengeInput, checkedInputs, describeChallenge } from './challenge';
 import { reserveSlice } from './quota';
@@ -16,76 +17,58 @@ export async function runSubmission(
   submission: Submission,
   challenge: Challenge,
   manifest: Manifest,
-  /** 0 for its first run; an operator's retry of a stalled one is the next (issue #109). */
-  attempt = 0,
+  options: { attempt?: number; legacyUpload?: boolean } = {},
 ): Promise<void> {
-  if (submission.exportBytes !== null) return runExport(tx, submission, challenge, manifest, attempt);
-  if (!submission.bundleSha256) throw new Error('a run needs the submission');
-  const payload: RunPayload = {
+  const upload = submission.exportBytes !== null;
+  const { entrypoint } = requireSubmissionMethod(
     manifest,
-    params: {
-      challenge: describeChallenge(challenge),
-      submission: { commit: submission.commit, sha256: submission.sha256, params: submission.params },
-    },
-    inputs: {
-      ...challengeInput(challenge),
-      submission: {
-        key: snapshotKey(submission.bundleSha256),
-        sha256: submission.bundleSha256,
-        tree: submission.sha256,
-      },
-      ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
-    },
-    resources: {},
-    reuses: await reusedArchives(tx, submission.verifierId),
-  };
-  const run = {
-    accountId: submission.accountId,
-    subject: subjectOf(submission.id, attempt),
-    entrypoint: VERIFY,
-    payload,
-  };
-  await reserveSlice(tx, submission.accountId, manifest, VERIFY);
-  await startRun(tx, run, new Date());
-}
-
-/**
- * The run of an uploaded export (issue #33): the verifier's `verify_export`, on the file as uploaded and
- * what its check made of the challenge. No snapshot, and nothing of the submitter's runs.
- */
-async function runExport(
-  tx: Tx,
-  submission: Submission,
-  challenge: Challenge,
-  manifest: Manifest,
-  attempt: number,
-): Promise<void> {
-  const entry = manifest.entrypoints[VERIFY_EXPORT];
-  if (!entry || submission.exportBytes === null) throw new Error('a run of an export needs verify_export and the file');
+    upload ? 'upload' : 'repository',
+    submission.method ?? undefined,
+  );
+  const entry = manifest.entrypoints[entrypoint];
+  if (!upload && !submission.bundleSha256) throw new Error('a run needs the submission');
   const given: RunPayload['inputs'] = {
     ...challengeInput(challenge),
-    export: { key: exportKey(submission.accountId, submission.sha256), sha256: submission.sha256 },
     ...(await checkedInputs(tx, challenge.id, submission.verifierId, manifest)),
+    ...(submission.bundleSha256 && !upload
+      ? {
+          submission: {
+            key: snapshotKey(submission.bundleSha256),
+            sha256: submission.bundleSha256,
+            tree: submission.sha256,
+          },
+        }
+      : {
+          export: {
+            key: exportKey(submission.accountId, submission.sha256, options.legacyUpload),
+            sha256: submission.sha256,
+          },
+        }),
   };
   const payload: RunPayload = {
     manifest,
     params: {
       challenge: describeChallenge(challenge),
-      export: { sha256: submission.sha256, bytes: submission.exportBytes },
+      ...(upload
+        ? {
+            export: {
+              sha256: submission.sha256,
+              bytes: submission.exportBytes,
+              ...(submission.method ? { params: submission.params } : {}),
+            },
+          }
+        : { submission: { commit: submission.commit, sha256: submission.sha256, params: submission.params } }),
     },
-    // Only what it reads.
     inputs: Object.fromEntries(Object.entries(given).filter(([name]) => entry.inputs.includes(name))),
     resources: {},
     reuses: await reusedArchives(tx, submission.verifierId),
   };
-  const run = {
-    accountId: submission.accountId,
-    subject: subjectOf(submission.id, attempt),
-    entrypoint: VERIFY_EXPORT,
-    payload,
-  };
-  await reserveSlice(tx, submission.accountId, manifest, VERIFY_EXPORT);
-  await startRun(tx, run, new Date());
+  await reserveSlice(tx, submission.accountId, manifest, entrypoint);
+  await startRun(
+    tx,
+    { accountId: submission.accountId, subject: subjectOf(submission.id, options.attempt), entrypoint, payload },
+    new Date(),
+  );
 }
 
 /** A run's subject: one run per subject. An operator's retry (issue #109) is `submission:<id>:<attempt>`. */

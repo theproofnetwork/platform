@@ -51,11 +51,11 @@ function steps(example: Example, signedIn: boolean): Step[] {
   return [
     {
       key: 'markets',
-      title: 'Markets on math problems',
+      title: 'Markets on verifiable problems',
       art: <MarketSketch example={example} />,
       body: (
         <>
-          Will this theorem be proven in Lean by the due date? Buy <b className={OUTCOME.yes.text}>YES</b> or{' '}
+          Will this problem be solved by the due date? Buy <b className={OUTCOME.yes.text}>YES</b> or{' '}
           <b className={OUTCOME.no.text}>NO</b>.
         </>
       ),
@@ -64,13 +64,13 @@ function steps(example: Example, signedIn: boolean): Step[] {
       key: 'proof',
       title: 'A proof closes the market',
       art: <ProofSketch example={example} />,
-      body: <>Anyone can submit a proof. If Lean accepts it, the market resolves YES.</>,
+      body: <>Anyone can submit a proof. If the verifier accepts it, the market resolves YES.</>,
     },
     {
       key: 'create',
       title: 'Anyone can open a market',
       art: <CreateSketch />,
-      body: <>Pick a Lean statement and a due date, and trading starts.</>,
+      body: <>Pick a challenge, a verifier, and a due date, and trading starts.</>,
     },
     {
       key: 'agent',
@@ -343,7 +343,7 @@ function MarketSketch({ example }: { example: Example }) {
   return (
     <div className={cn(CARD, '-rotate-1 px-4 pt-3 pb-4')}>
       <ProblemLine example={example} />
-      <p className="font-sans text-xs text-muted">proven in Lean by 31 Dec 2027?</p>
+      <p className="font-sans text-xs text-muted">solved by 31 Dec 2027?</p>
       <div className="mt-2 flex items-end gap-3">
         <svg viewBox="0 0 200 60" className="h-14 flex-1 overflow-visible" aria-hidden="true">
           <path
@@ -380,7 +380,7 @@ function ProofSketch({ example }: { example: Example }) {
     <div className="w-80 max-w-full space-y-3">
       <div className="flex items-center gap-2">
         <div className="ob-file shrink-0 border border-frame bg-card px-2.5 py-2 font-mono text-[11px] leading-snug shadow-md">
-          <span className="text-muted">Proof.lean</span>
+          <span className="text-muted">Proof file</span>
           <br />
           theorem … := by
           <br />
@@ -390,7 +390,7 @@ function ProofSketch({ example }: { example: Example }) {
           <span className="ob-packet absolute -top-[3px] size-2 rounded-full bg-accent" />
         </div>
         <div className="ob-verifier relative flex size-16 shrink-0 flex-col items-center justify-center border-2 bg-card shadow-md">
-          <span className="font-sans text-[10px] text-muted">Lean</span>
+          <span className="font-sans text-[10px] text-muted">Verifier</span>
           <span className="ob-spin absolute bottom-2 size-4 rounded-full border-2 border-rule border-t-accent" />
           <span className="ob-check font-sans text-2xl leading-none font-bold text-up">✓</span>
         </div>
@@ -419,7 +419,7 @@ function CreateSketch() {
     <div className="w-80 max-w-full space-y-2">
       <div className={cn(CARD, 'rotate-1 space-y-2 px-3 py-3')}>
         <div>
-          <p className={LABEL}>Lean statement</p>
+          <p className={LABEL}>Statement</p>
           <p className="mt-0.5 border-b border-rule-strong pb-0.5 font-mono text-[11px] whitespace-nowrap">
             <span className="ob-type inline-block overflow-hidden align-bottom">theorem my_conjecture : ∀ n, …</span>
           </p>

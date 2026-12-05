@@ -49,7 +49,8 @@ export async function afterVerdict(submission: Submission, database: Db = getDb(
 const sameCode = (a: string, b: string): SQL =>
   sql.raw(
     `${a}.challenge_id = ${b}.challenge_id and ${a}.verifier_id = ${b}.verifier_id ` +
-      `and ((${a}.repo_url = ${b}.repo_url and ${a}.commit = ${b}.commit and ${a}.params = ${b}.params) ` +
+      `and ${a}.method is not distinct from ${b}.method and ${a}.params = ${b}.params ` +
+      `and ((${a}.repo_url = ${b}.repo_url and ${a}.commit = ${b}.commit) ` +
       `or (${a}.export_bytes is not null and ${b}.export_bytes is not null and ${a}.sha256 = ${b}.sha256))`,
   );
 

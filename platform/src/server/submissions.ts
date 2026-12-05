@@ -18,8 +18,7 @@ import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import { accounts, challenges, markets, submissions, verifiers, type Market, type Submission } from '@/db/schema';
 import { fetches, runs } from '@/db/verify-schema';
-import { VERIFY, VERIFY_EXPORT } from '@/lib/contract';
-import { checkValues, parametersOf } from '@/lib/contract/parameters';
+import { checkValues } from '@/lib/contract/parameters';
 import { ExportLocator } from '@/lib/exports';
 import { canonical, SubmissionLocator } from '@/lib/locators';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
@@ -35,6 +34,7 @@ import * as events from './events';
 import { uploadedExport } from './exports';
 import type { Db, Executor } from './ledger';
 import { snapshot } from './snapshots';
+import { requireSubmissionMethod } from './submission-methods';
 import type { Alarms } from './verification/alarms';
 import { afterVerdict } from './verification/outcome';
 
@@ -66,7 +66,7 @@ import { afterVerdict } from './verification/outcome';
  * (`lockCounted`, issue #205): one that loses the race with settlement is refused, never stored uncounted.
  */
 export async function createSubmission(
-  input: { marketId: string; accountId: string; locator: SubmissionLocator; now?: Date },
+  input: { marketId: string; accountId: string; method?: string; locator: SubmissionLocator; now?: Date },
   database: Db = getDb(),
 ): Promise<{ submission: Submission; created: boolean }> {
   const [market] = await database.select().from(markets).where(eq(markets.id, input.marketId));
@@ -88,7 +88,8 @@ export async function createSubmission(
     .from(challenges)
     .innerJoin(verifiers, eq(verifiers.id, market.verifierId))
     .where(eq(challenges.id, market.challengeId));
-  const checked = checkValues(parametersOf(pair.verifier).submission.fields, parsed.data.params);
+  const method = requireSubmissionMethod(pair.verifier.manifest, 'repository', input.method);
+  const checked = checkValues(method.fields, parsed.data.params);
   if ('problem' in checked) throw new ApiError(422, 'invalid_job', `params.${checked.problem}`);
   const params = checked.values;
 
@@ -103,6 +104,7 @@ export async function createSubmission(
           eq(submissions.repoUrl, git.repoUrl),
           eq(submissions.commit, git.commit),
           eq(submissions.params, params),
+          sql`${submissions.method} is not distinct from ${method.storedId}::text`,
           // A pass is everybody's: it is public. Anything else is only its own account's: a rejection
           // is private to its submitter (issue #144), and another account's run may end because that
           // account can't pay for it.
@@ -137,6 +139,7 @@ export async function createSubmission(
         eq(submissions.repoUrl, git.repoUrl),
         eq(submissions.commit, git.commit),
         eq(submissions.params, params),
+        sql`${submissions.method} is not distinct from ${method.storedId}::text`,
         eq(submissions.status, 'couldnt_finish'),
         gt(submissions.decidedAt, new Date(now.getTime() - RESUBMIT_WINDOW_MS)),
         notInArray(sql`coalesce(${submissions.reason}, '')`, NO_RESUBMIT_WINDOW),
@@ -154,7 +157,7 @@ export async function createSubmission(
 
   // Everything the account could be refused for is checked now, the same whether or not the
   // repository was copied before (issue #144). A copy's own failure ends the submission later.
-  await requireQuota(input.accountId, pair.verifier.manifest, database);
+  await requireQuota(input.accountId, pair.verifier.manifest, database, method.entrypoint);
   const { accountId } = input;
   if (await fetchLimitReached(database, accountId, now)) {
     throw new ApiError(
@@ -189,7 +192,7 @@ export async function createSubmission(
       // Its run needs a place once the copy is there, so it takes one now, and its account must be
       // able to pay for it, as `runSubmission` checks once the copy is there.
       await requireRoom(accountId, tx, open.n + held.n);
-      await reserveSlice(tx, accountId, pair.verifier.manifest, VERIFY);
+      await reserveSlice(tx, accountId, pair.verifier.manifest, method.entrypoint);
       const [row] = await tx
         .insert(submissions)
         .values({
@@ -200,6 +203,7 @@ export async function createSubmission(
           commit: git.commit,
           sha256: '',
           params,
+          method: method.storedId,
           status: 'snapshotting',
           createdAt: now,
           countsAt,
@@ -223,7 +227,7 @@ export async function createSubmission(
  * or is held. A pass on the same file is everybody's; anything else of it is its account's.
  */
 export async function createExportSubmission(
-  input: { marketId: string; accountId: string; locator: ExportLocator; now?: Date },
+  input: { marketId: string; accountId: string; method?: string; locator: ExportLocator; now?: Date },
   database: Db = getDb(),
 ): Promise<{ submission: Submission; created: boolean }> {
   const [market] = await database.select().from(markets).where(eq(markets.id, input.marketId));
@@ -244,11 +248,17 @@ export async function createExportSubmission(
     .from(challenges)
     .innerJoin(verifiers, eq(verifiers.id, market.verifierId))
     .where(eq(challenges.id, market.challengeId));
+  const method = requireSubmissionMethod(pair.verifier.manifest, 'upload', input.method);
+  const checked = checkValues(method.fields, parsed.data.params ?? {});
+  if ('problem' in checked) throw new ApiError(422, 'invalid_job', `params.${checked.problem}`);
+  const params = checked.values;
   const sameFile = and(
     eq(submissions.challengeId, market.challengeId),
     eq(submissions.verifierId, market.verifierId),
     isNotNull(submissions.exportBytes),
     eq(submissions.sha256, sha256),
+    eq(submissions.params, params),
+    sql`${submissions.method} is not distinct from ${method.storedId}::text`,
   );
   const live = async () => {
     const [row] = await database
@@ -270,9 +280,6 @@ export async function createExportSubmission(
   };
   const existing = await live();
   if (existing) return { submission: existing, created: false };
-  if (!pair.verifier.manifest.entrypoints[VERIFY_EXPORT]) {
-    throw new ApiError(422, 'exports_not_supported', 'this market’s verifier judges repositories only');
-  }
   if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
   // The same file again after it couldn't finish: it keeps the time of the first (issue #85).
   const [again] = await database
@@ -295,8 +302,8 @@ export async function createExportSubmission(
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
   await requireReady(pair.verifier, database, 'submissions');
-  const bytes = await uploadedExport(accountId, sha256, database, now);
-  await requireQuota(accountId, pair.verifier.manifest, database, VERIFY_EXPORT);
+  const upload = await uploadedExport(accountId, sha256, database, now);
+  await requireQuota(accountId, pair.verifier.manifest, database, method.entrypoint);
   let submission: Submission;
   try {
     submission = await database.transaction(async (tx) => {
@@ -325,16 +332,18 @@ export async function createExportSubmission(
           repoUrl: null,
           commit: null,
           sha256,
-          exportBytes: bytes,
+          exportBytes: upload.bytes,
           exportSource: parsed.data.source ?? null,
-          params: {},
+          params,
+          method: method.storedId,
           status: 'queued',
           heldAt: fate === 'run' ? null : now,
           createdAt: now,
           countsAt,
         })
         .returning();
-      if (fate === 'run') await runSubmission(tx, row, pair.challenge, pair.verifier.manifest);
+      if (fate === 'run')
+        await runSubmission(tx, row, pair.challenge, pair.verifier.manifest, { legacyUpload: upload.legacy });
       return row;
     });
   } catch (err) {
@@ -497,7 +506,7 @@ export async function releaseHeld(
         if (fate === 'hold') return null;
         if (fate === 'cancel') return 'cancel' as const;
         // An uploaded export may have waited longer than the store keeps it (issue #33): a run couldn't read it.
-        if (row.exportBytes !== null) await uploadedExport(row.accountId, row.sha256, tx, now);
+        const upload = row.exportBytes === null ? null : await uploadedExport(row.accountId, row.sha256, tx, now);
         const [pairRow] = await tx
           .select({ challenge: challenges, verifier: verifiers })
           .from(challenges)
@@ -508,7 +517,9 @@ export async function releaseHeld(
           .set({ heldAt: null })
           .where(eq(submissions.id, row.id))
           .returning();
-        await runSubmission(tx, released, pairRow.challenge, pairRow.verifier.manifest);
+        await runSubmission(tx, released, pairRow.challenge, pairRow.verifier.manifest, {
+          legacyUpload: upload?.legacy,
+        });
         return 'started' as const;
       });
       if (outcome === 'started') {

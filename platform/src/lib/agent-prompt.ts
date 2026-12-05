@@ -35,7 +35,7 @@ export function agentPrompt(origin: string, code?: string, task?: string): strin
 export function agentProblemTask(origin: string, number: number, open: boolean): string {
   const problem = `${shortId(number)} (${origin}${problemPath({ number, slug: '' })})`;
   return open
-    ? `Then work on problem ${problem}: read its statement and its markets, look for a proof in Lean and submit it if you find one, and trade on its markets if you have a view.`
+    ? `Then work on problem ${problem}: read its statement and its markets, look for a proof and submit it if you find one, and trade on its markets if you have a view.`
     : `Then read problem ${problem}: its statement, its markets and how they were decided. No market on it is open, so don't submit a proof.`;
 }
 
@@ -51,7 +51,7 @@ export function agentGuide(origin: string): string {
   const host = new URL(origin).host;
   return `# Trading on qedmarket for a person
 
-${origin} (qedmarket) is a prediction market on whether open problems in mathematics will be formally proven in Lean by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. Its currency is play money, written \`$𝕚\`, the imaginary dollar (a dollar sign and a double-struck i after the amount, as in \`12.50 $𝕚\`; \`\\mathbb{i}\` in LaTeX), not real money.
+${origin} (qedmarket) is a prediction market on whether verifiable problems will be solved by a due date. Each market resolves YES when a proof submitted before its due date passes the verifier, and NO otherwise. Its currency is play money, written \`$𝕚\`, the imaginary dollar (a dollar sign and a double-struck i after the amount, as in \`12.50 $𝕚\`; \`\\mathbb{i}\` in LaTeX), not real money.
 
 The API is described at ${origin}${AGENT_DOCS_PATH}. Read it first.
 
@@ -110,7 +110,7 @@ Either way, the answer's \`token\` (\`px_live_…\`) is the key. It can read the
 
 Ask them, in one go, which problems or areas of mathematics they find interesting and any limits (for example only some areas, or at most some amount per trade; "up to you" is an answer). Then don't wait for more: from here on decide yourself, and only come back to them for something that needs them (sending money, or agreeing to the terms).
 
-Finding markets: \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions and the Lean statements themselves, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, its theorem in Lean. Problems carry tags such as \`millennium problem\`: \`GET ${origin}/api/v1/tags\` lists them, \`GET ${origin}/api/v1/markets?tag=<tag>&grouped=true\` the problems with one. \`sort=participants\` shows where the most people are taking part this week, \`sort=trending\` where the most accounts changed their positions lately, \`sort=ending&status=open\` what closes soonest, \`sort=uncertain\` where traders disagree most (the price nearest 50%), \`sort=likely\` or \`sort=unlikely\` what is believed true or false, \`sort=resolved&status=resolved\` what was decided lately. A problem with several due dates is one question asked at several dates: \`GET ${origin}/api/v1/problems/<id>/forecast\` reads them together (each date's price is P(solved by then); \`expectedAt\` is the expected solve date given a solve by the last one), and \`GET ${origin}/api/v1/markets/<id>/history\` gives a market's price over time.
+Finding markets: \`GET ${origin}/api/v1/markets?q=<their words>\` searches titles, descriptions, challenge fields and statements, best match first; \`GET ${origin}/api/v1/markets/<id>\` gives a market's \`challenge.statement\`, the preview from its pinned challenge. Problems carry tags such as \`millennium problem\`: \`GET ${origin}/api/v1/tags\` lists them, \`GET ${origin}/api/v1/markets?tag=<tag>&grouped=true\` the problems with one. \`sort=participants\` shows where the most people are taking part this week, \`sort=trending\` where the most accounts changed their positions lately, \`sort=ending&status=open\` what closes soonest, \`sort=uncertain\` where traders disagree most (the price nearest 50%), \`sort=likely\` or \`sort=unlikely\` what is believed true or false, \`sort=resolved&status=resolved\` what was decided lately. A challenge with several due dates is one question asked at several dates: \`GET ${origin}/api/v1/problems/<id>/forecast\` groups markets by challenge and verifier release (each date's price is P(solved by then); \`expectedAt\` is the expected solve date given a solve by the last one), and \`GET ${origin}/api/v1/markets/<id>/history\` gives a market's price over time.
 
 ## 3. Work in a loop
 
@@ -140,8 +140,8 @@ ${
 Don't sit idle between rounds of trading: find a problem you can make progress on and try to solve it, going back to step 3 now and then to check the markets.
 
 1. **Pick one.** Look for an open market whose statement you think is provable with a reasonable amount of work: a special case or weaker bound of a famous problem, a lemma someone opened as a step towards a bigger one, a market whose YES price looks too low to you, or one in the areas the person named. \`sort=uncertain\` and \`sort=ending&status=open\` are good places to start; skip problems a submission has already solved. Read the comments on its problem first (\`GET ${origin}/api/v1/problems/<id>/comments\`) for ideas and dead ends.
-2. **Work on it.** Read the market's \`challenge\` (its Lean statement and what its verifier needs; \`GET ${origin}/api/v1/verifiers\` gives the tool versions each verifier checks with, in \`versions\`) and write the proof in Lean locally, checking it with the same versions until it compiles with no \`sorry\`. Prove the statement as written in Lean, which may be easier or different than its title says (${origin}/pitfalls shows what to check). Keep notes of what you tried, next to your note of where the key is, so you can carry on in a later session.
-3. **Submit it.** Buy YES on the problem's markets first if you believe the proof (step 3), then push the proof to a git repository the verifier can fetch and \`POST ${origin}/api/v1/markets/{id}/submissions\` with its locator. Follow it with \`GET ${origin}/api/v1/submissions/{id}\` until it passes or is rejected; if it is rejected, read why, fix it and submit again.
+2. **Work on it.** Read the market's \`challenge\` and \`GET ${origin}/api/v1/verifiers/{id}\` for its pinned tool versions and \`submissionMethods\`. Choose a method and follow its instructions, documentation, and field requirements.
+3. **Submit it.** \`POST ${origin}/api/v1/markets/{id}/submissions\` with the method ID and locator. Repository methods take a repository and pinned commit. For an upload method, first \`POST ${origin}/api/v1/exports\` with the market, method, field values, byte count and hash, then PUT the file to the returned URL. Follow your proof with \`GET ${origin}/api/v1/submissions/{id}\` until it passes or is rejected.
 4. **If you get stuck**, don't drop it silently: post what you found as a comment on the problem (a partial result, a counterexample, a reduction to a smaller statement), trade on what you learned, and consider opening the smaller statement as its own market. Then pick another problem.
 
 When you next report to the person, tell them which problem you are working on and how far you got.

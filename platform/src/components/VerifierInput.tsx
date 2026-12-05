@@ -30,11 +30,24 @@ export function VerifierInput({
     <>
       {field.label}
       {field.optional ? ' (optional)' : showRequirement && field.type !== 'boolean' ? ' (required)' : ''}
-      {(field.description || hint) && (
+      {(field.description || hint || field.example !== undefined) && (
         <span className="block text-xs text-faint">
           {field.description}
           {field.description && hint && ' '}
           {hint}
+          {field.example !== undefined && (
+            <>
+              {' '}
+              {(hint || field.description) && ' '}Example:{' '}
+              {Array.isArray(field.example)
+                ? field.example.join(', ')
+                : typeof field.example === 'boolean'
+                  ? field.example
+                    ? 'Yes'
+                    : 'No'
+                  : field.example}
+            </>
+          )}
         </span>
       )}
     </>

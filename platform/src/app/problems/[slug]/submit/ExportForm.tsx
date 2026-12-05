@@ -8,28 +8,39 @@ import { track } from '@/lib/track';
 import { MAX_EXPORT_BYTES } from '@/lib/exports';
 import { Sha256 } from '@/lib/sha256';
 import { submissionPath } from '@/lib/paths';
-import { SUBMIT_MESSAGES } from '@/lib/submissions';
+import { paramsFromInputs, SUBMIT_MESSAGES, type FieldInput } from '@/lib/submissions';
+import type { SubmissionMethodView } from '@/lib/contract';
+import { VerifierInput } from '@/components/VerifierInput';
 
 /**
  * An export its submitter built on their own machine, instead of a repository (issue #33): the file is
- * hashed here, uploaded straight to the store on a URL tied to that hash, then submitted. Nothing of theirs
- * runs on our machines.
+ * hashed here, uploaded straight to the store on a URL tied to that hash, then submitted to the selected method.
  */
 export function ExportForm({
   marketId,
+  methodId,
+  method,
   signedOut,
+  busy,
+  onBusy,
   onNote,
 }: {
   marketId: string | null;
+  methodId: string;
+  method: SubmissionMethodView;
   signedOut: boolean;
+  busy: boolean;
+  onBusy: (busy: boolean) => void;
   onNote: (n: Note | null) => void;
 }) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [source, setSource] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [progress, setProgress] = useState<number | null>(null);
   const disabled = !marketId || busy;
+  const hints = method.presentation.upload;
+  const accept = [...(hints?.extensions ?? []), ...(hints?.mediaTypes ?? [])].join(',') || undefined;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -43,7 +54,13 @@ export function ExportForm({
       onNote({ ok: false, text: 'The source link must start with https://.' });
       return;
     }
-    setBusy(true);
+    const built = paramsFromInputs(method.fields, inputs);
+    if ('problem' in built) {
+      onNote({ ok: false, text: built.problem });
+      return;
+    }
+    const { params } = built;
+    onBusy(true);
     try {
       onNote({ ok: true, text: 'Hashing the file…' });
       let sha256: string;
@@ -53,7 +70,7 @@ export function ExportForm({
         onNote({ ok: false, text: 'The file could not be read. Pick it again, or upload it with the API.' });
         return;
       }
-      const asked = await post('/api/v1/exports', { sha256, bytes: file.size, marketId });
+      const asked = await post('/api/v1/exports', { sha256, bytes: file.size, marketId, method: methodId, params });
       if (!asked.ok) return refuse(asked);
       onNote({ ok: true, text: 'Uploading…' });
       const sent = await put(asked.body.upload, file, setProgress);
@@ -62,15 +79,15 @@ export function ExportForm({
         onNote({ ok: false, text: 'The upload failed. Check your connection and try again.' });
         return;
       }
-      const locator = { export: { sha256 }, ...(link ? { source: link } : {}) };
-      const res = await post(`/api/v1/markets/${marketId}/submissions`, { locator });
+      const locator = { export: { sha256 }, params, ...(link ? { source: link } : {}) };
+      const res = await post(`/api/v1/markets/${marketId}/submissions`, { method: methodId, locator });
       if (!res.ok) return refuse(res);
       track('proof_submitted', { on: res.status === 200, kind: 'export' });
       router.push(`${submissionPath(res.body.id)}${res.status === 200 ? '?again=1' : ''}`);
     } catch {
       onNote({ ok: false, text: 'The request failed. Check your connection and try again.' });
     } finally {
-      setBusy(false);
+      onBusy(false);
     }
   }
 
@@ -82,12 +99,12 @@ export function ExportForm({
   }
 
   return (
-    <form onSubmit={submit} aria-label="Submit an export" className="font-sans text-sm">
-      <Field label="Export (lean4export’s NDJSON, compressed with zstd)">
+    <form onSubmit={submit} aria-label="Submit a proof file" className="font-sans text-sm">
+      <Field label="Proof file">
         <input
           type="file"
           name="export"
-          accept=".zst,application/zstd"
+          accept={accept}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           disabled={disabled}
           required
@@ -105,6 +122,15 @@ export function ExportForm({
           disabled={disabled}
         />
       </Field>
+      {Object.entries(method.fields).map(([name, field]) => (
+        <VerifierInput
+          key={name}
+          field={field}
+          value={inputs[name]}
+          onChange={(value) => setInputs((previous) => ({ ...previous, [name]: value }))}
+          disabled={disabled}
+        />
+      ))}
       {signedOut ? (
         // Nothing to keep through sign-in: a browser can't hand a file back.
         <Button asChild className="mt-4">
@@ -119,12 +145,7 @@ export function ExportForm({
             : 'Upload and submit'}
         </Button>
       )}
-      <Fine>
-        Make the file with <code>make_export.py</code> in the verifier’s build image, which pins its Lean and exporter:
-        an export made with other versions can’t be judged. At most {(MAX_EXPORT_BYTES / 1e9).toLocaleString('en')} GB.
-        The export is what is judged, by the same checks as a repository’s; no code of yours runs on our machines. It is
-        kept for a few days, and only its hash after the verdict.
-      </Fine>
+      <Fine>At most {(MAX_EXPORT_BYTES / 1e9).toLocaleString('en')} GB. The upload is kept for a few days.</Fine>
     </form>
   );
 }

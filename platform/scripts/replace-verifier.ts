@@ -50,6 +50,8 @@ export function unlike(from: Verifier, to: Verifier): string | null {
     return `it is older than ${from.slug}: --from and --to swapped?`;
   if (!isDeepStrictEqual(from.versions, to.versions)) return 'their versions differ';
   if (!isDeepStrictEqual(from.manifest.parameters, to.manifest.parameters)) return 'their parameters differ';
+  if (!isDeepStrictEqual(from.manifest.submissionMethods, to.manifest.submissionMethods))
+    return 'their submission methods differ';
   if (!isDeepStrictEqual(checkOf(from.manifest), checkOf(to.manifest))) return 'they check challenges differently';
   return null;
 }
