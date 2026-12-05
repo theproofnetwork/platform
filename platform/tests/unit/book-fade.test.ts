@@ -11,6 +11,7 @@ import {
   levelKey,
   levelTicks,
   publicLevels,
+  referenceTicks,
   staleCostMicro,
   stepFade,
   validRule,
@@ -509,22 +510,81 @@ describe('F-219-fade: the rule', () => {
     expect(withinBudget(B, step.layers)).toBe(true);
   });
 
-  it('is bounded: at most maxLayers layers, and a fresh layer needs minDepthPct of b', () => {
+  it('F-219-fade-consolidate: after more re-anchors than maxLayers allows, the market maker still re-quotes, within K', () => {
+    // Each round: real orders cover the book at its price (every level pulled), then thin out around a price 20 points
+    // away (the pulled levels are stale, the market maker re-anchors there), then a trader buys from the new layer.
+    const rule: FadeRule = { ...FADE_RULE_DEFAULTS, holdMs: 0 };
+    const around = (centre: number, size: bigint): RealDepth => ({
+      bid: new Map([[centre - 1, size]]),
+      ask: new Map([[centre + 1, size]]),
+    });
+    let layers: Layer[] = [layerZero()];
+    let q: Shares = ZERO;
+    let steps = NO_STEPS;
+    let reanchors = 0;
+    let folded = false;
+    for (let i = 0; i < 8; i += 1) {
+      const here = referenceTicks({ b: B, layers, real: NO_DEPTH })!;
+      const there = here + (here > 50 ? -20 : 20);
+      for (const real of [around(here, 10n ** 13n), around(there, 1n)]) {
+        const before = poolExact(BUDGET, layers, q);
+        const step = stepFade({ b: B, layers, real, rule, mode: 'auto', now: 1_000_000 + i, rested: {}, steps });
+        layers = step.layers;
+        steps = step.steps;
+        reanchors += step.events.filter((e) => e.kind === 'reanchor').length;
+        if (layers.some((l) => l.frozen)) folded = true;
+        // Never more layers than the rule allows; within K; the positions add up.
+        expect(layers.length).toBeLessThanOrEqual(rule.maxLayers);
+        expect(worstLoss(layers)).toBeLessThanOrEqual(BUDGET);
+        expect(lossNow(layers)).toBeLessThanOrEqual(worstLoss(layers));
+        expect(positionsConsistent(layers, q)).toBe(true);
+        // No money moves: the state's value is what it was, less under a micro-unit of rounding in the maker's favour.
+        const drop = ratSub(before, poolExact(BUDGET, layers, q));
+        expect(drop.n * drop.d >= 0n).toBe(true);
+        expect(ratCeil(drop)).toBeLessThanOrEqual(1n);
+      }
+      // The book thinned: the market maker quotes again on both sides, around the new price.
+      expect(offersOf(layers, 'up').length).toBeGreaterThan(0);
+      expect(offersOf(layers, 'down').length).toBeGreaterThan(0);
+      // A trader buys from it: the layers carry inventory into the next round.
+      const bought = quoteLayers(BUDGET, layers, q, i % 2, 5_000_000n);
+      layers = positionLayerZero(bought.layers, bought.q);
+      q = bought.q;
+      expect(poolMicro(BUDGET, layers, q)).toBeGreaterThanOrEqual(q.yes > q.no ? q.yes : q.no);
+    }
+    expect(reanchors).toBeGreaterThan(FADE_RULE_DEFAULTS.maxLayers);
+    expect(folded).toBe(true);
+    // The frozen inventory offers nothing: what a taker meets is the fresh layer's.
+    for (const offer of [...offersOf(layers, 'up'), ...offersOf(layers, 'down')])
+      expect(layers[offer.layer].frozen ?? false).toBe(false);
+    // And the stored form keeps it.
+    const back = decodeFade(encodeFade({ layers, rested: {}, steps, seq: 1, mode: null, rule: null }), B);
+    expect(back.layers.map((l) => l.frozen ?? false)).toEqual(layers.map((l) => l.frozen ?? false));
+  });
+
+  it('with no room for a layer, or one too thin, the market maker consolidates and quotes again (never stays out)', () => {
     const real = split(0.05, [77, 80], [81, 84]);
     const full = shelved(layerZero(), 11, 89);
     const capped = stepOf([full], real, { rule: { ...RULE, maxLayers: 1 } });
-    expect(capped.layers).toHaveLength(1);
-    expect(capped.events.some((e) => e.kind === 'reanchor')).toBe(false);
-    // The stale levels stay out; the bids, which are not stale, are back.
-    expect(capped.layers[0].shelf.up.length).toBeGreaterThan(0);
-    expect(capped.layers[0].shelf.down.length).toBe(0);
-    // With almost nothing free, the layer would hold under 5% of b: no re-anchor.
+    expect(capped.events.map((e) => e.kind)).toEqual(['reanchor', 'retire']);
+    // Layer 0 is the frozen inventory (none here), the fresh layer quotes both sides at the price of the day.
+    expect(capped.layers[0].frozen).toBe(true);
+    expect(capped.layers.length).toBeLessThanOrEqual(3);
+    expect(offersOf(capped.layers, 'up').length).toBeGreaterThan(0);
+    expect(offersOf(capped.layers, 'down').length).toBeGreaterThan(0);
+    expect(withinBudget(B, capped.layers)).toBe(true);
+    expect(poolOf(capped.layers, ZERO)).toBe(poolOf([layerZero()], ZERO));
+    // With almost nothing free, a normal layer would hold under 5% of b: consolidating frees the reserve of every
+    // unfilled level and anchors with all of it; whatever it is, within K, and the maker's position and pool stay.
     const filled = book.up.filter((l) => levelTicks(l, 'up').hi <= 80).reduce((s, l) => s + l.size, 0n);
     const spent = quoteLayers(BUDGET, [layerZero()], ZERO, 0, filled);
     const poor = shelved(positionLayerZero(spent.layers, spent.q)[0], 81, 89);
     const thin = stepOf([poor], split(0.05, [88, 90], [91, 92]), { rule: { ...RULE, staleCostMaxPct: 0 } });
-    expect(thin.layers.length).toBeLessThanOrEqual(2);
+    expect(thin.layers.length).toBeLessThanOrEqual(3);
     expect(withinBudget(B, thin.layers)).toBe(true);
+    expect(positionsConsistent(positionLayerZero(thin.layers, spent.q), spent.q)).toBe(true);
+    expect(poolOf(thin.layers, spent.q)).toBeGreaterThanOrEqual(poolOf([poor], spent.q) - 1n);
+    expect(poolOf(thin.layers, spent.q)).toBeLessThanOrEqual(poolOf([poor], spent.q));
   });
 
   it('the numbers 7.1 shows: the reference price, the band, b_real and b_maker, the reserve and the budget', () => {

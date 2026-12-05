@@ -325,7 +325,9 @@ and an open LMSR market moves to the book only by an admin's move.
   a timer); a step back in is taken at once. The step of each side is kept in the state (`"steps":{"up":…,"down":…}`). A return to a state the
   market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
   re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
-  retires, and the new layer is pulled at once to the steps the sides are at. The reference
+  retires, and the new layer is pulled at once to the steps the sides are at. With no room for a layer, or one too thin, the
+  maker consolidates (`residualLayers`): the inventory of all layers becomes at most two `frozen` layers that offer nothing,
+  every unfilled level retires, and one fresh layer takes what is left of `K`, so the maker always quotes again. The reference
   price is the mid of the whole book, so cancelling one side of the real depth can move it with no trade and make a return stale;
   that is the rule working. The worst loss of all layers together never exceeds `K`.
   The hook (`runFade`) runs in the transaction of every order that can change the depth (a market order, a limit order, a cancel),

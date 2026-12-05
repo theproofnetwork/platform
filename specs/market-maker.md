@@ -330,6 +330,11 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   hysteresis, no hold: a cancel must not leave the market without quotes for `T`). With a switching cost `b·KL`, a
   band between the two thresholds is the usual optimal shape (not proved here). A re-anchor retires every pulled level
   of the older layers and is pulled at once to the step each side is at, so one comeback re-anchors at most once.
+  The market maker always comes back (owner, Dec 5): with no room for a layer (`maxLayers`) or a layer too thin, it
+  consolidates. What all layers hold is folded into at most two frozen layers that offer nothing (the YES sold and its
+  cash, the NO sold and its cash; the cash rounded down once, in the maker's favour, by under a micro-unit), every
+  unfilled level retires, and one fresh layer is anchored at the price with all of `K` that leaves. The worst loss of
+  the frozen layers is at most what the layers they replace counted, so exposure plus posted reserve stays `≤ K`.
   `scripts/book-fade-sim.ts` (500 paths of 30 days, the mean of the populations with real depth): the gradual rule
   comes back from all pulled as often as the in-or-out one (0.9 times a path) in 5.6 quarter steps, spends 29.9% of
   `K` against 26.5% (it keeps more quotes up) and leaves the depth short of 80% of `b*` 12.1% of the time against 15.8%.

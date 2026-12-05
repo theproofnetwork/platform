@@ -3,7 +3,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, bookFadeEvents, markets } from '@/db/schema';
 import type { RealDepth, SideSteps } from '@/lib/book-fade';
 import { decodeFade } from '@/lib/book-fade-params';
-import { depthSource, fadeMarket, getFadeSettings, makerState } from '@/server/book-fade';
+import { withinBudget } from '@/lib/book-fade';
+import { depthSource, fadeMarket, getFadeSettings, makerState, readBookFade, setMarketFade } from '@/server/book-fade';
 import { resolve, trade, voidMarket } from '@/server/engine';
 import { checkMoney } from '@/server/money-check';
 import { api, personWithToken } from './api-client';
@@ -227,6 +228,51 @@ describe('the fade of the book maker (issue #219)', () => {
     expect(steps.up < 4 || steps.down < 4).toBe(true);
     await trade(t.id, m.marketId, m.yes, 5n * M, MAX, null, db);
     expect((await checkMoney(db)).problems).toEqual([]);
+    await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-consolidate: after more re-anchors than layers allow, a thinning book gets its market maker back', async () => {
+    const { creator, m } = await bookMarket();
+    const t = await makeTrader('t7', 5_000n * M);
+    const root = await admin();
+    const total = await totalBalance();
+    await setMarketFade(m.marketId, { rule: { holdMs: 0 } }, creator, db);
+    const around = (centre: number, size: bigint): RealDepth => ({
+      bid: new Map([[centre - 1, size]]),
+      ask: new Map([[centre + 1, size]]),
+    });
+    const quoting = async () => {
+      const view = await readBookFade(m.marketId, db, { depth: none() });
+      return ['up', 'down'].every((side) => view.levels.some((l) => l.side === side && l.status === 'open'));
+    };
+    let now = T0;
+    for (let round = 0; round < 7; round += 1) {
+      // Real orders cover the book at its price: every level is pulled. Then they thin out 20 points away: the pulled
+      // levels are stale and the market maker re-anchors there, or, with no room for a layer, consolidates.
+      const here = (await readBookFade(m.marketId, db, { depth: none() })).referenceTicks!;
+      const there = here + (here > 50 ? -20 : 20);
+      await fadeMarket(m.marketId, { depth: around(here, HUGE), now: (now += 1000) });
+      await fadeMarket(m.marketId, { depth: around(there, 1n), now: (now += 1000) });
+      expect(await quoting()).toBe(true);
+      // A trade between, so the layers carry inventory.
+      await trade(t.id, m.marketId, round % 2 === 0 ? m.yes : m.no, 5n * M, MAX, null, db);
+      const params = (await row(m.marketId)).makerParams!;
+      const layers = decodeFade(params, (await row(m.marketId)).b).layers;
+      expect(layers.length).toBeLessThanOrEqual(4);
+      expect(withinBudget((await row(m.marketId)).b, layers)).toBe(true);
+      expect((await checkMoney(db)).problems).toEqual([]);
+    }
+    const kinds = (await events(m.marketId)).map((e) => e.kind);
+    expect(kinds.filter((k) => k === 'reanchor').length).toBeGreaterThan(4);
+    const layers = decodeFade((await row(m.marketId)).makerParams!, (await row(m.marketId)).b).layers;
+    expect(layers[0].frozen).toBe(true);
+    // The read for admins agrees: exposure plus posted reserve within the collateral.
+    const view = await readBookFade(m.marketId, db, { depth: none() });
+    expect(view.money.reserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);
+    expect(view.money.exposureMicro + view.money.postedReserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);
+    // And it ends with the money conserved, to the micro-unit.
     await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
     expect((await checkMoney(db)).problems).toEqual([]);
     expect(await totalBalance()).toBe(total);

@@ -8,6 +8,7 @@ import {
   lossNow,
   offersOf,
   putBack,
+  residualLayers,
   worstLoss,
   type Layer,
   type Shelf,
@@ -56,7 +57,12 @@ import {
  *   at once to the steps the sides are at.
  * - **Which:** the old state when the stale cost is at most `staleCostMaxPct` of `R` (the value of the threshold is the
  *   open question 11 of the spec; the spec suggests 10%, the simulation of `scripts/book-fade-sim.ts` re-enters at the anchor, so 0%), else a re-anchor, if there is room for a layer
- *   (`maxLayers`) and it holds at least `minDepthPct` of `b`; otherwise the stale levels stay out.
+ *   (`maxLayers`) and it holds at least `minDepthPct` of `b`.
+ * - **Consolidating:** otherwise (owner, Dec 5: the market maker must always come back) what all the layers hold is folded
+ *   into frozen inventory ({@link residualLayers}: at most two layers that offer nothing, the cash rounded down in the
+ *   maker's favour, a worst loss no more than before), every unfilled level retires, and one fresh layer is anchored at
+ *   the price with all of `K` that leaves. Only when nothing of `K` is left do the stale levels come back at the old
+ *   state, as far as `K` allows.
  *
  * ## The budget (7.1, Budget)
  *
@@ -535,6 +541,8 @@ export function stepFade(input: StepInput): FadeStep {
   // the layer's price and the pulled levels near it are then on the wrong side. The cost is b·KL(book ‖ maker), above 0.
   const stale = candidates.filter((c) => c.stale);
   let anchor: Layer | null = null;
+  /** A consolidation: the layers that replace all of today's (the frozen inventory), when there is one. */
+  let folded: Layer[] | null = null;
   let staleCost: number | undefined;
   let returnStale = true;
   if (stale.length > 0 && reference !== null) {
@@ -546,15 +554,48 @@ export function stepFade(input: StepInput): FadeStep {
     );
     if (staleCost > (Number(free) * rule.staleCostMaxPct) / 100) {
       returnStale = false;
+      const next = layers.reduce((id, layer) => Math.max(id, layer.id + 1), 0);
       if (layers.length < rule.maxLayers) {
-        const next = layers.reduce((id, layer) => Math.max(id, layer.id + 1), 0);
         const fresh = layerForReserve(next, free, clampTicks(reference));
         if (fresh && fresh.b >= (b * rule.minDepthPct) / 100) anchor = fresh;
+      }
+      if (!anchor) {
+        // No room for a layer, or one too thin: consolidate (owner, Dec 5: the market maker must always come back). What
+        // every layer holds is folded into frozen inventory (`residualLayers`, at most two layers, worst loss no more than
+        // before), every unfilled level retires, and one fresh layer is anchored at the price with all the reserve that
+        // leaves, however thin. So the layers never run out and the market maker re-quotes after any number of re-anchors.
+        const residual = residualLayers(layers, next);
+        const left = budget - worstLoss(residual);
+        const fresh = left > 0n ? layerForReserve(next + 1, left, clampTicks(reference)) : null;
+        if (fresh) {
+          folded = residual;
+          anchor = fresh;
+        } else {
+          // Nothing is left of K to quote with: the stale levels come back at the old state as far as K allows.
+          returnStale = true;
+        }
       }
     }
   }
   const eventBase = { referenceTicks: reference, reserveBeforeMicro: worstLoss(input.layers) };
-  if (anchor) {
+  if (anchor && folded) {
+    const retired: FadedLevel[] = [];
+    for (const layer of layers) {
+      if (layer.frozen) continue;
+      for (const side of ['up', 'down'] as const)
+        for (const level of [...layer[side], ...layer.shelf[side]]) retired.push(ref(layer, side, level));
+    }
+    layers.splice(0, layers.length, ...folded, anchor);
+    events.push({
+      kind: 'reanchor',
+      levels: [],
+      layer: { id: anchor.id, anchorTicks: anchor.anchorTicks, b: anchor.b, reserveMicro: layerReserve(anchor) },
+      staleCostMicro: staleCost,
+      ...eventBase,
+      reserveAfterMicro: reserve(),
+    });
+    events.push({ kind: 'retire', levels: retired, ...eventBase, reserveAfterMicro: reserve() });
+  } else if (anchor) {
     // The new layer replaces every pulled level of the older layers, the ones the steps still pull too: they leave the
     // shelves, and the reserve they stood for (never counted in the worst loss while they were pulled) is the new layer's.
     // Retiring only the ones coming back now would leave the rest to re-anchor again at each later step back.

@@ -164,7 +164,9 @@ cashAt(P, remaining - t)`), so a resting buy never pays more than its escrow; on
     row is written for a fade, and resolve and void pay out of the same pool as before, whatever part of a side is
     pulled. Only unfilled levels are pulled, always whole (a level is never cut), and the filled prefix of each side stays,
     so a layer's position and cash are the same before and after a pull or a re-quote; nothing is refunded early. A
-    re-quote and a re-anchor are made only within `K`. The audit of a fade is `book_fade_events`, which no balance
+    re-quote and a re-anchor are made only within `K`. A consolidation (when the layers run out) folds what the layers
+    hold into frozen layers with the same positions and the same cash rounded down once (by under a micro-unit, in the
+    maker's favour), so the maker's value for the state never rises above what it holds. The audit of a fade is `book_fade_events`, which no balance
     reads. `money:check` reads every layered book against `K`; the fuzz runs a scenario with the gradual fade and no
     hold (`F-219-fuzz-fade`).
 

@@ -41,11 +41,14 @@ export const DAY_MS = 86_400_000;
 
 /**
  * Whether the first layer of a faded book holds only levels of the book it opened with, each at most once, posted or
- * pulled (a re-anchor retires some, so fewer is fine): the stored integers are never recomputed (#219).
+ * pulled (a re-anchor retires some, so fewer is fine): the stored integers are never recomputed (#219). After a
+ * consolidation it is the frozen inventory instead.
  */
 function keepsOpeningLevels(opening: string, now: string, b: number): boolean {
   const first = decodeFade(opening, b).layers[0];
   const later = decodeFade(now, b).layers[0];
+  // A consolidation (7.1) folded the inventory into a frozen layer 0: one filled level a side at most, offering nothing.
+  if (later.frozen) return later.up.length <= 1 && later.down.length === 0 && later.shelf.up.length === 0;
   for (const side of ['up', 'down'] as const) {
     const left = new Map<string, number>();
     for (const l of first[side]) left.set(`${l.size}:${l.cost}`, (left.get(`${l.size}:${l.cost}`) ?? 0) + 1);

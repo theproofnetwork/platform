@@ -60,6 +60,7 @@ export function encodeFade(state: FadeState): string {
       id: layer.id,
       anchor: layer.anchorTicks,
       ...(i === 0 ? {} : { b: layer.b, d: layer.d.toString() }),
+      ...(layer.frozen ? { frozen: true } : {}),
       up: side(layer.up),
       down: side(layer.down),
       shelf: { up: side(layer.shelf.up), down: side(layer.shelf.down) },
@@ -182,6 +183,7 @@ export function decodeFade(text: string, b: number): FadeState {
         down: decodeLevels(shelf.down ?? [], `layer ${i} shelf down`),
       },
       d,
+      ...(l.frozen === true ? { frozen: true } : {}),
     };
   });
   const rested: Record<string, number> = {};
