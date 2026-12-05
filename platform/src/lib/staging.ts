@@ -87,9 +87,13 @@ export function stagedShares(p: number, curve: PriceCurve, s: Staged): number | 
  * The viewer's belief for a market with a stage (#78): the YES price the stage leaves behind; without one, the
  * market price. It starts at the market whatever is held: the best trade for a belief doesn't depend on the shares
  * already paid for, so the position isn't drawn as a belief.
+ *
+ * `shown` is the price the page shows for the market (#219): its reference price, which the estimate fits, when it
+ * has one. A stage trades the maker from its own price `p` (where the engine prices it), but without one the belief
+ * is the price the timeline and the estimate show, so the widget's market line and the Prediction tab's agree.
  */
-export function beliefOf(p: number, curve: PriceCurve, s: Staged | null): number {
-  return (s && stagedPrice(p, curve, s)) ?? p;
+export function beliefOf(p: number, curve: PriceCurve, s: Staged | null, shown = p): number {
+  return (s && stagedPrice(p, curve, s)) ?? shown;
 }
 
 /** Rounds toward zero to whole cents: a sale never sells more than the shares it was sized from. */

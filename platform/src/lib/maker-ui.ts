@@ -95,8 +95,13 @@ export function makerUi(type: string): MakerUi {
   return TYPES.get(type) ?? { ...UNKNOWN_UI, label: type };
 }
 
-/** The price curve of a market, by its maker type and size: what its trades are staged with. */
-export function curveOf(market: { maker: string; b: number }): PriceCurve {
+/**
+ * The price curve of a market, by its maker type and size: what its trades are staged with. A book re-anchored into
+ * more than one layer (#219, spec 7.1) shows the newest layer's price, which says nothing of the position the page
+ * would price from: nothing is staged on it (`UNPRICED`), rather than a cost the server would not charge.
+ */
+export function curveOf(market: { maker: string; b: number; makerState?: { state: string } }): PriceCurve {
+  if (market.makerState?.state === 'layered') return UNPRICED;
   return makerUi(market.maker).curve(market.b);
 }
 

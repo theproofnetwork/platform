@@ -12,6 +12,7 @@ import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import { curveOf } from '@/lib/maker-ui';
+import { shownYes } from '@/lib/reference-price';
 import {
   afterPlacing,
   beliefOf,
@@ -35,8 +36,18 @@ import {
 import { track } from '@/lib/track';
 import { MarketContract } from './MarketContract';
 
+/** The maker's YES price: where a stage trades from, since the engine prices an order from the maker's state. */
 function yesOf(m: MarketJson): number {
   return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+}
+
+/**
+ * The YES price the widget shows for a market (#219): its reference price when it has one, else the maker's, as the
+ * Prediction tab's plot and the estimate read it, so that the two draw a book or an LMSR market at the same height.
+ * The reference price stays inside the maker's quote, so it is within a level of `yesOf`.
+ */
+function shownOf(m: MarketJson): number {
+  return shownYes(yesOf(m), m.reference);
 }
 
 /** Micro-units as a typed amount: 300000000 → "+300", −12500000 → "-12.5". */
@@ -114,7 +125,7 @@ export function TradingWidget({
   // Shares held, in micro-shares, as numbers: for sizing and drawing only.
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
-  const belief = (m: MarketJson) => beliefOf(yesOf(m), curveOf(m), stageOf(m.id) ?? null);
+  const belief = (m: MarketJson) => beliefOf(yesOf(m), curveOf(m), stageOf(m.id) ?? null, shownOf(m));
   const setStage = (marketId: string, staged: Omit<Stage, 'marketId'> | null) => {
     let s = staged;
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
@@ -148,8 +159,8 @@ export function TradingWidget({
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
   const beliefs = open.map(belief);
-  // Where each belief starts: the market price (#78).
-  const starts = open.map(yesOf);
+  // Where each belief starts: the market price (#78), as the timeline shows it (#219).
+  const starts = open.map(shownOf);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
 
@@ -392,7 +403,7 @@ export function TradingWidget({
                     <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
                   ) : (
                     <>
-                      {pct(selP)} → {pct(selQ)} ·{' '}
+                      {pct(shownOf(selected))} → {pct(selQ)} ·{' '}
                       {sel.before &&
                         selSold !== null &&
                         `sells ${money(BigInt(Math.floor(-selSold)), 0)} of ${sel.before.side.toUpperCase()} shares first, then `}
@@ -403,7 +414,7 @@ export function TradingWidget({
                     </>
                   )
                 ) : (
-                  <>YES at {pct(selP)}. Drag its dot to your belief, or type an amount: + buys, − sells.</>
+                  <>YES at {pct(shownOf(selected))}. Drag its dot to your belief, or type an amount: + buys, − sells.</>
                 )}
               </div>
             </>
@@ -619,7 +630,7 @@ function BeliefPlot({
 
   // Month ticks, none so close to "today" that the labels would collide.
   const ticks = monthTicks(a, tEnd).filter((t) => x(t) - pad.l > 44);
-  const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(yesOf(m))}`).join('');
+  const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(starts[i])}`).join('');
   const beliefLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(beliefs[i])}`).join('');
 
   return (
@@ -750,7 +761,7 @@ function BeliefPlot({
           <path d={beliefLine} fill="none" strokeWidth={2} className="stroke-accent" />
           {markets.map((m, i) => (
             <g key={m.id}>
-              <circle cx={x(dues[i])} cy={y(yesOf(m))} r={2.5} className="fill-faint" />
+              <circle cx={x(dues[i])} cy={y(starts[i])} r={2.5} className="fill-faint" />
               <circle
                 cx={x(dues[i])}
                 cy={y(beliefs[i])}
