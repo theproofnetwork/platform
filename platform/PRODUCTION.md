@@ -84,6 +84,14 @@ on the site now from `GET {UMAMI_URL}/api/websites/{UMAMI_WEBSITE_ID}/active` wi
 creates it (a user that may only view this one website, then a token for it). Without it, or with the other two
 unset, the number is `null` and left out everywhere, and nothing else changes.
 
+**The market runner (optional, off, #363):** nothing to create by hand and no secret. Set the repository variable
+`MARKET_RUNNER_PROD` (`MARKET_RUNNER_DEV` for staging) to `auto` and run the deploy: `cloudflare.config.ts` then declares the
+Durable Object `MarketQueue` (SQLite class, nothing stored) and the binding `MARKET_QUEUE`, which the deploy token's "Workers
+Scripts Write" covers. `auto` queues no market until an admin raises `marketRunnerAutoOrdersPerMinute` or names a market in
+`marketRunnerOverrides` (`PATCH /api/v1/admin/settings`, no deploy); setting the threshold to 0 and taking the overrides off
+turns it off again the same way. Unset the variable and deploy to remove the binding. How it works and what it does not
+change: [ARCHITECTURE.md](ARCHITECTURE.md#one-writer-per-market-optional-and-off-363).
+
 `LOGO_FETCH_USER_AGENT` is optional. The daily job fetches up to 20 institutions' icons from their own websites into
 `institution_logos` (`server/institution-logos.ts`) and sends this as its `User-Agent`; unset, it sends the plain token
 `qedmarket-logo-cache/1.0`, so the job needs no setting to run. Give it a product token that tells a site's owner who is

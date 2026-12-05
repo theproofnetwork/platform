@@ -42,6 +42,8 @@ jobs:
     env:
       CLOUDFLARE_ACCOUNT_ID: a5919e89cd62948d92e662cacb7f7efa
       CI: "1"
+      # The isolated market runner (#363): the repository variable MARKET_RUNNER_DEV, `isolated` or `auto`; unset is off.
+      MARKET_RUNNER: ${{ vars.MARKET_RUNNER_DEV }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

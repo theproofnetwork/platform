@@ -7,6 +7,7 @@ import { lockMarket, requireUndecided } from './engine-core';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
+import { runForMarket } from './market-runner';
 import { getMaker, isMakerType } from './makers';
 import { BOOK_TYPE } from './makers/book';
 import { storeReference } from './reference';
@@ -165,7 +166,8 @@ export async function migrateMarketsToBook(
   const results: MigrationResult[] = [];
   for (const marketId of [...new Set(marketIds)]) {
     try {
-      const done = await migrateMarketToBook(marketId, adminId, database, now);
+      // Each market through the market runner (#363): a turn in its queue, then the move under its lock as ever.
+      const done = await runForMarket(marketId, migrateMarketToBook, marketId, adminId, database, now);
       results.push(
         done.status === 'migrated'
           ? { marketId, status: 'migrated', plan: done.plan }

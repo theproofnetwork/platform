@@ -25,6 +25,7 @@ npm run users:prune                                      # delete sign-ups never
 npm run institutions:build                               # regenerate config/institution-domains.json
 npm run institutions:logos                               # fetch up to 20 institutions' icons from their own websites (on Workers: daily, by cron)
 npm run money:check                                      # sum the ledger, compare it with what accounts hold (MONEY.md); exit 1 on a difference
+npm run load:market                                      # N clients place orders on one market of a scratch database, inline and through a queue (ARCHITECTURE.md, #363)
 npm run sim:book -- --seed 1 --markdown                  # the book against the LMSR, simulated (#219): scripts/sim-book.ts, no database
 npm run fuzz:book -- --seed=1 --runs=5000                # the money fuzz of the whole book market, as long as you like (MONEY.md, "The money fuzz")
 ```

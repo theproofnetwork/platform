@@ -29,6 +29,7 @@ import { RECIPIENT_QUERY_MAX, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { TRANSFER_NOTE_MAX } from '@/lib/transfer-note';
 import { MAX_VERSIONS, VerifierVersions } from '@/lib/verifier-versions';
 import { BAN_REASON_MAX } from '../bans';
+import { MAX_RUNNER_OVERRIDES, RUNNER_AUTO_ORDERS_PER_MINUTE, RUNNER_CHOICES } from '../runner-settings';
 import { TOKEN_SCOPES } from '../tokens';
 import { API_ERROR_CODES } from './errors';
 
@@ -2512,6 +2513,27 @@ export const AdminSettingsRequest = z
         description: `The share of the fees a market's creator gets on top of its loss repaid, in basis points: 100 = 1%. A whole number from ${CREATOR_FEE_SHARE_BPS.min} to ${CREATOR_FEE_SHARE_BPS.max} (50%); 0 gives the creator its loss back and no more. Stored on each market when it opens: it changes only the markets opened after.`,
         example: 0,
       }),
+    marketRunnerAutoOrdersPerMinute: z
+      .number()
+      .int()
+      .min(RUNNER_AUTO_ORDERS_PER_MINUTE.min)
+      .max(RUNNER_AUTO_ORDERS_PER_MINUTE.max)
+      .optional()
+      .meta({
+        description: `Only when the Worker runs the market runner in mode \`auto\` (\`marketRunnerMode\`): a market that took more orders than this in the last minute goes through its queue of writers (#363). A whole number from ${RUNNER_AUTO_ORDERS_PER_MINUTE.min} to ${RUNNER_AUTO_ORDERS_PER_MINUTE.max}; 0 is never. Applies within seconds. Never changes a balance: the market's database lock stays what orders the writes.`,
+        example: 0,
+      }),
+    marketRunnerOverrides: z
+      .record(z.uuid(), z.enum(RUNNER_CHOICES).nullable())
+      .refine((overrides) => Object.keys(overrides).length <= MAX_RUNNER_OVERRIDES, {
+        message: `at most ${MAX_RUNNER_OVERRIDES} markets in one request`,
+      })
+      .optional()
+      .meta({
+        description:
+          'The runner of single markets, by market id, each `inline` or `isolated`, or null to take the choice off: the ones named are set, the others keep theirs. It wins over `marketRunnerAutoOrdersPerMinute` and over mode `isolated`, and does nothing in mode `inline`.',
+        example: { '00000000-0000-4000-8000-000000000000': 'isolated' },
+      }),
   })
   .strict()
   .meta({
@@ -2524,11 +2546,18 @@ export const AdminSettings = z
     defaultMarketMaker: z.string(),
     tradeFeeBps: z.number().int(),
     creatorFeeShareBps: z.number().int(),
+    marketRunnerAutoOrdersPerMinute: z.number().int(),
+    marketRunnerOverrides: z.record(z.string(), z.enum(RUNNER_CHOICES)),
+    marketRunnerMode: z.string().meta({
+      description:
+        'The Worker’s market runner mode, set in its configuration and not here: `inline` (the default; the two runner settings then do nothing), `isolated` or `auto`.',
+    }),
     allowed: z
       .object({
         defaultMarketMaker: z.array(z.string()).meta({ description: 'The market makers there are.' }),
         tradeFeeBps: BpsRange,
         creatorFeeShareBps: BpsRange,
+        marketRunnerAutoOrdersPerMinute: BpsRange,
       })
       .meta({ description: 'What each setting may be set to: the dashboard builds its fields from this.' }),
     updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),

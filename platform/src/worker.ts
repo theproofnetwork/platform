@@ -15,6 +15,8 @@ import { pruneUnconfirmedUsers } from '@/server/onboarding';
 import { warnOfHeld } from '@/server/operators';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { alarmLongPauses } from '@/server/market-admin';
+import { durableQueue, type MarketQueueNamespace } from '@/server/market-queue';
+import { setMarketQueue } from '@/server/market-runner';
 import { setSourcesReader } from '@/server/sources';
 import { finishSnapshots } from '@/server/submissions';
 import { adminAddresses } from '@/server/admins';
@@ -33,6 +35,9 @@ function connectDatabase(): void {
   setSearchAI(search.SEARCH_EMBEDDINGS_ENABLED === 'true' ? (search.AI ?? null) : null);
   const { DB } = env as { DB?: { connectionString: string } };
   if (DB) process.env.DATABASE_URL = DB.connectionString;
+  // The queue of the isolated market runner (#363): bound only where it was switched on (`MARKET_RUNNER`, cloudflare.config.ts).
+  const { MARKET_QUEUE } = env as { MARKET_QUEUE?: MarketQueueNamespace };
+  setMarketQueue(MARKET_QUEUE ? durableQueue(MARKET_QUEUE) : null);
   const { VERIFY } = env as {
     VERIFY?: {
       wake(): Promise<void>;
@@ -146,5 +151,8 @@ export class Verdicts extends WorkerEntrypoint {
     });
   }
 }
+
+/** The Durable Object of the isolated market runner (#363): exported always, bound only where it is switched on. */
+export { MarketQueue } from '@/server/market-queue-do';
 
 export default worker;

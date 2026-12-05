@@ -6,6 +6,18 @@ import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
 import { DEFAULT_MAKER_TYPE, isMakerType, makerTypes } from './makers';
+import { forgetRunnerReads, parseRunnerMode } from './market-runner';
+import {
+  getRunnerAutoThreshold,
+  getRunnerOverrides,
+  isAutoOrdersPerMinute,
+  mergeRunnerOverrides,
+  overridesChangeError,
+  RUNNER_AUTO_KEY,
+  RUNNER_AUTO_ORDERS_PER_MINUTE,
+  type RunnerChoice,
+  type RunnerOverrides,
+} from './runner-settings';
 
 /**
  * Settings an admin changes without a deploy (issue #408), kept in the `settings` table: one row per key, a JSON
@@ -21,6 +33,8 @@ import { DEFAULT_MAKER_TYPE, isMakerType, makerTypes } from './makers';
  * - `trade_fee_bps`: the fee on the cash of every trade, in basis points (`lib/fee.ts`). 50 (0.5%) until it is set.
  * - `creator_fee_share_bps`: the share of the fees a market's creator gets on top of its loss repaid, at most 50%.
  *   Stored on a market when it opens, so a change touches only the markets opened after it.
+ * - `market_runner_auto_orders_per_minute` and `market_runner_overrides`: which markets go through the isolated runner's
+ *   queue (#363, `runner-settings.ts`, `market-runner.ts`). Kept in their own file; this one only passes them on.
  */
 
 export const DEFAULT_MARKET_MAKER_KEY = 'default_market_maker';
@@ -62,11 +76,18 @@ export interface SettingsView {
   defaultMarketMaker: string;
   tradeFeeBps: number;
   creatorFeeShareBps: number;
+  /** In mode `auto`: the orders a minute above which a market goes through its queue; 0 is never (#363). */
+  marketRunnerAutoOrdersPerMinute: number;
+  /** The markets an admin chose a runner for by hand (#363). */
+  marketRunnerOverrides: RunnerOverrides;
+  /** The Worker's `MARKET_RUNNER`, read only: `inline` means the two settings above do nothing (#363). */
+  marketRunnerMode: string;
   /** What each setting may be set to. */
   allowed: {
     defaultMarketMaker: string[];
     tradeFeeBps: { min: number; max: number };
     creatorFeeShareBps: { min: number; max: number };
+    marketRunnerAutoOrdersPerMinute: { min: number; max: number };
   };
   /** When any setting last changed; `null` while none ever has (every setting has its default). */
   updatedAt: Date | null;
@@ -86,10 +107,17 @@ export async function getSettings(database: Db = getDb()): Promise<SettingsView>
     defaultMarketMaker: await getDefaultMarketMaker(database),
     tradeFeeBps: await getTradeFeeBps(database),
     creatorFeeShareBps: await getCreatorFeeShareBps(database),
+    marketRunnerAutoOrdersPerMinute: await getRunnerAutoThreshold(database),
+    marketRunnerOverrides: await getRunnerOverrides(database),
+    marketRunnerMode: parseRunnerMode(process.env.MARKET_RUNNER),
     allowed: {
       defaultMarketMaker: makerTypes(),
       tradeFeeBps: { min: TRADE_FEE_BPS.min, max: TRADE_FEE_BPS.max },
       creatorFeeShareBps: { min: CREATOR_FEE_SHARE_BPS.min, max: CREATOR_FEE_SHARE_BPS.max },
+      marketRunnerAutoOrdersPerMinute: {
+        min: RUNNER_AUTO_ORDERS_PER_MINUTE.min,
+        max: RUNNER_AUTO_ORDERS_PER_MINUTE.max,
+      },
     },
     updatedAt: last?.updatedAt ?? null,
     updatedBy: last?.handle ?? null,
@@ -100,6 +128,9 @@ export interface SettingsPatch {
   defaultMarketMaker?: string;
   tradeFeeBps?: number;
   creatorFeeShareBps?: number;
+  marketRunnerAutoOrdersPerMinute?: number;
+  /** Market id to its runner, or `null` to take the choice off; the markets not named keep theirs. */
+  marketRunnerOverrides?: Record<string, RunnerChoice | null>;
 }
 
 function refuse(message: string): never {
@@ -136,7 +167,20 @@ export async function updateSettings(
     }
     changes.push([CREATOR_FEE_SHARE_BPS_KEY, patch.creatorFeeShareBps]);
   }
-  if (changes.length > 0) {
+  if (patch.marketRunnerAutoOrdersPerMinute !== undefined) {
+    if (!isAutoOrdersPerMinute(patch.marketRunnerAutoOrdersPerMinute)) {
+      refuse(
+        `marketRunnerAutoOrdersPerMinute is a whole number from ${RUNNER_AUTO_ORDERS_PER_MINUTE.min} to ${RUNNER_AUTO_ORDERS_PER_MINUTE.max}`,
+      );
+    }
+    changes.push([RUNNER_AUTO_KEY, patch.marketRunnerAutoOrdersPerMinute]);
+  }
+  const overrides = patch.marketRunnerOverrides;
+  if (overrides !== undefined) {
+    const wrong = overridesChangeError(overrides);
+    if (wrong) refuse(wrong);
+  }
+  if (changes.length > 0 || (overrides && Object.keys(overrides).length > 0)) {
     // Together: a request that sets several sets all or none.
     await database.transaction(async (tx) => {
       for (const [key, value] of changes) {
@@ -145,7 +189,9 @@ export async function updateSettings(
           .values({ key, value, updatedAt: now, updatedBy: by.id })
           .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now, updatedBy: by.id } });
       }
+      if (overrides && Object.keys(overrides).length > 0) await mergeRunnerOverrides(tx, overrides, by, now);
     });
+    forgetRunnerReads();
     events.log('settings.changed', { accountId: by.id });
   }
   return getSettings(database);

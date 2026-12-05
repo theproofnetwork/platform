@@ -37,10 +37,15 @@ const DEFAULTS = {
   defaultMarketMaker: 'book',
   tradeFeeBps: 50,
   creatorFeeShareBps: 0,
+  // The isolated market runner (#363): off.
+  marketRunnerAutoOrdersPerMinute: 0,
+  marketRunnerOverrides: {},
+  marketRunnerMode: 'inline',
   allowed: {
     defaultMarketMaker: ['lmsr', 'book'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
+    marketRunnerAutoOrdersPerMinute: { min: 0, max: 100000 },
   },
   updatedAt: null,
   updatedBy: null,
