@@ -48,7 +48,7 @@ const env = (name: string): number | undefined => {
 
 /** The seeds that run on every CI run, and what each runs: sequences that never change. */
 const FIXED_SEEDS = [219, 4_242, 31_337, 8_008, 65_537, 410_249_517];
-const RUNS_PER_FIXED_SEED = env('FUZZ_FIXED_RUNS') ?? 6;
+const RUNS_PER_FIXED_SEED = env('FUZZ_FIXED_RUNS') ?? 12;
 /** The runs on a seed drawn now. */
 const RANDOM_RUNS = env('FUZZ_RANDOM_RUNS') ?? 10;
 const MAX_COMMANDS = env('FUZZ_COMMANDS') ?? 24;
