@@ -46,3 +46,17 @@ describe('F-219-book-render: the book is drawn for a book market that carries th
     expect(html).toContain('Spread');
   });
 });
+
+describe('F-219-book-render: the book shows when the market is chosen by ?market=', () => {
+  const lmsr = { id: 'a', status: 'open', maker: 'lmsr', hasBook: false };
+  const book = { id: 'b', status: 'open', maker: 'book', hasBook: true };
+  const markets = [lmsr, book, { id: 'c', status: 'open', maker: 'lmsr', hasBook: false }];
+
+  it('the trade market is the chosen one, and it has a book', async () => {
+    const { pickedMarket } = await import('@/components/market-types');
+    const picked = pickedMarket(markets as never, 'b');
+    const tradeMarket = (picked && markets.find((m) => m.id === picked.id)) ?? markets[0];
+    expect(tradeMarket.id).toBe('b');
+    expect(marketHasBook(tradeMarket)).toBe(true);
+  });
+});
