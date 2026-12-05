@@ -1,0 +1,62 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { marketHasBook, toBookView } from '@/lib/book-view';
+import { makerInfo } from '@/lib/book-view';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {}, push() {} }), usePathname: () => '/' }));
+const { BookDepth, BookDepthView } = await import('@/app/problems/[slug]/BookDepth');
+
+const level = (n: number, others: string) => ({ level: n, makerMicro: '5000000', othersMicro: others, ownMicro: '0' });
+const view = toBookView({
+  marketId: 'm1',
+  hasBook: true,
+  asks: [level(51, '0'), level(52, '3000000')],
+  bids: [level(49, '2000000'), level(48, '0')],
+});
+
+describe('F-219-book-render: the book is drawn for a book market that carries the ticker fields', () => {
+  const market = {
+    id: 'm1',
+    maker: 'book',
+    hasBook: true,
+    bestBid: 0.49,
+    bestAsk: 0.51,
+    spread: 0,
+    mid: 0.5,
+    makerState: undefined,
+    outcomes: [
+      { label: 'yes', price: 0.5 },
+      { label: 'no', price: 0.5 },
+    ],
+  };
+
+  it('the section is there from the first render, and reads the book', () => {
+    expect(marketHasBook(market)).toBe(true);
+    const html = renderToStaticMarkup(createElement(BookDepth, { market, tick: 1 }));
+    expect(html).toContain('aria-label="The book"');
+  });
+
+  it('a read book shows its rows, the spread and the last price', () => {
+    const html = renderToStaticMarkup(
+      createElement(BookDepthView, { view, failed: false, maker: makerInfo(undefined), price: 0.5 }),
+    );
+    expect(html).toContain('aria-label="Yes book"');
+    expect(html).toContain('52%');
+    expect(html).toContain('Spread');
+  });
+});
+
+describe('F-219-book-render: the book shows when the market is chosen by ?market=', () => {
+  const lmsr = { id: 'a', status: 'open', maker: 'lmsr', hasBook: false };
+  const book = { id: 'b', status: 'open', maker: 'book', hasBook: true };
+  const markets = [lmsr, book, { id: 'c', status: 'open', maker: 'lmsr', hasBook: false }];
+
+  it('the trade market is the chosen one, and it has a book', async () => {
+    const { pickedMarket } = await import('@/components/market-types');
+    const picked = pickedMarket(markets as never, 'b');
+    const tradeMarket = (picked && markets.find((m) => m.id === picked.id)) ?? markets[0];
+    expect(tradeMarket.id).toBe('b');
+    expect(marketHasBook(tradeMarket)).toBe(true);
+  });
+});

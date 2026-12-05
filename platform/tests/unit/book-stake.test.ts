@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { buildBook } from '@/lib/book';
+import type { DepthInput } from '@/lib/book-depth';
+import { levelsOf } from '@/lib/book-levels';
+import { orderCostMicro } from '@/lib/book-order';
+import { BOOK_UI } from '@/lib/book-ui';
+import { makerTotal, planOrder, type RestingOrder } from '@/lib/matching';
+
+const UNIT = 1_000_000n;
+const B = 144_269_504;
+const board = [{ sharesMicro: '0' }, { sharesMicro: '0' }];
+
+const level = (level: number, othersMicro: bigint) => ({ level, makerMicro: 0n, othersMicro, ownMicro: 0n });
+
+/** What the server charges for a buy of `n` against these resting orders: the engine's plan, the maker priced once. */
+function charged(n: bigint, resting: RestingOrder[]): bigint {
+  const book = buildBook(B);
+  const plan = planOrder(
+    { accountId: 'me', outcome: 'yes', action: 'buy', sizeMicro: n, limitTicks: null },
+    resting,
+    levelsOf(book, 0n, 'up'),
+  );
+  expect(plan.remainingMicro).toBe(0n);
+  const maker = makerTotal(plan);
+  let cost = maker > 0n ? orderCostMicro(book, [0n, 0n], 0, maker) : 0n;
+  for (const step of plan.steps) if (step.kind === 'order') cost -= step.legs.takerBalanceMicro;
+  return cost;
+}
+
+describe('F-219-book-stake: the shares a stake pays for are worked out against the book the server walks', () => {
+  it('resting asks below the maker’s price are bought first, and the stake is spent to within one micro-share', () => {
+    // 200 shares offered at 40%, under the maker's 50%.
+    const depth: DepthInput = { asks: [level(40, 200n * UNIT)], bids: [] };
+    const resting: RestingOrder[] = [
+      {
+        id: 'a',
+        accountId: 'others',
+        seq: 1n,
+        outcome: 'yes',
+        action: 'sell',
+        limitTicks: 40,
+        remainingMicro: 200n * UNIT,
+      },
+    ];
+    const stake = 100n * UNIT;
+    const alone = BOOK_UI.sharesForStake(board, 0, stake, B);
+    const withOrders = BOOK_UI.sharesForStake(board, 0, stake, B, depth);
+    // The maker alone sells fewer than 200 shares for 100; the cheaper orders sell 200 and the maker the rest.
+    expect(withOrders).toBeGreaterThan(alone);
+    expect(charged(alone, resting)).toBeLessThan(stake - UNIT);
+    const cost = charged(withOrders, resting);
+    expect(cost).toBeLessThanOrEqual(stake);
+    // One more micro-share would go past the stake, and one micro-share costs under a micro-unit.
+    expect(charged(withOrders + 1n, resting)).toBeGreaterThan(stake);
+    expect(stake - cost).toBeLessThanOrEqual(1n);
+  });
+
+  it('no resting orders gives the maker’s own number, and the viewer’s own orders count for nothing', () => {
+    const own: DepthInput = { asks: [{ level: 40, makerMicro: 0n, othersMicro: 0n, ownMicro: 50n * UNIT }], bids: [] };
+    const alone = BOOK_UI.sharesForStake(board, 0, 25n * UNIT, B);
+    expect(BOOK_UI.sharesForStake(board, 0, 25n * UNIT, B, { asks: [], bids: [] })).toBe(alone);
+    expect(BOOK_UI.sharesForStake(board, 0, 25n * UNIT, B, own)).toBe(alone);
+  });
+
+  it('a buy of NO meets the YES bids', () => {
+    const depth: DepthInput = { asks: [], bids: [level(60, 100n * UNIT)] };
+    const alone = BOOK_UI.sharesForStake(board, 1, 30n * UNIT, B);
+    expect(BOOK_UI.sharesForStake(board, 1, 30n * UNIT, B, depth)).toBeGreaterThan(alone);
+  });
+});

@@ -250,6 +250,8 @@ export const BOOK_REFUSALS = new Set([
   'insufficient_balance',
   'self_cross',
   'too_many_fills',
+  'would_cross',
+  'fok_unfilled',
   'too_many_orders',
   'limit_orders_unsupported',
 ]);

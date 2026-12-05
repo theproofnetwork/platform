@@ -6,7 +6,8 @@ import { listen, say } from '@/lib/ticket-link';
 import type { MarketJson, OutcomeLabel, PositionJson, QuoteJson } from '@/components/market-types';
 import { HelpMark } from '@/components/HelpMark';
 import { useOrder } from '@/components/orders';
-import { sharesForStake, useQuote } from '@/components/quote';
+import { marketHasBook } from '@/lib/book-view';
+import { sharesForStake, useQuote, useRestingDepth } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger, Tip } from '@/components/ui';
@@ -58,6 +59,12 @@ export function flipOnMinus(text: string, mode: 'buy' | 'sell'): { text: string;
   return { text: t.slice(1), mode: mode === 'buy' ? 'sell' : 'buy' };
 }
 
+/** Whether an order of `sharesMicro` is at least half of `room`, the most the book takes: only then is the limit worth a line. */
+function atLeastHalf(sharesMicro: string, room: bigint): boolean {
+  const size = BigInt(sharesMicro);
+  return (size < 0n ? -size : size) * 2n >= (room < 0n ? -room : room);
+}
+
 /**
  * What the quote says besides the amount, before the order (#408): the fee (a buy pays it on top, a sell has it taken
  * off: the amount above says which) and with it what a buy pays in all, with a "?" where the maker says what the fee
@@ -99,9 +106,12 @@ export function QuoteExtras({
           )}
         </>
       )}
-      {room !== null && (
+      {room !== null && atLeastHalf(quote.sharesMicro, room) && (
         <p className="mt-1 flex justify-between" data-testid="trade-limit">
-          <span>Most in one order</span>
+          <span>
+            Max size
+            <HelpMark tip="The most you can buy before the price reaches 99%." label="About the max size" />
+          </span>
           <span className="font-mono">{sharesText(room < 0n ? -room : room, 2)} shares</span>
         </p>
       )}
@@ -133,6 +143,15 @@ export function TradeLines({ market, ui }: { market: Pick<MarketJson, 'collatera
       <span className="font-mono">{money(line.valueMicro, 0)}</span>
     </p>
   ));
+}
+
+/** The market's lines (the collateral) under the button, the same block and place on the Market and the Limit tab. */
+export function TradeLinesBlock({ market, ui }: { market: Pick<MarketJson, 'collateralMicro' | 'b'>; ui: MakerUi }) {
+  return (
+    <div className="mt-3 text-[13px] text-subtle empty:hidden">
+      <TradeLines market={market} ui={ui} />
+    </div>
+  );
 }
 
 /**
@@ -211,6 +230,8 @@ export function TradeBox({
   const held = BigInt(positions.find((p) => p.marketId === market.id && p.outcome === side)?.sharesMicro ?? '0');
   const { value, problem: typedProblem } = readAmount(amount);
   const idx = market.outcomes.findIndex((o) => o.label === side);
+  // What a buy meets before the maker's levels, so the shares a stake pays for are worked out against the same book.
+  const resting = useRestingDepth(market.id, marketHasBook(market), market.outcomes);
 
   // Buying: the amount is money staked; selling: it is shares, never more than held.
   const tooSmall = mode === 'buy' && value !== null && value > 0n && value < BigInt(MIN_STAKE_MICRO);
@@ -219,7 +240,7 @@ export function TradeBox({
     value === null || value <= 0n || tooSmall || tooMany || !open
       ? null
       : mode === 'buy'
-        ? sharesForStake(market, idx, value)
+        ? sharesForStake(market, idx, value, resting)
         : -value;
   const quote = useQuote(market.id, side, order !== null && order !== 0n ? order : null, market.outcomes);
   const cost = quote ? BigInt(quote.costMicro) : null;
@@ -414,7 +435,6 @@ export function TradeBox({
               <QuoteExtras quote={quote} mode={mode} side={side} ui={ui} closesAll={order <= redeemPairs} />
             )}
             {redeemPairs > 0n && <RedeemNote pairsMicro={redeemPairs} side={side} mode={mode} />}
-            <TradeLines market={market} ui={ui} />
             {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
           </div>
 
@@ -434,6 +454,8 @@ export function TradeBox({
             </Button>
           )}
 
+          <TradeLinesBlock market={market} ui={ui} />
+
           {onTimeline && (
             <Button
               type="button"
@@ -450,6 +472,7 @@ export function TradeBox({
             <LimitOrderForm
               key={`${market.id}:${mode}:${fill?.nonce ?? 0}`}
               initialLevel={fill?.level}
+              lines={<TradeLinesBlock market={market} ui={ui} />}
               market={market}
               side={mode}
               outcome={side}
