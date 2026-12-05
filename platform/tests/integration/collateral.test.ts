@@ -444,7 +444,7 @@ describe('#429: the gift covers the standard part of any collateral', () => {
     const total = usual + extra;
     const before = await totalBalance();
     await db.update(accounts).set({ freeMarketCreations: 2 }).where(eq(accounts.id, creator.id));
-    await db.insert(settings).values({ key: TRADE_FEE_BPS_KEY, value: 500 });
+    await db.update(settings).set({ value: 500 }).where(eq(settings.key, TRADE_FEE_BPS_KEY));
 
     const resolved = await open(creator.id, total);
     const voided = await open(creator.id, total);
