@@ -405,9 +405,11 @@ export function NewForm({
   const pathExample =
     field?.type === 'string' && typeof field.example === 'string' && snapshot?.kind === 'snapshotFile'
       ? field.example
-      : moduleField || moduleLink
-        ? 'File.lean'
-        : 'challenge.txt';
+      : moduleLink
+        ? `File${moduleLink.extension}`
+        : moduleField || !display
+          ? 'File.lean'
+          : 'challenge.txt';
   const suggestedTitle = display?.titleFrom ? values[display.titleFrom] : undefined;
   const title =
     editedTitle ??

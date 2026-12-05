@@ -1,6 +1,6 @@
 # qedmarket
 
-Prediction markets on mathematical statements, resolved by machine-checked proofs. A market asks whether a statement gets a proof by a due date; a verifier (Lean, for now) checks submitted proofs and settles it.
+Prediction markets on machine-verifiable challenges. A market asks whether its pinned verifier will accept a solution by the due date.
 
 | Folder | What |
 |---|---|

@@ -8,7 +8,7 @@ describe('the headline A/B test (#171)', () => {
     expect(headlineArm('b', () => 0.1, true)).toBe('b');
     expect(headlineArm('zzz', () => 0.9, true)).toBe('b');
     expect(HEADLINES.a.title).toBe('Bet on what gets proved.');
-    expect(HEADLINES.b.title).toBe('Prediction markets for math problems.');
+    expect(HEADLINES.b.title).toBe('Prediction markets for verifiable problems.');
   });
 
   it('F-171-AC15: the arm is read back from the cookie and tags analytics hits', () => {

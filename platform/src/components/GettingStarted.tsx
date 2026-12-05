@@ -51,7 +51,7 @@ function steps(example: Example, signedIn: boolean): Step[] {
   return [
     {
       key: 'markets',
-      title: 'Markets on math problems',
+      title: 'Markets on verifiable problems',
       art: <MarketSketch example={example} />,
       body: (
         <>
