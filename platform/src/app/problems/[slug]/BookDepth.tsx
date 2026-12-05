@@ -32,9 +32,11 @@ const NEAR = 5;
 export function BookDepth({
   market,
   tick,
+  inTab,
 }: {
   market: { id: string; outcomes: { label: string; price: number }[]; makerState?: MakerStateJson };
   tick: unknown;
+  inTab?: boolean;
 }) {
   const [view, setView] = useState<BookView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -64,6 +66,7 @@ export function BookDepth({
   return (
     <BookDepthView
       view={view}
+      inTab={inTab}
       failed={failed}
       maker={makerInfo(market.makerState)}
       price={market.outcomes.find((o) => o.label === 'yes')?.price}
@@ -89,9 +92,11 @@ export function BookDepthView({
   outcome = 'yes',
   onOutcome,
   onPick,
+  inTab = false,
 }: {
   view: BookView | null;
   failed: boolean;
+  inTab?: boolean;
   maker: MakerStateInfo;
   /** The YES price now, 0 to 1. */
   price?: number;
@@ -100,6 +105,7 @@ export function BookDepthView({
   /** A click on a row's price: the side of the order that meets it, and the level in the shown outcome's price. */
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
+  const [fullOpen, setFullOpen] = useState(false);
   const model = useMemo(() => {
     const all = view ? depthRows(outcome === 'yes' ? view.depth : mirrorDepth(view.depth)) : { asks: [], bids: [] };
     return { ...bookLines(all, NEAR), full: bookLines(all, Infinity), spread: spreadPct(all) };
@@ -109,12 +115,12 @@ export function BookDepthView({
   const toggle = <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />;
 
   return (
-    <section className="mt-8" aria-label="The book">
-      <div className="flex items-center justify-between gap-3">
-        <SectionHeading>Book</SectionHeading>
+    <section className={inTab ? undefined : 'mt-8'} aria-label="The book">
+      <div className={cn('flex items-center gap-3', inTab ? 'justify-end' : 'justify-between')}>
+        {!inTab && <SectionHeading>Book</SectionHeading>}
         <div className="flex items-center gap-3">
           {view && (
-            <Dialog>
+            <Dialog open={fullOpen} onOpenChange={setFullOpen}>
               <DialogTrigger className="cursor-pointer text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:flex max-sm:min-h-11 max-sm:items-center">
                 Full book
               </DialogTrigger>
@@ -128,7 +134,13 @@ export function BookDepthView({
                   spread={spread}
                   last={last}
                   outcome={outcome}
-                  onPick={onPick}
+                  onPick={
+                    onPick &&
+                    ((side, level) => {
+                      if (inTab) setFullOpen(false);
+                      onPick(side, level);
+                    })
+                  }
                   label={`${outcome === 'yes' ? 'Yes' : 'No'} book, every level`}
                 />
               </DialogContent>
@@ -265,9 +277,7 @@ function BookTable({
         <span>Last {last === null ? '–' : pct(last, true)}</span>
       </div>
       {bids.map((l) => line(l, 'bid'))}
-      {asks.length === 0 && bids.length === 0 && (
-        <p className="px-2 py-2 text-muted italic">No bids or asks.</p>
-      )}
+      {asks.length === 0 && bids.length === 0 && <p className="px-2 py-2 text-muted italic">No bids or asks.</p>}
     </div>
   );
 }

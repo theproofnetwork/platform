@@ -40,6 +40,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  EmptyState,
   HoverPopover,
   PhoneSheet,
   SectionHeading,
@@ -303,7 +304,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const pending = viewer.submissions.some((s) => isPending(s.status));
   // The pro layout (#211): the page as it was before #171, the trading widget inline.
   const pro = viewer.proLayout;
-  // Every trade: in Activity beside the discussion, in both layouts.
+  // The tape belongs with the pro charts, or beside the discussion in the default layout.
   const activity = (
     <Activity
       markets={markets}
@@ -313,8 +314,17 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       pickedId={picked?.id ?? null}
       onHover={setHoveredId}
       onPick={(id) => select(id === picked?.id && several ? null : id)}
+      scrollClassName={pro ? 'max-h-[22rem]' : undefined}
     />
   );
+  const holders = <Holders market={market} several={several} />;
+  const book =
+    markets.some(marketHasBook) &&
+    (tradeMarket && (!picked || picked.id === tradeMarket.id) && marketHasBook(tradeMarket) ? (
+      <BookDepth key={tradeMarket.id} market={tradeMarket} tick={problem} inTab />
+    ) : (
+      <EmptyState>This market has no open order book.</EmptyState>
+    ));
   // The viewer's own open orders on this problem's book markets: a section right under the charts, not a tab (#219).
   const openOrders =
     viewer.signedIn && markets.some(hasBook) ? (
@@ -340,6 +350,30 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     />
   ) : null;
   const timelineMarkets = markets.filter((m) => forecastPair(m) === forecastPair(market));
+  const tradeBox = tradeMarket && (
+    <TradeBox
+      market={tradeMarket}
+      markets={openMarkets}
+      onPick={(id) => select(id)}
+      signedIn={viewer.signedIn}
+      positions={viewer.positions}
+      onFilled={onFilled}
+      onTimeline={
+        !pro && timelineMarkets.filter((m) => m.status === 'open').length > 1
+          ? (kind = 'market') => {
+              setTimelineKind(kind);
+              setTimeline(true);
+            }
+          : undefined
+      }
+      problemTitle={problem.title}
+      shareUrl={problem.shareUrl}
+      shareImage={{
+        path: `/problems/${problem.number}/image`,
+        fileName: `qedmarket-${shortId(problem.number)}`,
+      }}
+    />
+  );
   const tradingWidget = (
     <TradingWidget
       markets={timelineMarkets}
@@ -354,46 +388,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       range={ahead}
       carried={initial.stake}
       mode={timeline ? timelineKind : 'market'}
+      singleMarket={pro && tradeMarket ? { id: tradeMarket.id, ticket: tradeBox } : undefined}
     />
-  );
-  // Market and limit orders on one market (#171, #219): in the side column, in both layouts; a sheet on a phone (#333).
-  const tradeBox = tradeMarket && (
-    // On a phone the box is a sheet that a bar at the bottom of the screen opens (#333); elsewhere as it was.
-    <PhoneSheet
-      title="Trade"
-      action="Trade"
-      bar={
-        <>
-          {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
-          {/* A book market's price is its reference price (#219), as everywhere on the page. */}
-          Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
-        </>
-      }
-    >
-      <TradeBox
-        market={tradeMarket}
-        markets={openMarkets}
-        onPick={(id) => select(id)}
-        signedIn={viewer.signedIn}
-        positions={viewer.positions}
-        onFilled={onFilled}
-        // The pro layout has the timeline on the page, under the charts: no dialog for it.
-        onTimeline={
-          !pro && timelineMarkets.filter((m) => m.status === 'open').length > 1
-            ? (kind = 'market') => {
-                setTimelineKind(kind);
-                setTimeline(true);
-              }
-            : undefined
-        }
-        problemTitle={problem.title}
-        shareUrl={problem.shareUrl}
-        shareImage={{
-          path: `/problems/${problem.number}/image`,
-          fileName: `qedmarket-${shortId(problem.number)}`,
-        }}
-      />
-    </PhoneSheet>
   );
   const createHref = `${createPath}?problem=${problem.number}`;
 
@@ -557,7 +553,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
               <VerifierCard verifier={cardVerifier(market.verifier)} />
             </div>
-            {tradeBox && <div className="max-lg:w-full">{tradeBox}</div>}
           </aside>
         ) : (
           <aside className="max-lg:mt-8">
@@ -566,7 +561,20 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               {prize && <Prize prize={prize} />}
               {/* On a phone it is drawn above the book, in the main column (#333). */}
               {solvedBy && <div className="max-sm:hidden">{solvedBy}</div>}
-              {tradeBox}
+              {tradeMarket && (
+                <PhoneSheet
+                  title="Trade"
+                  action="Trade"
+                  bar={
+                    <>
+                      {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
+                      Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
+                    </>
+                  }
+                >
+                  {tradeBox}
+                </PhoneSheet>
+              )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               {viewer.isAdmin && market && (
                 <BookAdmin key={(picked ?? market).id} market={picked ?? market} onDone={onFilled} />
@@ -611,6 +619,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             onPick={(id) => select(id === picked?.id && several ? null : id)}
             ahead={ahead}
             onAhead={setAhead}
+            trades={activity}
+            book={book}
+            holders={holders}
             aside={
               <>
                 <SolvedBy
@@ -639,11 +650,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             }
           />
           {openOrders}
-          {tradeMarket && marketHasBook(tradeMarket) && (
-            <div className="mt-8">
-              <BookDepth market={tradeMarket} tick={problem} />
-            </div>
-          )}
           <div className="mt-8">
             {tradingWidget}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
@@ -696,9 +702,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         linked={initial.linked}
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle, isAdmin: viewer.isAdmin }}
         version={version}
-        activity={activity}
-        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
-        holders={<Holders market={market} several={several} />}
+        activity={pro ? undefined : activity}
+        holders={pro ? undefined : holders}
         // The other problems' comments that link here: a tab, not a block under Related.
         mentioned={
           initial.links.mentionedIn.length > 0
@@ -710,7 +715,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         }
       />
       {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
-      {tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
+      {!pro && tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
     </>
   );
 }
@@ -773,14 +778,14 @@ function Meta({ problem, compact = false }: { problem: ProblemJson; compact?: bo
   );
 }
 
-type Tab = 'history' | 'prediction' | 'trades';
+type Tab = 'history' | 'prediction' | 'trades' | 'book' | 'holders';
 
 /**
  * The markets' data in two tabs (issue #77): the price history (by trade or by
  * time, with a zoom) and the prediction plot. Every trade is in Activity, beside
  * the discussion (#171). Hovering a market here or there brings it forward in both.
  *
- * In the pro layout (#211) it is as before #171: a third tab with every trade, and "Solved by" beside the tabs.
+ * Pro also keeps Trades, Book and Holders here, with "Solved by" alongside to change the market in view.
  */
 function DataSection({
   markets,
@@ -792,6 +797,8 @@ function DataSection({
   ahead,
   onAhead,
   trades,
+  book,
+  holders,
   aside,
 }: {
   markets: MarketJson[];
@@ -804,12 +811,18 @@ function DataSection({
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
-  /** Every trade, as a third tab (the pro layout, #211). */
+  /** The extra data tabs in the pro layout. */
   trades?: React.ReactNode;
+  book?: React.ReactNode;
+  holders?: React.ReactNode;
   /** Beside the tabs, on a wide screen (the pro layout's "Solved by", #211). */
   aside?: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>('history');
+  const [requestedTab, setTab] = useState<Tab>('history');
+  const panels = { trades, book, holders };
+  const extraTabs = (['trades', 'book', 'holders'] as const).filter((name) => panels[name]);
+  const tabs: Tab[] = ['history', 'prediction', ...extraTabs];
+  const tab = tabs.includes(requestedTab) ? requestedTab : 'history';
   const [linear, setLinear] = useState(false);
   const now = useMountedNow(markets);
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
@@ -863,14 +876,12 @@ function DataSection({
         className="min-w-0"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <TabsList aria-label="Market data" className="gap-5">
-            {(trades ? (['history', 'prediction', 'trades'] as const) : (['history', 'prediction'] as const)).map(
-              (t) => (
-                <TabsTrigger key={t} value={t} variant="underline" className="capitalize">
-                  {t}
-                </TabsTrigger>
-              ),
-            )}
+          <TabsList aria-label="Market data" className="flex-wrap gap-x-5">
+            {tabs.map((name) => (
+              <TabsTrigger key={name} value={name} variant="underline" className="capitalize">
+                {name}
+              </TabsTrigger>
+            ))}
           </TabsList>
           {tab === 'history' && charted && (
             <div className="flex items-center gap-2 font-sans text-xs text-muted">
@@ -981,11 +992,11 @@ function DataSection({
             <p className="py-10 text-center text-muted">No open market to predict from.</p>
           )}
         </TabsContent>
-        {trades && (
-          <TabsContent value="trades" className="pt-4">
-            {trades}
+        {extraTabs.map((name) => (
+          <TabsContent key={name} value={name} className="pt-4">
+            {panels[name]}
           </TabsContent>
-        )}
+        ))}
       </Tabs>
       {aside && <div>{aside}</div>}
     </section>

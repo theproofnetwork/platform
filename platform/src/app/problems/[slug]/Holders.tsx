@@ -34,9 +34,8 @@ export const HOLDERS_SHOWN = 10;
 
 /**
  * Who holds the market, and once it is resolved what each account made in it (#217): the market's page's view of the
- * exact positions every profile shows already. The "Holders" tab beside Discussion and Activity. Read when the page
- * opens and again whenever the market gets a trade or changes phase (the page's poll tells), not on a timer of its
- * own.
+ * exact positions every profile shows already. The tab reads when it mounts and again whenever the market
+ * gets a trade or changes phase (the page's poll tells).
  */
 export function Holders({ market, several = false }: { market: MarketJson; several?: boolean }) {
   const [holders, setHolders] = useState<{ marketId: string; data: HoldersJson } | null>(null);

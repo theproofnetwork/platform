@@ -42,6 +42,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 - **An account's settings are columns on `accounts`,** read and set through `GET`/`PATCH /me`, display ones too
   (the problem page's pro layout, `proLayout`, #211): they follow the person to every device, and the API stays complete.
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
+- **The pro layout groups trading in two places** (#211). History, Prediction, Trades, Book and Holders are market data,
+  so they share the chart tabs and follow the market selection. Book is available on problems with a book market.
+  The inline trading widget shares a right pane between the single-market ticket and timeline staging so the ticket
+  doesn't extend the problem header. Both forms keep their drafts when switching. A book price opens the ticket with
+  that limit price, and dragging a timeline dot opens the staged trades. The default layout keeps its trade sheet on a phone.
 - **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
   request): every account but the house's and the platform's own (@qedmarket, #299: it runs the site, it doesn't
   compete), with its institution and board, ranked by net worth (as the navbar counts it; everyone is given the same)

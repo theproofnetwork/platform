@@ -7,7 +7,18 @@ import { shortDate, useWidth } from '@/components/cards/useWidth';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { refusal } from '@/components/orders';
 import { SignInLink } from '@/components/SignInLink';
-import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui';
+import {
+  Button,
+  cn,
+  Input,
+  Note,
+  SegmentedControl,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tip,
+} from '@/components/ui';
 import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
@@ -35,6 +46,7 @@ import {
   type PlacedLeg,
   type Stage,
 } from '@/lib/staging';
+import { listen } from '@/lib/ticket-link';
 import { track } from '@/lib/track';
 import { MarketContract } from './MarketContract';
 import { TimelineLimitOrders, type LimitBelief } from './TimelineLimitOrders';
@@ -91,6 +103,7 @@ export function TradingWidget({
   range,
   carried = null,
   mode = 'market',
+  singleMarket,
 }: {
   markets: MarketJson[];
   colorOf: (id: string) => string;
@@ -110,11 +123,25 @@ export function TradingWidget({
    * (`TimelineLimitOrders`), not a market order; LMSR markets are left out.
    */
   mode?: 'market' | 'limit';
+  /** The pro layout places the single-market ticket beside the timeline plot. */
+  singleMarket?: { id: string; ticket: React.ReactNode };
 }) {
   const router = useRouter();
   // A market an admin paused (issue #16) trades no more until it is resumed.
   const open = markets.filter((m) => m.status === 'open' && !m.pause);
   const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
+  const [panel, setPanel] = useState(stages.length > 0 ? 'timeline' : 'single');
+  const ticketTab = useRef<HTMLButtonElement>(null);
+  const singleMarketId = singleMarket?.id;
+  useEffect(() => {
+    if (!singleMarketId) return;
+    return listen(singleMarketId, (message) => {
+      if (message.kind !== 'pick') return;
+      setPanel('single');
+      // A price can come from the full book dialog, which closes before the ticket takes focus.
+      requestAnimationFrame(() => ticketTab.current?.focus());
+    });
+  }, [singleMarketId]);
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -178,7 +205,7 @@ export function TradingWidget({
   // What is listed, totalled and placed: stages with an amount, on a market still open, and "?" stages
   // even on a market that has closed since, until Bet resolves them (#98's review).
   const staged = placeable(stages, openIds, [...unresolved]);
-  if (open.length === 0 && staged.length === 0) return null;
+  if (open.length === 0 && staged.length === 0 && !singleMarket) return null;
   const blocked = signedIn && !busy ? betBlocked(stages, openIds, [...unresolved]) : null;
   // What sign-in and sign-up add to this page's address on the way back: the market, what is staged (#92).
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
@@ -343,12 +370,242 @@ export function TradingWidget({
     selShares !== null &&
     BigInt(Math.floor(-selShares)) > held(selected, sel.side);
 
+  const timelineControls = limitMode ? (
+    <TimelineLimitOrders
+      markets={open}
+      beliefs={limitBeliefs}
+      defaultAmountMicro={lastAmount}
+      onAmount={(id, amountMicro) => {
+        const b = limitBeliefs.get(id);
+        if (b) setLimitBelief(id, sizeTo(b, amountMicro));
+        setLastAmount(amountMicro);
+      }}
+      onRemove={(id) => setLimitBelief(id, null)}
+      onPlaced={(ids) => setLimitBeliefs((all) => new Map([...all].filter(([id]) => !ids.includes(id))))}
+      pickedId={pickedId}
+      onPick={onPick}
+      colorOf={colorOf}
+      signedIn={signedIn}
+      onFilled={onFilled}
+    />
+  ) : (
+    <div className="flex flex-1 flex-col p-4 font-sans text-sm">
+      <div className="text-[11px] tracking-wider text-muted uppercase">Selected market</div>
+      {selected ? (
+        <>
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
+            <SegmentedControl
+              disabled={busy || unresolved.has(selected.id)}
+              value={side}
+              onValueChange={(v) => {
+                if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
+                else setStage(selected.id, { side: v, amountMicro: 0 });
+              }}
+              options={[
+                {
+                  value: 'yes',
+                  label: 'Yes',
+                  selectedClassName: 'data-[state=on]:border-up data-[state=on]:bg-up',
+                },
+                {
+                  value: 'no',
+                  label: 'No',
+                  selectedClassName: 'data-[state=on]:border-down data-[state=on]:bg-down',
+                },
+              ]}
+              aria-label="Yes or No"
+            />
+            <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
+              <span className="sr-only">Amount (+ buys, − sells)</span>
+              <Input
+                disabled={busy || unresolved.has(selected.id)}
+                inputMode="decimal"
+                value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
+                placeholder="+0"
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  const v = parseAmount(e.target.value);
+                  setStage(selected.id, v === null ? null : { side, amountMicro: v });
+                }}
+                onBlur={() => setDraft(null)}
+                className="w-20 border-0 px-0 py-1 font-mono focus:outline-none"
+              />
+              <span className="font-mono text-muted">{CURRENCY}</span>
+            </label>
+          </div>
+          <div className="mt-2 text-xs text-muted">
+            {sel && sel.amountMicro !== 0 ? (
+              selQ === null ? (
+                <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
+              ) : (
+                <>
+                  {pct(shownOf(selected))} → {pct(selQ)} ·{' '}
+                  {sel.before &&
+                    selSold !== null &&
+                    `sells ${money(BigInt(Math.floor(-selSold)), 0)} of ${sel.before.side.toUpperCase()} shares first, then `}
+                  {sel.amountMicro > 0 && selShares !== null
+                    ? `pays ${money(BigInt(Math.floor(selShares)), 0)} if ${side === 'yes' ? 'solved' : 'not solved'} by then`
+                    : `sells ${money(BigInt(Math.floor(-(selShares ?? 0))), 0)} of ${side.toUpperCase()} shares`}
+                  {overSell && <span className="text-down"> — more than you hold</span>}
+                </>
+              )
+            ) : (
+              <>YES at {pct(shownOf(selected))}. Drag its dot to your belief, or type an amount: + buys, − sells.</>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="mt-2 text-xs text-muted">Click a market’s dot, or drag anywhere in the plot.</p>
+      )}
+
+      <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
+        Staged trades
+      </div>
+      {staged.length === 0 ? (
+        <p className="mt-2 text-xs text-faint">None yet.</p>
+      ) : (
+        <ul className="mt-1">
+          {/* A row per order: a stage that sells first shows its sale above its buy (#78). */}
+          {staged
+            .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
+            .map(({ s, leg, i }) => {
+              const m = markets.find((x) => x.id === s.marketId)!;
+              const closed = m.status !== 'open' || !!m.pause;
+              return (
+                <li
+                  key={`${s.marketId}:${i}`}
+                  className={cn(
+                    'relative grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px] hover:bg-highlight',
+                    s.marketId === pickedId && 'bg-highlight',
+                  )}
+                >
+                  {/* Covers the whole row: a click anywhere on it picks the market (#78). */}
+                  <button
+                    type="button"
+                    className="cursor-pointer text-left after:absolute after:inset-0"
+                    onClick={() => onPick(s.marketId)}
+                  >
+                    {amountText(leg.amountMicro)}
+                  </button>
+                  <span className={leg.side === 'yes' ? 'text-up' : 'text-down'}>
+                    {leg.side === 'yes' ? 'Yes' : 'No'}
+                    {unresolved.has(s.marketId) && (
+                      <Tip content="No answer came for this order: press Bet to find out whether it filled. It can't fill twice.">
+                        <span tabIndex={0} className="relative z-10 ml-1 font-sans text-[11px] text-muted">
+                          ?
+                        </span>
+                      </Tip>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(m.id) }} />
+                    {shortDate(m.dueAt)}
+                    {closed && (
+                      <Tip content="Its market has closed. Press Bet to find out whether this order filled before it did.">
+                        <span tabIndex={0} className="relative z-10 font-sans text-[11px] text-muted">
+                          market closed
+                        </span>
+                      </Tip>
+                    )}
+                  </span>
+                  {unresolved.has(s.marketId) ? (
+                    // Disabled, so it gets no pointer events: the hint sits on a span around it.
+                    <Tip content="No answer came for this order yet: press Bet to find out whether it filled">
+                      <span className="relative z-10 inline-flex">
+                        <button
+                          type="button"
+                          disabled={busy || unresolved.has(s.marketId)}
+                          aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                          onClick={() => setStage(s.marketId, null)}
+                          className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                        >
+                          <X aria-hidden="true" className="size-3.5" />
+                        </button>
+                      </span>
+                    </Tip>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy || unresolved.has(s.marketId)}
+                      aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                      onClick={() => setStage(s.marketId, null)}
+                      className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                    >
+                      <X aria-hidden="true" className="size-3.5" />
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+        </ul>
+      )}
+
+      <div className="mt-auto pt-4">
+        <p className="flex items-center gap-1.5 border border-[#e8d9b0] bg-[#fdf6e3] px-2.5 py-1.5 text-xs text-[#7a5b12]">
+          <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+          User content — read the full source first.
+        </p>
+        <div className="mt-3 flex items-center gap-4">
+          {selected && <MarketContract market={selected} />}
+          <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
+            {salesMicro > 0
+              ? `buys ${money(BigInt(Math.round(buysMicro)), 0)} · sales ${money(BigInt(Math.round(salesMicro)), 0)}`
+              : `total ${money(BigInt(Math.round(buysMicro)), 0)}`}
+          </span>
+          {signedIn ? (
+            <Button
+              type="button"
+              size="md"
+              className="px-6"
+              disabled={busy || staged.length === 0}
+              aria-describedby={blocked ? 'bet-blocked' : undefined}
+              onClick={place}
+            >
+              {busy ? 'Placing…' : 'Bet'}
+            </Button>
+          ) : (
+            <Button asChild size="md" className="px-4">
+              <SignInLink params={carry}>Sign in</SignInLink>
+            </Button>
+          )}
+        </div>
+        {blocked && (
+          <p id="bet-blocked" className="mt-1.5 text-right text-xs text-muted">
+            {blocked}
+          </p>
+        )}
+        {staged.length > 1 && (
+          <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged.flatMap(legsOf))}</p>
+        )}
+        {notes.map((n, i) => (
+          <Note key={i} ok={n.ok}>
+            {n.text}
+          </Note>
+        ))}
+        {!signedIn && (
+          <p className="mt-2 text-right text-xs text-muted">
+            New here?{' '}
+            <SignInLink page="/sign-up" params={carry} className="underline">
+              Sign up
+            </SignInLink>{' '}
+            for play money.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <section aria-label="Trading widget" className="border border-rule bg-card">
-      <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <Tabs
+        value={singleMarket ? panel : 'timeline'}
+        onValueChange={setPanel}
+        className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"
+      >
         <div className="border-rule p-4 max-lg:border-b lg:border-r">
           {open.length === 0 ? (
-            // Only "?" stages are left, on markets that have closed since: Bet resolves them.
+            // A market that closed can still have an unanswered stage for Bet to resolve.
             <p className="py-10 text-center font-sans text-sm text-muted">No market is open any more.</p>
           ) : (
             <BeliefPlot
@@ -362,6 +619,7 @@ export function TradingWidget({
               range={range}
               staged={new Set(limitMode ? limitBeliefs.keys() : stages.map((s) => s.marketId))}
               onDrag={(m, q) => {
+                if (singleMarket) setPanel('timeline');
                 if (m.id !== pickedId) onPick(m.id);
                 if (limitMode) {
                   // A limit order needs a book: an LMSR market is picked, never moved (#219).
@@ -384,238 +642,31 @@ export function TradingWidget({
             </p>
           )}
         </div>
-        {limitMode ? (
-          <TimelineLimitOrders
-            markets={open}
-            beliefs={limitBeliefs}
-            defaultAmountMicro={lastAmount}
-            onAmount={(id, amountMicro) => {
-              const b = limitBeliefs.get(id);
-              if (b) setLimitBelief(id, sizeTo(b, amountMicro));
-              setLastAmount(amountMicro);
-            }}
-            onRemove={(id) => setLimitBelief(id, null)}
-            onPlaced={(ids) => setLimitBeliefs((all) => new Map([...all].filter(([id]) => !ids.includes(id))))}
-            pickedId={pickedId}
-            onPick={onPick}
-            colorOf={colorOf}
-            signedIn={signedIn}
-            onFilled={onFilled}
-          />
-        ) : (
-          <div className="flex flex-col p-4 font-sans text-sm">
-            <div className="text-[11px] tracking-wider text-muted uppercase">Selected market</div>
-            {selected ? (
-              <>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
-                  <SegmentedControl
-                    disabled={busy || unresolved.has(selected.id)}
-                    value={side}
-                    onValueChange={(v) => {
-                      if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
-                      else setStage(selected.id, { side: v, amountMicro: 0 });
-                    }}
-                    options={[
-                      {
-                        value: 'yes',
-                        label: 'Yes',
-                        selectedClassName: 'data-[state=on]:border-up data-[state=on]:bg-up',
-                      },
-                      {
-                        value: 'no',
-                        label: 'No',
-                        selectedClassName: 'data-[state=on]:border-down data-[state=on]:bg-down',
-                      },
-                    ]}
-                    aria-label="Yes or No"
-                  />
-                  <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
-                    <span className="sr-only">Amount (+ buys, − sells)</span>
-                    <Input
-                      disabled={busy || unresolved.has(selected.id)}
-                      inputMode="decimal"
-                      value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
-                      placeholder="+0"
-                      onChange={(e) => {
-                        setDraft(e.target.value);
-                        const v = parseAmount(e.target.value);
-                        setStage(selected.id, v === null ? null : { side, amountMicro: v });
-                      }}
-                      onBlur={() => setDraft(null)}
-                      className="w-20 border-0 px-0 py-1 font-mono focus:outline-none"
-                    />
-                    <span className="font-mono text-muted">{CURRENCY}</span>
-                  </label>
-                </div>
-                <div className="mt-2 text-xs text-muted">
-                  {sel && sel.amountMicro !== 0 ? (
-                    selQ === null ? (
-                      <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
-                    ) : (
-                      <>
-                        {pct(shownOf(selected))} → {pct(selQ)} ·{' '}
-                        {sel.before &&
-                          selSold !== null &&
-                          `sells ${money(BigInt(Math.floor(-selSold)), 0)} of ${sel.before.side.toUpperCase()} shares first, then `}
-                        {sel.amountMicro > 0 && selShares !== null
-                          ? `pays ${money(BigInt(Math.floor(selShares)), 0)} if ${side === 'yes' ? 'solved' : 'not solved'} by then`
-                          : `sells ${money(BigInt(Math.floor(-(selShares ?? 0))), 0)} of ${side.toUpperCase()} shares`}
-                        {overSell && <span className="text-down"> — more than you hold</span>}
-                      </>
-                    )
-                  ) : (
-                    <>
-                      YES at {pct(shownOf(selected))}. Drag its dot to your belief, or type an amount: + buys, − sells.
-                    </>
-                  )}
-                </div>
-              </>
-            ) : (
-              <p className="mt-2 text-xs text-muted">Click a market’s dot, or drag anywhere in the plot.</p>
-            )}
-
-            <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
-              Staged trades
-            </div>
-            {staged.length === 0 ? (
-              <p className="mt-2 text-xs text-faint">None yet.</p>
-            ) : (
-              <ul className="mt-1">
-                {/* A row per order: a stage that sells first shows its sale above its buy (#78). */}
-                {staged
-                  .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
-                  .map(({ s, leg, i }) => {
-                    const m = markets.find((x) => x.id === s.marketId)!;
-                    const closed = m.status !== 'open' || !!m.pause;
-                    return (
-                      <li
-                        key={`${s.marketId}:${i}`}
-                        className={cn(
-                          'relative grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px] hover:bg-highlight',
-                          s.marketId === pickedId && 'bg-highlight',
-                        )}
-                      >
-                        {/* Covers the whole row: a click anywhere on it picks the market (#78). */}
-                        <button
-                          type="button"
-                          className="cursor-pointer text-left after:absolute after:inset-0"
-                          onClick={() => onPick(s.marketId)}
-                        >
-                          {amountText(leg.amountMicro)}
-                        </button>
-                        <span className={leg.side === 'yes' ? 'text-up' : 'text-down'}>
-                          {leg.side === 'yes' ? 'Yes' : 'No'}
-                          {unresolved.has(s.marketId) && (
-                            <Tip content="No answer came for this order: press Bet to find out whether it filled. It can't fill twice.">
-                              <span tabIndex={0} className="relative z-10 ml-1 font-sans text-[11px] text-muted">
-                                ?
-                              </span>
-                            </Tip>
-                          )}
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <span
-                            aria-hidden="true"
-                            className="size-2 rounded-full"
-                            style={{ background: colorOf(m.id) }}
-                          />
-                          {shortDate(m.dueAt)}
-                          {closed && (
-                            <Tip content="Its market has closed. Press Bet to find out whether this order filled before it did.">
-                              <span tabIndex={0} className="relative z-10 font-sans text-[11px] text-muted">
-                                market closed
-                              </span>
-                            </Tip>
-                          )}
-                        </span>
-                        {unresolved.has(s.marketId) ? (
-                          // Disabled, so it gets no pointer events: the hint sits on a span around it.
-                          <Tip content="No answer came for this order yet: press Bet to find out whether it filled">
-                            <span className="relative z-10 inline-flex">
-                              <button
-                                type="button"
-                                disabled={busy || unresolved.has(s.marketId)}
-                                aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                                onClick={() => setStage(s.marketId, null)}
-                                className="relative z-10 cursor-pointer text-faint hover:text-ink"
-                              >
-                                <X aria-hidden="true" className="size-3.5" />
-                              </button>
-                            </span>
-                          </Tip>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busy || unresolved.has(s.marketId)}
-                            aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                            onClick={() => setStage(s.marketId, null)}
-                            className="relative z-10 cursor-pointer text-faint hover:text-ink"
-                          >
-                            <X aria-hidden="true" className="size-3.5" />
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-              </ul>
-            )}
-
-            <div className="mt-auto pt-4">
-              <p className="flex items-center gap-1.5 border border-[#e8d9b0] bg-[#fdf6e3] px-2.5 py-1.5 text-xs text-[#7a5b12]">
-                <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-                User content — read the full source first.
-              </p>
-              <div className="mt-3 flex items-center gap-4">
-                {selected && <MarketContract market={selected} />}
-                <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
-                  {salesMicro > 0
-                    ? `buys ${money(BigInt(Math.round(buysMicro)), 0)} · sales ${money(BigInt(Math.round(salesMicro)), 0)}`
-                    : `total ${money(BigInt(Math.round(buysMicro)), 0)}`}
-                </span>
-                {signedIn ? (
-                  <Button
-                    type="button"
-                    size="md"
-                    className="px-6"
-                    disabled={busy || staged.length === 0}
-                    aria-describedby={blocked ? 'bet-blocked' : undefined}
-                    onClick={place}
-                  >
-                    {busy ? 'Placing…' : 'Bet'}
-                  </Button>
-                ) : (
-                  <Button asChild size="md" className="px-4">
-                    <SignInLink params={carry}>Sign in</SignInLink>
-                  </Button>
-                )}
-              </div>
-              {blocked && (
-                <p id="bet-blocked" className="mt-1.5 text-right text-xs text-muted">
-                  {blocked}
-                </p>
-              )}
-              {staged.length > 1 && (
-                <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged.flatMap(legsOf))}</p>
-              )}
-              {notes.map((n, i) => (
-                <Note key={i} ok={n.ok}>
-                  {n.text}
-                </Note>
-              ))}
-              {!signedIn && (
-                <p className="mt-2 text-right text-xs text-muted">
-                  New here?{' '}
-                  <SignInLink page="/sign-up" params={carry} className="underline">
-                    Sign up
-                  </SignInLink>{' '}
-                  for play money.
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+        <div className="flex min-w-0 flex-col">
+          {singleMarket && (
+            <>
+              <TabsList aria-label="Trading method" className="gap-x-5 border-b border-rule px-4 py-1">
+                <TabsTrigger ref={ticketTab} value="single" variant="underline">
+                  Single market
+                </TabsTrigger>
+                <TabsTrigger value="timeline" variant="underline">
+                  Timeline
+                </TabsTrigger>
+              </TabsList>
+              <TabsContent value="single" forceMount className="p-4 data-[state=inactive]:hidden">
+                {singleMarket.ticket}
+              </TabsContent>
+            </>
+          )}
+          {singleMarket ? (
+            <TabsContent value="timeline" forceMount className="flex flex-1 flex-col data-[state=inactive]:hidden">
+              {timelineControls}
+            </TabsContent>
+          ) : (
+            timelineControls
+          )}
+        </div>
+      </Tabs>
     </section>
   );
 }
