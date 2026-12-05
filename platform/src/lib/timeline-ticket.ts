@@ -1,4 +1,5 @@
 import { money } from './format';
+import type { BookJson } from './orders-client';
 import type { Side } from './redeem';
 
 export type TimelineRequest =
@@ -19,6 +20,31 @@ export interface TimelinePreview {
   positionAfter: { yes: string; no: string } | null;
   limitedBy: ('balance' | 'cap' | 'depth')[];
   blocked: 'balance' | 'shares' | 'minimum' | null;
+}
+
+type Shares = { yes: string; no: string };
+
+export interface TimelineSnapshot {
+  marketPrice: number;
+  b: number;
+  outstanding: Shares;
+  feeBps: number;
+  balanceMicro: string | null;
+  held: Shares | null;
+  free: Shares | null;
+  book: BookJson | null;
+}
+
+/** Find the largest affordable whole micro-share size. */
+export function fitTicket(wanted: bigint, allows: (size: bigint) => boolean): bigint {
+  let low = 0n;
+  let high = wanted;
+  while (low < high) {
+    const middle = (low + high + 1n) / 2n;
+    if (allows(middle)) low = middle;
+    else high = middle - 1n;
+  }
+  return low;
 }
 
 /** Parse the number as integer micro-units, preserving everything the user typed. */

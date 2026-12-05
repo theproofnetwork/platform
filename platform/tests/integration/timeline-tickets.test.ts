@@ -61,6 +61,16 @@ describe('timeline order tickets', () => {
     const market = await makeMarket(creator.id, 'ticket-limits', 'Ticket limits', 'book');
     const path = `/markets/${market.marketId}`;
     const token = trader.token;
+    const snapshot = await api('GET', `${path}/order-preview`, { token });
+    expect(snapshot.status).toBe(200);
+    expect(snapshot.headers.get('Cache-Control')).toBe('no-store');
+    expect(snapshot.body).toMatchObject({
+      balanceMicro: (await balanceOf(trader.account.id)).toString(),
+      held: { yes: '0', no: '0' },
+      book: { hasBook: true },
+    });
+    const unauthenticated = await api('GET', `${path}/order-preview`);
+    expect(unauthenticated.body).toMatchObject({ balanceMicro: null, held: null, free: null });
     const belief = await api('POST', `${path}/order-preview`, { token, body: { kind: 'belief', belief: 0.5 } });
     expect(belief.status).toBe(200);
     expect(belief.body.filledMicro).toBe('0');

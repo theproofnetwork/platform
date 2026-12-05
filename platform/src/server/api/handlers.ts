@@ -14,7 +14,7 @@ import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHand
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import * as limitOrders from '../limit-orders';
-import { previewTimelineOrder } from '../timeline-preview';
+import { previewTimelineOrder, timelineSnapshot } from '../timeline-preview';
 import { heldEscrowMicro } from '../resting-orders';
 import {
   FADE_ALLOWED,
@@ -456,6 +456,12 @@ export const postQuote = route(async (req, params) => {
     principal?.account.id ?? null,
   );
   return respond(S.Quote, { ...q, outcome: q.outcomeLabel }, { principal });
+});
+
+export const getTimelineSnapshot = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  return respond(S.TimelineSnapshot, await timelineSnapshot(market.id, principal?.account.id ?? null), { principal });
 });
 
 export const postTimelinePreview = route(async (req, params) => {

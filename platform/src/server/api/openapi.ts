@@ -560,6 +560,19 @@ export function buildRegistry(): OpenAPIRegistry {
   );
   r.registerPath(
     op({
+      method: 'get',
+      path: '/markets/{id}/order-preview',
+      tags: ['trading'],
+      summary: 'Load a snapshot for local trade estimates',
+      description:
+        'Returns aggregate book depth or LMSR state, fees, and the signed-in viewer’s trading balance and positions. Estimates based on the snapshot may differ from a fresh trade quote.',
+      request: { params: idParam },
+      ok: { status: 200, schema: S.TimelineSnapshot, description: 'Current snapshot for estimating timeline trades.' },
+      errors: { 404: 'not_found', 409: 'market_not_open, market_closed or market_paused' },
+    }),
+  );
+  r.registerPath(
+    op({
       method: 'post',
       path: '/markets/{id}/order-preview',
       tags: ['trading'],

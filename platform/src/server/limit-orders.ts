@@ -1099,6 +1099,17 @@ export async function bookOf(ex: Executor, market: Market, viewerAccountId: stri
   const board = await readBoard(ex, market);
   const open = market.status === 'open' ? await openOrdersOf(ex, market.id) : [];
 
+  return bookDepth(board, open, market.id, viewerAccountId);
+}
+
+export function bookDepth(
+  board: Board,
+  open: readonly RestingRow[],
+  marketId: string,
+  viewerAccountId: string | null,
+): BookView {
+  const { maker } = board;
+  if (!maker.levels) return { marketId, hasBook: false, asks: [], bids: [] };
   const sides: Record<Lean, Map<number, BookLevelView>> = { ask: new Map(), bid: new Map() };
   const at = (lean: Lean, level: number): BookLevelView => {
     let row = sides[lean].get(level);
@@ -1124,5 +1135,5 @@ export async function bookOf(ex: Executor, market: Market, viewerAccountId: stri
   }
   const sorted = (lean: Lean, direction: 1 | -1) =>
     [...sides[lean].values()].sort((a, b) => direction * (a.level - b.level));
-  return { marketId: market.id, hasBook: true, asks: sorted('ask', 1), bids: sorted('bid', -1) };
+  return { marketId, hasBook: true, asks: sorted('ask', 1), bids: sorted('bid', -1) };
 }

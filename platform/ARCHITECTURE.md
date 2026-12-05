@@ -49,7 +49,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Trades and Holders span all markets until a market is picked. The Holders table lists each account separately for
   each market so its shares and realised profit stay attached to that market. The outcome filter and share-column sort
   apply to the accounts in that market selection.
-  The inline widget uses the timeline for both market and limit orders. Each released belief freezes a quantity and
+  The inline widget uses the timeline for both market and limit orders. The browser estimates both gestures from a
+  short-lived snapshot of the public depth or LMSR state and the viewer's available balance and shares. It refreshes
+  the snapshot independently of pointer movement. Each released belief requests a fresh quote and freezes a quantity and
   fee-inclusive cash bound for one date, and each date has its own confirmation. The market-order path checks the
   bound inside the same transaction that fills the entire quantity, so changes in price or fees require a fresh
   confirmation. Limit orders use a separate price marker and an explicit quantity, which stay fixed as the preview

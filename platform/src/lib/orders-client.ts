@@ -1,4 +1,4 @@
-import type { TimelinePreview, TimelineRequest } from './timeline-ticket';
+import type { TimelinePreview, TimelineRequest, TimelineSnapshot } from './timeline-ticket';
 import type { OutcomeLabel } from '@/components/market-types';
 
 /**
@@ -176,6 +176,10 @@ export function placeLimitOrder(marketId: string, order: LimitOrderRequest, idem
   return call<LimitOrderResultJson>('POST', `/api/v1/markets/${marketId}/limit-orders`, {
     body: { ...order, idempotencyKey },
   });
+}
+
+export function fetchTimelineSnapshot(marketId: string, signal?: AbortSignal) {
+  return call<TimelineSnapshot>('GET', `/api/v1/markets/${marketId}/order-preview`, { signal });
 }
 
 export function previewTimeline(marketId: string, order: TimelineRequest, signal?: AbortSignal) {

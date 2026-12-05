@@ -1307,6 +1307,20 @@ export const Book = z
       'Added 2026-12-04 (issue #219). A market’s depth by level in YES terms, as a snapshot: the maker’s size and the others’ apart, your own marked, and no account named. Levels with nothing are left out.',
   });
 
+const TimelineShares = z.object({ yes: Micro, no: Micro });
+export const TimelineSnapshot = z
+  .object({
+    marketPrice: Price,
+    b: z.number().positive(),
+    outstanding: TimelineShares,
+    feeBps: z.number().int().nonnegative(),
+    balanceMicro: Micro.nullable(),
+    held: TimelineShares.nullable(),
+    free: TimelineShares.nullable(),
+    book: Book.nullable(),
+  })
+  .meta({ id: 'TimelineSnapshot' });
+
 export const Tape = z
   .object({
     items: z.array(
