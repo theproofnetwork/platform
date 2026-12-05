@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronDown } from 'lucide-react';
 import { Select as S } from 'radix-ui';
 import { useId } from 'react';
 import { cn } from './cn';
@@ -53,8 +54,8 @@ export function Select<T extends string>({
         <span id={valueId} className={cn('min-w-0 flex-1', !chosen && 'text-faint')}>
           {chosen ? (chosen.selectedLabel ?? chosen.label) : placeholder}
         </span>
-        <S.Icon aria-hidden className="text-muted">
-          ▾
+        <S.Icon asChild>
+          <ChevronDown className="size-3 shrink-0 text-muted" />
         </S.Icon>
       </S.Trigger>
       <S.Portal>
