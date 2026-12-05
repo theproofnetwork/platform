@@ -20,6 +20,7 @@ import { ApiError } from './api/errors';
 import * as events from './events';
 import { clearProfileLinks } from './profile-links';
 import type { Db, Executor } from './ledger';
+import { cancelOrdersOfBarred } from './resting-orders';
 
 /**
  * Deleting an account (#360). **The row is never removed; it becomes a tombstone.** Ledger entries, orders, positions,
@@ -150,6 +151,8 @@ export async function requestDeletion(
     return at;
   });
   events.log('account.deletion_requested', { accountId: account.id });
+  // An account on its way out trades no more: its open limit orders are cancelled, the funds on hold given back (#219).
+  await cancelOrdersOfBarred(account.id, database);
   return { requestedAt, deletesAt: new Date(requestedAt.getTime() + GRACE_MS) };
 }
 

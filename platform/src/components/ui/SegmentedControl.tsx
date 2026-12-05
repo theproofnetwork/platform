@@ -43,7 +43,7 @@ export function SegmentedControl<T extends string>({
           value={o.value}
           className={cn(
             'flex-1 cursor-pointer border border-rule bg-white px-1 font-sans leading-[normal]',
-            size === 'lg' ? 'py-2.5 text-[15px]' : 'py-[5px] text-sm',
+            size === 'lg' ? 'py-2.5 text-[15px]' : 'py-[5px] text-sm max-sm:py-2.5',
             'data-[state=on]:border-ink data-[state=on]:bg-ink data-[state=on]:text-white',
             'data-[disabled]:cursor-default data-[disabled]:opacity-50',
             o.selectedClassName,

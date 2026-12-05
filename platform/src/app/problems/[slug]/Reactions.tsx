@@ -71,7 +71,7 @@ export function Reactions({
           aria-label={`${r.emoji} ${r.count}${r.mine ? ', yours' : ''}: ${who(r)}`}
           aria-pressed={r.mine}
           className={cn(
-            'group inline-flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-px font-sans text-xs leading-5 transition-colors',
+            'group inline-flex cursor-pointer items-center gap-1 rounded-full border px-1.5 py-px font-sans text-xs leading-5 transition-colors max-sm:py-1.5',
             'hover:border-ink hover:bg-highlight hover:text-ink disabled:cursor-wait',
             r.mine ? 'border-accent bg-accent/10 text-ink' : 'border-rule bg-card text-muted',
           )}
@@ -99,7 +99,7 @@ export function Reactions({
 
 /** The ☺︎+ that opens the picker, or signed out, the sign-in. */
 const REACT_BUTTON =
-  'inline-flex h-[22px] cursor-pointer items-center rounded-full border border-transparent px-1.5 text-[13px] text-faint grayscale transition-colors hover:border-ink hover:bg-highlight hover:text-ink hover:grayscale-0 data-[state=open]:border-rule data-[state=open]:grayscale-0';
+  'inline-flex h-[22px] cursor-pointer items-center rounded-full border border-transparent px-1.5 text-[13px] text-faint max-sm:h-9 max-sm:px-2.5 grayscale transition-colors hover:border-ink hover:bg-highlight hover:text-ink hover:grayscale-0 data-[state=open]:border-rule data-[state=open]:grayscale-0';
 
 /**
  * The picker: the quick six in a bubble, and "+" opening every emoji in a

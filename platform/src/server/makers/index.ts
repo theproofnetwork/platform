@@ -1,4 +1,5 @@
 import { EngineError } from '../errors';
+import { book } from './book';
 import { lmsr } from './lmsr';
 import type { MarketMaker } from './types';
 
@@ -14,7 +15,10 @@ export type { MakerQuote, MakerState, MarketMaker } from './types';
  * Everything that has to know which type a market is goes through `getMaker`. Nothing but this file and a maker's own
  * file names a type.
  */
-const REGISTRY = new Map<string, MarketMaker>([[lmsr.type, lmsr]]);
+const REGISTRY = new Map<string, MarketMaker>([
+  [lmsr.type, lmsr],
+  [book.type, book],
+]);
 
 /** The maker of a market's type. A type nobody registered is a broken market, not a user's mistake. */
 export function getMaker(type: string): MarketMaker {
@@ -34,7 +38,7 @@ export function isMakerType(type: string): boolean {
 }
 
 /** The type new markets get until an admin picks another (the setting's default). */
-export const DEFAULT_MAKER_TYPE = lmsr.type;
+export const DEFAULT_MAKER_TYPE = book.type;
 
 /** Registers a maker: how a new type joins (and a test's fake one). */
 export function registerMaker(maker: MarketMaker): void {

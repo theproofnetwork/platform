@@ -4,7 +4,7 @@ import { Label } from 'radix-ui';
 import { cn } from './cn';
 
 const field =
-  'w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink placeholder:text-faint focus:border-ink focus:outline-none disabled:opacity-50 narrow:text-base';
+  'w-full border border-rule-strong bg-white p-[7px] font-sans text-[15px] leading-[normal] text-ink placeholder:text-faint focus:border-ink focus:outline-none disabled:opacity-50 narrow:text-base max-sm:py-2.5';
 
 /** A text field. Full width; no margin (the `Button` under it brings its own). */
 export function Input({ className, ...props }: React.ComponentProps<'input'>) {

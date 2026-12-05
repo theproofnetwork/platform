@@ -22,13 +22,14 @@ const button = cva('cursor-pointer text-center hover:no-underline disabled:curso
       /** Muted text: a minor action in passing (Done, Forgot your password?, ← Back). */
       quiet: 'text-muted hover:text-ink hover:underline',
     },
+    // The boxed sizes are 40 px tall on a phone (max-sm:py-3), for a thumb (#333).
     size: {
       /** Full width, under the field above it: a form's action. */
-      block: 'mt-2 block w-full p-2 font-sans text-sm leading-[normal]',
+      block: 'mt-2 block w-full p-2 font-sans text-sm leading-[normal] max-sm:py-3',
       /** Full width and tall: the one action of a panel built around it (the trade box's Trade). */
       lg: 'block w-full px-3 py-3 font-sans text-[15px] leading-[normal]',
-      md: 'px-3 py-1.5 font-sans text-sm leading-[normal]',
-      sm: 'px-2 py-1 font-sans text-sm leading-[normal]',
+      md: 'px-3 py-1.5 font-sans text-sm leading-[normal] max-sm:py-3',
+      sm: 'px-2 py-1 font-sans text-sm leading-[normal] max-sm:py-3',
       /** No box of its own: takes the surrounding text's font, for `link` and `quiet`. */
       text: '',
     },

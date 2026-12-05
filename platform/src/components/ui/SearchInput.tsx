@@ -123,13 +123,13 @@ export function SearchInput({
         ref={ref}
         type="search"
         onInput={onInput}
-        className="w-full pr-8 [&::-webkit-search-cancel-button]:appearance-none"
+        className="w-full pr-8 max-sm:pr-10 [&::-webkit-search-cancel-button]:appearance-none"
       />
       <button
         type="button"
         aria-label="Clear the search"
         onClick={clear}
-        className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer p-1 text-faint hover:text-ink"
+        className="absolute top-1/2 right-1.5 -translate-y-1/2 cursor-pointer p-1 text-faint hover:text-ink max-sm:p-2.5"
       >
         <X aria-hidden="true" className="size-3.5" />
       </button>

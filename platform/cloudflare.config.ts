@@ -17,6 +17,8 @@ const env = prod
       hyperdrive: '36e1bbba0b4f476fad367f7b3d9ac826',
       // The starting grant of a new account: 10,000 credits, in micro-units (issue #311).
       startingBalanceMicro: '10000000000',
+      // Shadow mode of the ladder (#219, server/ladder-shadow.ts): off until the owner decides, then '1'.
+      ladderShadow: null,
       // Near the database, as staging (below), where it cut page times by three to five (#280).
       placement: { mode: 'smart' } as const,
       // Public since 2026-12-02: no site password, and no secret for one (a declared secret must be set to deploy).
@@ -33,6 +35,8 @@ const env = prod
       hyperdrive: 'f757f61923a647b08388096266f36a8d',
       // Unset: the default of `startingBalanceMicro()` (server/accounts.ts), 1,000 credits.
       startingBalanceMicro: null,
+      // Shadow mode of the ladder (#219, server/ladder-shadow.ts): a record of what the ladder would have charged; no money moves.
+      ladderShadow: '1',
       // Run near the database rather than at the visitor's edge: a page makes several round trips to Postgres,
       // each one across an ocean from a far edge. Cloudflare moves the Worker once it has seen enough traffic.
       placement: { mode: 'smart' } as const,
@@ -83,6 +87,8 @@ export default defineConfig({
       MAIL_FROM: bindings.text('qedmarket <accounts@qedmarket.com>'),
       // The starting grant of a new account, in micro-units. Only prod sets it; staging keeps the default.
       ...(env.startingBalanceMicro ? { STARTING_BALANCE_MICRO: bindings.text(env.startingBalanceMicro) } : {}),
+      // Shadow mode of the ladder (#219): `1` on, `0` off, unset off here in production (server/ladder-shadow.ts).
+      ...(env.ladderShadow ? { LADDER_SHADOW: bindings.text(env.ladderShadow) } : {}),
       // Page analytics and browser errors. Counts only on BETTER_AUTH_URL's host (`app/layout.tsx`).
       ...(env.umamiWebsiteId
         ? {

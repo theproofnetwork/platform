@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { ReopenStatsBar } from '@/components/ReopenStatsBar';
-import { EmptyState, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
+import { cn, EmptyState, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
 import { withCurrency } from '@/lib/format';
 import { STATS_PERIODS, type SiteStats, type StatsPeriod } from '@/lib/site-stats';
 import { grouped } from '@/lib/stat-highlights';
@@ -13,6 +13,9 @@ export const metadata: Metadata = {
   title: 'Site numbers · qedmarket',
   description: 'How much is traded, who trades and what has been proved on qedmarket: the site in numbers.',
 };
+
+/** The periods' names where a row is a block, a phone (#333): short, two to a line. */
+const SHORT: Record<StatsPeriod, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days', all: 'All time' };
 
 const MICRO = 1_000_000n;
 
@@ -117,8 +120,10 @@ export default async function StatsPage() {
           </ScrollArea>
 
           <ScrollArea className="mt-8">
-            <Table>
-              <thead>
+            {/* On a phone each row is a block (#333): what it counts, then its four periods two by two, each with its
+                name: with the columns side by side the later periods sit off screen. */}
+            <Table className="max-sm:block">
+              <thead className="max-sm:hidden">
                 <tr>
                   <Th>In the period</Th>
                   {STATS_PERIODS.map((p) => (
@@ -128,19 +133,28 @@ export default async function StatsPage() {
                   ))}
                 </tr>
               </thead>
-              <TableBody>
+              <TableBody className="max-sm:block">
                 {ROWS.map((row, i) => (
-                  <tr key={`${row.label}-${i}`}>
+                  <tr
+                    key={`${row.label}-${i}`}
+                    className="max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-6 max-sm:gap-y-0.5 max-sm:border-b max-sm:border-rule max-sm:py-3"
+                  >
                     <Td
-                      className={
-                        row.label.startsWith('of them') ? 'font-serif text-[15px] text-muted' : 'font-serif text-[15px]'
-                      }
+                      className={cn(
+                        'font-serif text-[15px] max-sm:col-span-2 max-sm:p-0 max-sm:text-base',
+                        row.label.startsWith('of them') && 'text-muted',
+                      )}
                       title={row.title}
                     >
                       {row.label}
                     </Td>
                     {STATS_PERIODS.map((p) => (
-                      <Td key={p} numeric className="pl-5">
+                      <Td
+                        key={p}
+                        numeric
+                        label={SHORT[p]}
+                        className="pl-5 max-sm:flex max-sm:justify-between max-sm:gap-2 max-sm:p-0 max-sm:before:font-sans max-sm:before:text-xs max-sm:before:text-muted"
+                      >
                         {stats[p] ? row.of(stats[p]) : '—'}
                       </Td>
                     ))}

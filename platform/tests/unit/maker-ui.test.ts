@@ -222,6 +222,54 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(fake).not.toContain('Yes price');
   });
 
+  it('F-219-book-ui-trade-box: a book market shows the fee as the LMSR does, with its "?", and says how much the book still takes', () => {
+    const quote: QuoteJson = {
+      marketId: 'm1',
+      outcome: 'yes',
+      sharesMicro: '30000000',
+      costMicro: '5000000',
+      feeMicro: '50000',
+      priceBefore: 0.5,
+      priceAfter: 0.54,
+      maxSharesMicro: '48500000',
+    };
+    const extras = (q: QuoteJson, ui: MakerUi, mode: 'buy' | 'sell' = 'buy') =>
+      html(createElement(QuoteExtras, { quote: q, mode, side: 'yes', ui, closesAll: false }));
+    const bookUi = makerUi('book');
+    expect(bookUi.feeTip).toBe(FEE_POT_TIP);
+
+    const buy = extras(quote, bookUi);
+    // The fee, with its "?", the total, the price line: the same markup as the LMSR's for the same quote.
+    expect(buy).toMatch(/>Fee<button[^>]*aria-label="About the fee"/);
+    expect(buy).toContain('0.05');
+    expect(buy).toContain('You pay in all');
+    expect(buy).toContain('5.05');
+    expect(buy).toContain('50.0% → 54.0%');
+    const limitLine = /<p[^>]*data-testid="trade-limit">.*?<\/p>/;
+    expect(buy.replace(limitLine, '')).toBe(extras({ ...quote, maxSharesMicro: null }, makerUi('lmsr')));
+    // What the book still takes, in shares, a sale as a size without its sign; the LMSR has no such line.
+    expect(buy).toMatch(
+      /data-testid="trade-limit"><span>Max size<button[^>]*aria-label="About the max size"[^>]*>.*?<\/button><\/span><span[^>]*>48\.5 shares<\/span>/,
+    );
+    const sell = extras(
+      { ...quote, sharesMicro: '-20000000', costMicro: '-5000000', maxSharesMicro: '-30250000' },
+      bookUi,
+      'sell',
+    );
+    expect(sell).toMatch(/>Fee<button[^>]*aria-label="About the fee"/);
+    expect(sell).toContain('30.25 shares');
+    expect(extras({ ...quote, maxSharesMicro: null }, makerUi('lmsr'))).not.toContain('trade-limit');
+    // A small order says nothing of the limit.
+    expect(extras({ ...quote, sharesMicro: '10000000' }, bookUi)).not.toContain('trade-limit');
+    // No fee set, no fee line, on the book as on the LMSR.
+    expect(extras({ ...quote, feeMicro: '0' }, bookUi)).not.toContain('Fee');
+
+    // Before an amount is typed there is no quote: the box shows the collateral line, for the book as for the LMSR.
+    const lines = html(createElement(TradeLines, { market: market({ maker: 'book' }), ui: bookUi }));
+    expect(lines).toContain('Collateral');
+    expect(lines).toContain(money(100n * UNIT, 0));
+  });
+
   it('F-408-ui-stake: the trade box turns an amount into shares as the market’s maker prices them', () => {
     const lm = sharesForStake(market(), 0, 10n * UNIT);
     // At 50%, 10 credits buy a little under 20 shares.

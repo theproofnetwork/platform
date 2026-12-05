@@ -31,6 +31,7 @@ import {
 } from '@/components/ui';
 import { valueOf, type Fields, type Values } from '@/lib/contract/parameters';
 import { clock, day, money, pct } from '@/lib/format';
+import { shownYes } from '@/lib/reference-price';
 import { submissionPath, userPath } from '@/lib/paths';
 import {
   buildLocator,
@@ -467,7 +468,9 @@ function Payout({ target, positions, signedIn }: { target: Target; positions: Po
             const yes = m.outcomes.find((o) => o.label === 'yes');
             return (
               <KeyValue key={m.id} label={m.label}>
-                <span className="font-mono text-[13px]">{yes ? `${pct(yes.price)} YES` : ''}</span>
+                <span className="font-mono text-[13px]">
+                  {yes ? `${pct(shownYes(yes.price, m.reference))} YES` : ''}
+                </span>
               </KeyValue>
             );
           })}

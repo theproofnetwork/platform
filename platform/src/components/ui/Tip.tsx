@@ -1,6 +1,7 @@
 'use client';
 
 import { Tooltip as T } from 'radix-ui';
+import { useRef, useState } from 'react';
 import { cn } from './cn';
 
 /**
@@ -13,19 +14,40 @@ export function Tip({
   children,
   side = 'top',
   className,
+  tap = children.type === 'span',
 }: {
   content: React.ReactNode;
   children: React.ReactElement;
   side?: React.ComponentProps<typeof T.Content>['side'];
   className?: string;
+  /**
+   * A tap opens it, for a finger neither hovers nor focuses (#333). On by default for a plain `<span>`, which only says
+   * what it is; off for a button, whose tap does something and should not also show a hint (a toolbar's).
+   */
+  tap?: boolean;
 }) {
+  // Radix leaves a touch alone, so the tip is held open here when a finger taps. It closes as for a mouse: a tap
+  // anywhere else, or Escape.
+  const [open, setOpen] = useState(false);
+  const touched = useRef(false);
   return (
     // One line as long as it fits (up to 36rem, about 85 characters), wrapping only beyond that or on a narrow screen.
     // Not hoverable (#78): it says one thing and closes as the pointer leaves its trigger. Hover cards with links
     // (`HoverPopover`) are the ones to move into.
     <T.Provider delayDuration={0} skipDelayDuration={0} disableHoverableContent>
-      <T.Root>
-        <T.Trigger asChild>{children}</T.Trigger>
+      <T.Root open={open} onOpenChange={setOpen}>
+        <T.Trigger
+          asChild
+          onPointerDown={(e) => (touched.current = e.pointerType === 'touch')}
+          // Radix closes the tip on a click; for a tap the default is prevented, which skips that, and the tip opens.
+          onClick={(e) => {
+            if (!tap || !touched.current) return;
+            e.preventDefault();
+            setOpen(true);
+          }}
+        >
+          {children}
+        </T.Trigger>
         <T.Portal>
           <T.Content
             side={side}

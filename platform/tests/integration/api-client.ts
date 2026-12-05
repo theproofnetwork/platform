@@ -30,6 +30,9 @@ const ROUTES = [
   'markets/[id]',
   'markets/[id]/quote',
   'markets/[id]/orders',
+  'markets/[id]/limit-orders',
+  'markets/[id]/book',
+  'limit-orders/[id]',
   'markets/[id]/holders',
   'markets/[id]/submissions',
   'markets/[id]/pause',
@@ -72,6 +75,7 @@ const ROUTES = [
   'me/mentions',
   'me/positions',
   'me/orders',
+  'me/limit-orders',
   'me/transfers',
   'me/settlements',
   'me/submissions',
@@ -101,6 +105,9 @@ const ROUTES = [
   'admin/comments/[id]',
   'admin/institution-logos/[name]',
   'admin/settings',
+  'admin/book-fade',
+  'admin/book-fade/[id]',
+  'admin/markets/migrate-to-book',
 ];
 
 export const ROUTE_FILES = ROUTES;

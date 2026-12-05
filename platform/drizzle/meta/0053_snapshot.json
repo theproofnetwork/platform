@@ -1,5 +1,5 @@
 {
-  "id": "2b739a64-8f73-4bc9-a13e-8960bdd50454",
+  "id": "4adba18b-f558-4818-9c1b-ccedb7376048",
   "prevId": "6ec36191-fafd-4a6e-aad2-e3c71a2506e3",
   "version": "7",
   "dialect": "postgresql",
@@ -2943,12 +2943,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "sponsored_collateral_micro": {
-          "name": "sponsored_collateral_micro",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        },
         "maker_account_id": {
           "name": "maker_account_id",
           "type": "uuid",
@@ -2961,6 +2955,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'lmsr'"
+        },
+        "maker_params": {
+          "name": "maker_params",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "fee_pot_micro": {
           "name": "fee_pot_micro",
@@ -3327,10 +3327,6 @@
         "markets_kind": {
           "name": "markets_kind",
           "value": "\"markets\".\"kind\" in ('solved_by')"
-        },
-        "markets_sponsored_collateral": {
-          "name": "markets_sponsored_collateral",
-          "value": "\"markets\".\"sponsored_collateral_micro\" is null or (\n        \"markets\".\"collateral_sponsor_id\" is not null and \"markets\".\"sponsored_collateral_micro\" > 0\n        and \"markets\".\"sponsored_collateral_micro\" <= \"markets\".\"collateral_micro\"\n      )"
         },
         "markets_fee_pot_not_negative": {
           "name": "markets_fee_pot_not_negative",

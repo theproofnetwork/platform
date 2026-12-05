@@ -6,6 +6,7 @@
   "tests/integration/api.test.ts": 2,
   "tests/integration/backfill-copies.test.ts": 1,
   "tests/integration/bans.test.ts": 4,
+  "tests/integration/book-fuzz.test.ts": 25,
   "tests/integration/browse.test.ts": 2,
   "tests/integration/challenge-check.test.ts": 2,
   "tests/integration/challenge-source.test.ts": 1,

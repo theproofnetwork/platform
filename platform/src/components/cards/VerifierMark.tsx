@@ -67,10 +67,19 @@ export function OfficialVerifierTick({
  * What the verifier card says: its short name and tick, what it checks with, the folder and commit it is pinned to,
  * and who publishes it, with `action` at the right of the last line. The hover card wraps it in a link.
  */
-export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier; action?: React.ReactNode }) {
+export function VerifierCardBody({
+  verifier,
+  action,
+  compact = false,
+}: {
+  verifier: CardVerifier;
+  action?: React.ReactNode;
+  /** Smaller type and less air, for the strip on a problem's page. */
+  compact?: boolean;
+}) {
   return (
-    <div className="min-w-56 font-sans text-[13px]">
-      <div className="flex items-center gap-1.5 font-serif text-[15px] text-ink">
+    <div className={cn('font-sans', compact ? 'min-w-48 text-xs' : 'min-w-56 text-[13px]')}>
+      <div className={cn('flex items-center gap-1.5 font-serif text-ink', compact ? 'text-sm' : 'text-[15px]')}>
         {verifierShortName(verifier.name)}
         {verifier.official && <OfficialVerifierTick focusable={false} />}
       </div>
@@ -105,10 +114,10 @@ export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier;
 }
 
 /** The verifier card: the box the mark opens, and the one on a problem's page. A link to the verifier's page. */
-export function VerifierCard({ verifier }: { verifier: CardVerifier }) {
+export function VerifierCard({ verifier, compact }: { verifier: CardVerifier; compact?: boolean }) {
   return (
     <Link href={verifierPath(verifier.slug)} className="block no-underline">
-      <VerifierCardBody verifier={verifier} action={<span className="text-accent">details ›</span>} />
+      <VerifierCardBody verifier={verifier} compact={compact} action={<span className="text-accent">details ›</span>} />
     </Link>
   );
 }

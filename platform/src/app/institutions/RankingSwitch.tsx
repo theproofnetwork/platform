@@ -21,7 +21,7 @@ export function RankingSwitch({
       href={href}
       aria-current={current === key ? 'page' : undefined}
       className={cn(
-        'underline-offset-4',
+        'underline-offset-4 max-sm:-my-2.5 max-sm:py-2.5',
         current === key ? 'text-ink underline' : 'text-subtle hover:text-ink hover:underline',
       )}
     >
