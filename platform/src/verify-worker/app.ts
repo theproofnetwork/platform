@@ -45,6 +45,7 @@ import { logTail, TAIL_BYTES } from '@/server/compute/log-tail';
 import type { Db } from '@/server/ledger';
 import { closeMultipart, openMultipart, PART_BYTES, SINGLE_BYTES } from './multipart';
 import { presign, type StoreCredentials } from './presign';
+import { stepLogKey } from './step-logs';
 
 /**
  * The routes nodes call. A node proves itself with its own token to lease,
@@ -513,7 +514,7 @@ async function onJob(req: Request, deps: Deps, jobId: string, action: string): P
   const keyOf = (file: UploadFile): string => {
     if (file.kind === 'log') {
       if (!entry.steps.some((s) => s.name === file.step && s.group === group)) throw new HttpError(400, 'invalid_body');
-      return `evidence/${jobId}/${leaseNo.data}/${file.step}.log`;
+      return stepLogKey(jobId, leaseNo.data, file.step);
     }
     const [step, name] = file.ref.split('.');
     const planned = entry.steps.find((s) => s.name === step);
@@ -568,7 +569,7 @@ async function tailsOf(
     const theirs = failed.filter((r) => entry.steps.some((s) => s.name === r.step && s.untrusted));
     const read = await Promise.all(
       theirs.map(async (r) => {
-        const key = `evidence/${jobId}/${leaseNo}/${r.step}.log`;
+        const key = stepLogKey(jobId, leaseNo, r.step);
         return [r.step, (await isolated(`the end of ${key}`, () => readTail(deps, key, now))) ?? ''];
       }),
     );
