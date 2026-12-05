@@ -1,4 +1,5 @@
 import { BOOK_DEFAULTS, buildBook, type Book, type Level } from '@/lib/book';
+import { anchorBook, type Anchor } from '@/lib/book-anchor';
 
 /**
  * A book as text, for `markets.maker_params` (issue #219): the levels are computed once, when a market opens, and
@@ -11,6 +12,10 @@ import { BOOK_DEFAULTS, buildBook, type Book, type Level } from '@/lib/book';
  * page, so what is stored with it stays small, about 40 bytes). The older one (version 1) is the levels themselves, written
  * out, about 20 kB: markets opened with it keep being priced from exactly those integers.
  *
+ * Version 3 is the recipe of a market that moved from the LMSR to the book while it traded (`lib/book-anchor.ts`): the
+ * recipe and where the book is anchored, the position and the cash at it as decimal strings,
+ * `{"v":3,"step":0.001,"top":0.99,"at":"-1234567","cash":"615000"}`.
+ *
  * The form of version 1 is JSON with decimal strings (a level's size and cost are `bigint`) and the cap of levels for one order as a
  * number: `{"v":1,"max":250,"up":[["577155","291463"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the
  * book never changes (AGENTS.md invariant 4). The default book has 490 levels on each side, about 20 kB of text: it is
@@ -19,6 +24,7 @@ import { BOOK_DEFAULTS, buildBook, type Book, type Level } from '@/lib/book';
 
 const VERSION = 1;
 const RECIPE_VERSION = 2;
+const ANCHORED_VERSION = 3;
 /** More than any book this platform builds (490 levels a side): a stored text beyond it is not one of ours. */
 const MAX_LEVELS = 1_000;
 
@@ -38,6 +44,19 @@ export const DEFAULT_RECIPE: BookRecipe = {
 export function encodeRecipe(recipe: BookRecipe = DEFAULT_RECIPE): string {
   const max = recipe.max === undefined ? {} : { max: recipe.max };
   return JSON.stringify({ v: RECIPE_VERSION, step: recipe.step, top: recipe.top, ...max });
+}
+
+/** The stored form of a book that is anchored at a market's position (version 3, `lib/book-anchor.ts`). */
+export function encodeAnchored(anchor: Anchor, recipe: BookRecipe = DEFAULT_RECIPE): string {
+  const max = recipe.max === undefined ? {} : { max: recipe.max };
+  return JSON.stringify({
+    v: ANCHORED_VERSION,
+    step: recipe.step,
+    top: recipe.top,
+    ...max,
+    at: anchor.d.toString(),
+    cash: anchor.cash.toString(),
+  });
 }
 
 /** The stored form of a book's levels (version 1, written out). */
@@ -78,13 +97,21 @@ export function decodeBook(text: string, b: number): Book {
   } catch {
     throw new RangeError('book: the stored levels are not JSON');
   }
-  if (parsed && typeof parsed === 'object' && (parsed as { v?: unknown }).v === RECIPE_VERSION) {
+  const version = parsed && typeof parsed === 'object' ? (parsed as { v?: unknown }).v : undefined;
+  if (version === RECIPE_VERSION || version === ANCHORED_VERSION) {
     const { step, top, max } = parsed as { step?: unknown; top?: unknown; max?: unknown };
     if (typeof step !== 'number' || typeof top !== 'number' || (max !== undefined && typeof max !== 'number')) {
       throw new RangeError('book: the stored recipe is not a step, a top and perhaps a cap');
     }
     // `buildBook` refuses a step, a top or a cap that is out of range, and a `b` too small for the step.
-    return buildBook(b, { step, top, maxLevels: max });
+    const built = buildBook(b, { step, top, maxLevels: max });
+    if (version === RECIPE_VERSION) return built;
+    const { at, cash } = parsed as { at?: unknown; cash?: unknown };
+    if (typeof at !== 'string' || !/^-?\d{1,18}$/.test(at) || typeof cash !== 'string' || !DIGITS.test(cash)) {
+      throw new RangeError('book: the stored anchor is not a position and a cash');
+    }
+    // `anchorBook` refuses an anchor past the book, or one that would make a level that is not one.
+    return anchorBook(built, { d: BigInt(at), cash: BigInt(cash) });
   }
   if (!parsed || typeof parsed !== 'object' || (parsed as { v?: unknown }).v !== VERSION) {
     throw new RangeError('book: the stored levels are of a version this server does not know');

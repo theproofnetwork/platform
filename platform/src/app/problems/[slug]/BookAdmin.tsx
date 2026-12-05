@@ -15,6 +15,7 @@ import {
 } from '@/lib/book-view';
 import { money } from '@/lib/format';
 import type { FadeMode } from '@/lib/maker-state';
+import { MigrateMarket, MigrateMarkets } from './BookMigration';
 
 /** What an admin reads for a maker type's value: the platform's own names. */
 const MAKER_NAMES: Record<string, string> = { lmsr: 'LMSR (a smooth curve)', book: 'Book (levels, 1% apart)' };
@@ -31,13 +32,16 @@ const STATE_WORDS = {
  * opened from now on gets (`PATCH /admin/settings`), whether book makers may step back where people's orders give the
  * depth, for all of them and for this market alone (`PATCH /admin/book-fade` and `/admin/book-fade/{id}`), and, for a
  * market with a book, what its maker stands to lose, as the fade engine reports it (`GET /admin/book-fade/{id}`, read
- * only). Nothing here moves money: a maker is fixed when its market opens and its book is never edited, so these
- * settings are all an admin changes.
+ * only). Nothing here moves money: a book is never edited once it is set. An admin may also move an open LMSR market
+ * to the book, this one or many (`BookMigration.tsx`), which changes the maker and no balance.
  */
 export function BookAdmin({
   market,
+  onDone,
 }: {
-  market: { id: string; orderCount: number; maker: string; hasBook?: boolean };
+  market: { id: string; orderCount: number; maker: string; hasBook?: boolean; status?: string };
+  /** Reads the market again, after it moved to the order book (`BookMigration.tsx`). */
+  onDone?: () => void;
 }) {
   const hasBook = marketHasBook(market);
   const [settings, setSettings] = useState<MakerSettingsJson | null>(null);
@@ -142,6 +146,9 @@ export function BookAdmin({
         </div>
       )}
       {!settings && !error && <p className="text-muted">Reading the settings…</p>}
+      {/* An open LMSR market can move to the book (#219), and so can every open one at once. */}
+      {!hasBook && market.status === 'open' && <MigrateMarket marketId={market.id} onDone={onDone} />}
+      <MigrateMarkets onDone={onDone} />
       {error && <Note ok={false}>{error}</Note>}
     </Panel>
   );

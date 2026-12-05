@@ -107,6 +107,7 @@ const ROUTES = [
   'admin/settings',
   'admin/book-fade',
   'admin/book-fade/[id]',
+  'admin/markets/migrate-to-book',
 ];
 
 export const ROUTE_FILES = ROUTES;
