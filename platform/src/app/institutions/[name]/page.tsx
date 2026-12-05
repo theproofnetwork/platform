@@ -175,6 +175,7 @@ async function Numbers({ name }: { name: string }) {
   const { ranks, best } = institution;
   const place = (n: number) => `${n} of ${ranks.of}`;
   return (
+    // A table body never wraps, which suits figures. The labels do wrap: unwrapped, the table is wider than a phone (#333).
     <Table>
       <thead>
         <tr>
@@ -187,7 +188,7 @@ async function Numbers({ name }: { name: string }) {
       </thead>
       <TableBody>
         <tr>
-          <Td className="font-serif text-[15px]">Total gain</Td>
+          <Td className="font-serif text-[15px] whitespace-normal">Total gain</Td>
           <Td numeric>
             <Gain micro={institution.gainMicro} />
           </Td>
@@ -196,7 +197,7 @@ async function Numbers({ name }: { name: string }) {
           </Td>
         </tr>
         <tr>
-          <Td className="font-serif text-[15px]">Average gain per trader</Td>
+          <Td className="font-serif text-[15px] whitespace-normal">Average gain per trader</Td>
           <Td numeric>
             <Gain micro={institution.averageGainMicro} />
           </Td>
@@ -205,19 +206,19 @@ async function Numbers({ name }: { name: string }) {
           </Td>
         </tr>
         <tr>
-          <Td className="font-serif text-[15px]">Accepted proofs</Td>
+          <Td className="font-serif text-[15px] whitespace-normal">Accepted proofs</Td>
           <Td numeric>{institution.proofs}</Td>
           <Td numeric className="pl-5">
             {place(ranks.proofs)}
           </Td>
         </tr>
         <tr>
-          <Td className="font-serif text-[15px]">Traded</Td>
+          <Td className="font-serif text-[15px] whitespace-normal">Traded</Td>
           <Td numeric>{compactMoney(institution.volumeMicro)}</Td>
           <Td />
         </tr>
         <tr>
-          <Td className="font-serif text-[15px]">Best trader</Td>
+          <Td className="font-serif text-[15px] whitespace-normal">Best trader</Td>
           <Td numeric>
             {best ? (
               <>

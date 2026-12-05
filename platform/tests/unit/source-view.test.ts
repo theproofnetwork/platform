@@ -83,7 +83,7 @@ describe('#148: "view full source"', () => {
     );
     expect(whole).toContain(`href="${explorer}#L3">qedmarket’s copy of 1 Oct 2026</a>`);
     expect(html).toContain(
-      `<a class="text-ink hover:underline" href="${explorer}#L3">→ view full source (12 lines)</a>`,
+      `<a class="text-ink hover:underline max-sm:py-2" href="${explorer}#L3">→ view full source (12 lines)</a>`,
     );
     expect(html.indexOf('view full source')).toBeLessThan(html.indexOf('original source ↗'));
   });

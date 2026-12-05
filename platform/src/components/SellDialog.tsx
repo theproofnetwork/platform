@@ -93,7 +93,9 @@ export function SellDialog({
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="link">Sell</Button>
+        <Button variant="link" className="max-sm:-mx-2 max-sm:-my-3 max-sm:px-2 max-sm:py-3">
+          Sell
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogTitle className="mb-1 font-serif text-lg font-normal">

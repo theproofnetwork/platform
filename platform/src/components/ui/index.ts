@@ -25,6 +25,7 @@ export { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '
 export { ExternalLink } from './ExternalLink';
 export { Field, Input, Textarea } from './Input';
 export { Note } from './Note';
+export { PhoneSheet } from './PhoneSheet';
 export { KeyValue, Panel } from './Panel';
 export { Hint, HoverPopover, Popover, PopoverClose, PopoverContent, PopoverTrigger } from './Popover';
 export { Tip } from './Tip';

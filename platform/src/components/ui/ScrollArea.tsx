@@ -68,6 +68,10 @@ export function ScrollArea({
         ref={ref}
         onScroll={measure}
         className={cn(
+          // `relative`, so what is placed absolutely inside (a visually hidden `sr-only` note in a cell) is clipped by
+          // the box too. Otherwise its containing block is the wrapper, it escapes the clip, and a note past the right
+          // edge makes the whole page scroll sideways on a phone (#333).
+          'relative',
           axis === 'x' ? 'overflow-x-auto' : 'overflow-y-auto',
           bare && '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
           scrollClassName,

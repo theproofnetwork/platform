@@ -199,8 +199,9 @@ export function OrderRow({
         <span aria-hidden className="mr-1.5 inline-block size-2 bg-accent align-baseline" />
         <span className="font-medium">{o.side === 'buy' ? 'Buy' : 'Sell'}</span>{' '}
         <span className={cn('font-medium', OUTCOME[o.outcome].text)}>{o.outcome.toUpperCase()}</span>
+        {/* On a phone the column is narrow: the market is read in full, on two lines, not cut (#333). */}
         {naming && (
-          <div className="truncate text-[12px] text-muted">
+          <div className="text-[12px] text-muted max-sm:break-words sm:truncate">
             <a href={pagePath(o.marketUrl)} className="hover:text-ink hover:underline">
               {naming === 'problem' && o.problemTitle ? `${o.problemTitle} · ${o.marketLabel}` : o.marketLabel}
             </a>
