@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Parameters } from './parameters';
+import { Fields, Parameters } from './parameters';
 
 /**
  * The contract between the verification Worker, the nodes and verifiers: the
@@ -154,6 +154,42 @@ export const VERIFY_EXPORT = 'verify_export';
 /** Looks at a challenge before there is a market on it. What it makes of it, `verify` gets: made once, and fixed. */
 export const CHECK_CHALLENGE = 'check_challenge';
 
+export const SubmissionMethodId = Name;
+export const SubmissionMethod = z.strictObject({
+  source: z.enum(['repository', 'upload']),
+  entrypoint: Name,
+  fields: Fields.default({}),
+});
+export type SubmissionMethod = z.infer<typeof SubmissionMethod>;
+export const SubmissionMethodPresentation = z.strictObject({
+  label: z.string().trim().min(1).max(80),
+  instructions: z.string().trim().min(1).max(4000).optional(),
+  docsPath: z
+    .string()
+    .max(512)
+    .regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+    .refine((path) => path.split('/').every((part) => part !== '.' && part !== '..'))
+    .optional(),
+  upload: z
+    .strictObject({
+      extensions: z
+        .array(z.string().regex(/^\.[a-z0-9][a-z0-9.+-]{0,20}$/))
+        .max(12)
+        .optional(),
+      mediaTypes: z
+        .array(z.string().regex(/^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+-]{0,62}$/))
+        .max(12)
+        .optional(),
+    })
+    .optional(),
+});
+export const SubmissionMethodView = SubmissionMethod.extend({
+  presentation: SubmissionMethodPresentation,
+  docsUrl: z.string().optional(),
+  legacy: z.boolean().optional(),
+});
+export type SubmissionMethodView = z.infer<typeof SubmissionMethodView>;
+
 /** Cross-references are checked here and aren't part of the JSON Schema. */
 export const Manifest = z
   .strictObject({
@@ -162,6 +198,12 @@ export const Manifest = z
     groups: z.record(Name, Group),
     parameters: Parameters.default(Parameters.parse({})),
     entrypoints: z.record(Name, Entrypoint),
+    submissionMethods: z.record(SubmissionMethodId, SubmissionMethod).optional(),
+    presentation: z
+      .strictObject({
+        submissionMethods: z.record(SubmissionMethodId, SubmissionMethodPresentation).optional(),
+      })
+      .optional(),
   })
   .superRefine((m, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: 'custom', message });
@@ -173,26 +215,55 @@ export const Manifest = z
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
     const check = m.entrypoints[CHECK_CHALLENGE];
     const source = m.parameters.challenge.source === 'required' ? ['challenge'] : [];
-    const given: Record<string, string[]> = {
-      [VERIFY]: [...source, 'submission', ...Object.keys(check?.results ?? {})],
-      [CHECK_CHALLENGE]: source,
-      [VERIFY_EXPORT]: [...source, 'export', ...Object.keys(check?.results ?? {})],
-    };
-    for (const [name, inputs] of Object.entries(given)) {
-      const unknown = m.entrypoints[name]?.inputs.filter((i) => !inputs.includes(i)) ?? [];
-      if (unknown.length > 0) fail(`nothing gives "${name}" the inputs ${unknown.join(', ')}`);
+    const presentations = m.presentation?.submissionMethods ?? {};
+    const methods = submissionMethodsOf(m);
+    if (m.submissionMethods && (Object.keys(methods).length < 1 || Object.keys(methods).length > 16))
+      fail('declare between 1 and 16 submission methods');
+    for (const id of Object.keys(presentations)) {
+      if (!m.submissionMethods || !Object.hasOwn(m.submissionMethods, id))
+        fail(`presentation refers to unknown submission method "${id}"`);
     }
-    const verify = m.entrypoints[VERIFY];
-    if (!verify) fail('a manifest needs the entry point "verify"');
-    else if (!verify.steps.some((s) => s.check && !s.untrusted))
-      fail('"verify" needs a check that runs no submitted code');
-    const exported = m.entrypoints[VERIFY_EXPORT];
-    if (exported && !exported.steps.some((s) => s.check && !s.untrusted))
-      fail('"verify_export" needs a check that runs no submitted code');
-    if (exported && Object.hasOwn(check?.results ?? {}, 'export'))
-      fail('with "verify_export", no result of "check_challenge" may be called "export"');
+
+    const checkInputs = check?.inputs.filter((input) => !source.includes(input)) ?? [];
+    const results = Object.keys(check?.results ?? {});
+    if (m.submissionMethods && source.some((input) => results.includes(input))) {
+      fail(`a result of "${CHECK_CHALLENGE}" cannot replace a challenge source`);
+    }
+    if (checkInputs.length) fail(`nothing gives "${CHECK_CHALLENGE}" the inputs ${checkInputs.join(', ')}`);
+    for (const [id, method] of Object.entries(methods)) {
+      const entry = Object.hasOwn(m.entrypoints, method.entrypoint) && m.entrypoints[method.entrypoint];
+      if (!entry || method.entrypoint === CHECK_CHALLENGE) {
+        fail(`submission method "${id}" needs a submission entry point "${method.entrypoint}"`);
+        continue;
+      }
+      const input = method.source === 'upload' ? 'export' : 'submission';
+      const given = [...source, input, ...results];
+      const unknown = entry.inputs.filter((name) => !given.includes(name));
+      if (unknown.length) fail(`nothing gives "${method.entrypoint}" the inputs ${unknown.join(', ')}`);
+      if (m.submissionMethods && !entry.inputs.includes(input))
+        fail(`submission method "${id}" must read job.${input}`);
+      if (!entry.steps.some((step) => step.check && !step.untrusted))
+        fail(`"${method.entrypoint}" needs a check that runs no submitted code`);
+      if ((m.submissionMethods && results.includes(input)) || (input === 'export' && results.includes('export')))
+        fail(`no result of "${CHECK_CHALLENGE}" may be called "${input}"`);
+      if (m.submissionMethods && !Object.hasOwn(presentations, id))
+        fail(`submission method "${id}" needs presentation`);
+      if (presentations[id]?.upload && method.source !== 'upload') fail(`submission method "${id}" is not an upload`);
+    }
   });
 export type Manifest = z.infer<typeof Manifest>;
+
+/** The methods supported by a pinned manifest, including the original two entry points. */
+export function submissionMethodsOf(manifest: Manifest): Record<string, SubmissionMethod> {
+  if (manifest.submissionMethods) return manifest.submissionMethods;
+  const methods: Record<string, SubmissionMethod> = {
+    repository: { source: 'repository', entrypoint: VERIFY, fields: manifest.parameters.submission.fields },
+  };
+  if (manifest.entrypoints[VERIFY_EXPORT]) {
+    methods.export = { source: 'upload', entrypoint: VERIFY_EXPORT, fields: {} };
+  }
+  return methods;
+}
 
 export function atLeast(r: Resources, min: Resources): boolean {
   return r.cpus >= min.cpus && r.memoryMb >= min.memoryMb && r.diskMb >= min.diskMb;

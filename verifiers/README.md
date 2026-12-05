@@ -92,3 +92,43 @@ verifiers/tools/local.py manifest.json --image "ghcr.io/you/run@sha256:…=$PWD/
 Images must be public, pinned by digest, for linux/amd64, under 10 GB packed, and on ghcr.io, docker.io, quay.io, registry.gitlab.com or public.ecr.aws. Write the registry's name even for Docker Hub. The platform copies them when you register (`POST /api/v1/verifiers`), so a market keeps working if you delete them. The verifier is `preparing` until that is done; then it is `ready` for markets.
 
 Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}`: at most 5 tools, each a lower-case name (`a-z0-9-`) and a plain version (letters, digits and `.-+_`, at most 40 characters, not starting with `-`, and not a word for a moving target such as `latest`, `stable`, `nightly`, `main`, `master`, `head`, `any` or `none`). Its page shows them; the card shows them for an official verifier only. The slugs `lean`, `official` and `admin`, and those starting `lean-v<digit>`, `qed` or `proofexchange`, are reserved for admins. They belong to the commit you register and can't be changed later, so take them from that commit: for the Lean verifier, the workflow that publishes its images prints them (`versions.json`, read from its `toolchain/toolchain.lock`).
+
+## Submission methods
+
+Use `submissionMethods` to offer several workflows, including several with the same source. Each method
+names an entry point and its fields. Use the same ID in `presentation.submissionMethods` to give the method
+a label and optional instructions, a repository-relative documentation path, and upload picker hints.
+
+```json
+{
+  "submissionMethods": {
+    "compiled": {
+      "source": "upload",
+      "entrypoint": "verify_compiled",
+      "fields": {
+        "target": { "type": "string", "label": "Target declaration" }
+      }
+    }
+  },
+  "presentation": {
+    "submissionMethods": {
+      "compiled": {
+        "label": "Upload a compiled proof",
+        "instructions": "Build the export using the tools for this release.",
+        "docsPath": "docs/export.md",
+        "upload": { "extensions": [".zst"], "mediaTypes": ["application/zstd"] }
+      }
+    }
+  }
+}
+```
+
+Declare the referenced pipeline in `entrypoints`. A repository method takes `job.submission` and receives
+its fields in `submission.params` in `/in/job.json`. An upload method takes `job.export` and receives its
+fields in `export.params`. Both can read the pinned challenge and the applicable results of `check_challenge`.
+Each needs a trusted check. The file picker hints help users choose a file. The entry point validates the bytes.
+
+Clients read `GET /verifiers/{id}` for the available methods and send the method ID as `method` alongside
+the submission `locator`. When several methods share the locator's source type, the ID is required. Upload
+clients can supply the market ID, method ID and field values to `POST /exports` for validation before upload.
+Manifests without `submissionMethods` keep using `verify` and optionally `verify_export`.

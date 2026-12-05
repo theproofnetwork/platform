@@ -133,7 +133,22 @@ export default async function VerifierPage({ params }: Props) {
           repository={v.parameters.challenge.source === 'required'}
           fields={v.parameters.challenge.fields}
         />
-        <FieldList title="A submission gives" repository fields={v.parameters.submission.fields} />
+        {Object.entries(v.submissionMethods).map(([id, method]) => (
+          <div key={id}>
+            <FieldList
+              title={method.legacy && method.source === 'repository' ? 'A submission gives' : method.presentation.label}
+              repository={method.source === 'repository'}
+              upload={method.source === 'upload'}
+              fields={method.fields}
+            />
+            {method.presentation.instructions && <Fine>{method.presentation.instructions}</Fine>}
+            {method.docsUrl && (
+              <a href={method.docsUrl} className="text-xs text-accent underline">
+                Method documentation
+              </a>
+            )}
+          </div>
+        ))}
         <div className="border-t border-rule-soft pt-3">
           <KeyValue label="Repository" className="py-0.5">
             <span className="text-right">
@@ -251,7 +266,17 @@ async function Markets({ id, allMarkets, count }: { id: string; allMarkets: stri
 }
 
 /** The fields a challenge or a submission gives the verifier: each one's label, name and what it takes. */
-function FieldList({ title, repository, fields }: { title: string; repository: boolean; fields: Fields }) {
+function FieldList({
+  title,
+  repository,
+  upload = false,
+  fields,
+}: {
+  title: string;
+  repository: boolean;
+  upload?: boolean;
+  fields: Fields;
+}) {
   const entries = Object.entries(fields);
   return (
     <div>
@@ -263,6 +288,7 @@ function FieldList({ title, repository, fields }: { title: string; repository: b
             <span className="text-right text-muted">a public GitHub repository at a commit</span>
           </li>
         )}
+        {upload && <li className="text-muted">An uploaded proof file</li>}
         {entries.map(([name, field]) => (
           <li key={name} className="flex flex-wrap justify-between gap-x-3">
             <span>
@@ -273,7 +299,7 @@ function FieldList({ title, repository, fields }: { title: string; repository: b
             {field.description && <span className="w-full text-xs text-subtle">{field.description}</span>}
           </li>
         ))}
-        {!repository && entries.length === 0 && <li className="text-muted">nothing</li>}
+        {!repository && !upload && entries.length === 0 && <li className="text-muted">nothing</li>}
       </ul>
     </div>
   );

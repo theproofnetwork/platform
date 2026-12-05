@@ -598,10 +598,14 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Submit a proof',
       description:
-        'A submission locator for the market’s challenge, checked by the market’s verifier. 201 when stored, always as `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same locators again return your own existing submission, or anyone’s `passed` one, with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again. After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date (the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over). A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up. One run of the verifier’s `verify` entry point decides it. The earliest pass made by a market’s due date resolves it YES.',
+        'A submission locator for the market’s challenge, checked by the market’s verifier. A repository submission starts in `snapshotting`: its repository is copied in the background, usually within a few minutes, and then it is `queued` while its run waits for a machine or is being verified (poll `GET /submissions/{id}` with your token). A new repository submission is answered `snapshotting` whether or not that commit was copied before, so the answer doesn’t tell whether someone else submitted it. A repository that can’t be copied ends it `couldnt_finish`, with the reason (such as `repository_unreachable` or `commit_not_found`). The same method, locator and field values return your own existing submission, or anyone’s `passed` one, with 200: a `passed` verdict (anyone’s) or a `rejected` one (your own) is reused, never run again. After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date (the new submission keeps the first one’s `countsAt`, and the market doesn’t resolve NO before those 2 days are over). A `stalled` submission keeps the markets it counts for from resolving NO, even after a new one of the same locators is rejected, until an admin retries it or gives it up. The selected method’s entry point decides it. Read its declared fields and available methods at `GET /verifiers/{id}`. An uploaded proof starts in `queued`. The earliest pass made by a market’s due date resolves it YES.',
       scope: 'trade',
       request: { params: idParam, ...body(S.SubmitRequest) },
-      ok: { status: 201, schema: S.Submission, description: 'The new submission, `snapshotting`.' },
+      ok: {
+        status: 201,
+        schema: S.Submission,
+        description: 'The new submission, `snapshotting` for a repository or `queued` for an upload.',
+      },
       errors: {
         402: 'quota_exhausted: your verification quota can’t pay for its run as well as those of yours that wait. Nothing was stored.',
         404: 'not_found',
@@ -619,7 +623,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['submissions'],
       summary: 'Upload an export',
       description:
-        'Instead of a repository, a proof can be submitted as an export you built yourself (issue #33): for Lean, lean4export’s NDJSON of your module, compressed with zstd, made with the verifier’s pinned versions. Run `make_export.py` in the verifier’s build image to make one. This answers where to upload it: one PUT straight to the store, which checks its size and sha256. Then submit it to a market. The file is kept for a few days, and only its hash after a verdict. At most 20 uploads and 5 GB a day.',
+        'Upload a proof file for a verifier method that accepts uploads. With a market ID, provide the method and its field values so the API can check them before the upload. Send one PUT straight to the store, which checks its size and SHA-256, then submit it to a market. The file is kept for a few days. At most 20 uploads and 5 GB a day.',
       scope: 'trade',
       request: { ...body(S.ExportUploadRequest) },
       ok: { status: 200, schema: S.ExportUpload, description: 'Where to upload it.' },

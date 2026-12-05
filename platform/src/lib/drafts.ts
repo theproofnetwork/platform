@@ -136,11 +136,13 @@ export function commentDraft(data: unknown): string | null {
 export const submitKey = (problemId: string) => `submit:${problemId}`;
 
 /** A kept submission form: a GitHub repository and a full commit hash, each dropped if it isn't one. */
-export function submitDraft(data: unknown): { repo: string; commit: string } | null {
+export function submitDraft(data: unknown): { repo: string; commit: string; method?: string } | null {
   if (!isRecord(data)) return null;
   const repo = repoOf(data.repo);
   const commit = commitOf(data.commit);
-  return repo || commit ? { repo, commit } : null;
+  const method =
+    typeof data.method === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(data.method) ? data.method : undefined;
+  return repo || commit ? { repo, commit, ...(method && { method }) } : null;
 }
 
 // ---- A new market ---------------------------------------------------------

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { SubmissionMethodId } from './contract';
+import { AnyValues } from './contract/parameters';
 
 /**
  * Exports their submitters built and uploaded, instead of a repository (issue #33). Rules both sides share.
@@ -32,21 +34,21 @@ export function exportKey(accountId: string, sha256: string): string {
 
 export const UploadRequest = z
   .object({
-    sha256: Sha256.meta({ description: 'sha256 of the compressed file, as it will be uploaded.' }),
+    sha256: Sha256.meta({ description: 'sha256 of the file, as it will be uploaded.' }),
     bytes: z
       .number()
       .int()
       .min(1)
       .max(MAX_EXPORT_BYTES)
       .meta({ description: `Its size in bytes, at most ${MAX_EXPORT_BYTES.toLocaleString('en')}.` }),
-    marketId: z
-      .uuid()
-      .optional()
-      .meta({
-        description: 'The market it is for: refused now, before the upload, when its verifier takes no exports.',
-      }),
+    method: SubmissionMethodId.optional(),
+    params: AnyValues.optional(),
+    marketId: z.uuid().optional().meta({
+      description: 'The market it is for: refused now, before the upload, when its verifier takes no exports.',
+    }),
   })
   .strict()
+  .refine((upload) => !upload.method || upload.marketId !== undefined, 'a method needs a marketId')
   .meta({ id: 'ExportUploadRequest' });
 export type UploadRequest = z.infer<typeof UploadRequest>;
 
@@ -61,6 +63,7 @@ export const ExportLocator = z
   .object({
     export: z.object({ sha256: Sha256 }).strict(),
     source: ExportSource.nullable().optional(),
+    params: AnyValues.optional(),
   })
   .strict()
   .meta({ id: 'ExportLocator' });

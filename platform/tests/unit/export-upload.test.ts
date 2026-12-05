@@ -63,6 +63,33 @@ describe('verify_export in a manifest (issue #33)', () => {
   });
 });
 
+describe('named submission methods', () => {
+  const withMethods = {
+    ...manifest(good),
+    submissionMethods: {
+      compiled: { source: 'upload', entrypoint: 'verify_export' },
+    },
+    presentation: { submissionMethods: { compiled: { label: 'Upload a proof' } } },
+  };
+
+  it('requires a presentation and a compatible submission entry point', () => {
+    expect(Manifest.safeParse(withMethods).success).toBe(true);
+    expect(Manifest.safeParse({ ...withMethods, presentation: {} }).success).toBe(false);
+    expect(
+      Manifest.safeParse({
+        ...withMethods,
+        submissionMethods: { compiled: { source: 'repository', entrypoint: 'verify_export' } },
+      }).success,
+    ).toBe(false);
+    expect(
+      Manifest.safeParse({
+        ...withMethods,
+        submissionMethods: { compiled: { source: 'upload', entrypoint: 'check_challenge' } },
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe('the upload (issue #33)', () => {
   const now = new Date('2026-11-29T12:00:00Z');
   const acct = '0b0e1f2a-0000-4000-8000-000000000001';

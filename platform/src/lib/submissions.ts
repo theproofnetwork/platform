@@ -42,6 +42,7 @@ export interface RepositoryLocator {
 export interface ExportLocatorJson {
   export: { sha256: string; bytes: number };
   source: string | null;
+  params?: Values;
 }
 
 export function isExport(locator: SubmissionJson['locator']): locator is ExportLocatorJson {

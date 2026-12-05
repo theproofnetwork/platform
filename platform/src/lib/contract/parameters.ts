@@ -41,7 +41,7 @@ const Field = z.discriminatedUnion('type', [
 ]);
 export type Field = z.infer<typeof Field>;
 
-const Fields = z.record(FieldName, Field).refine((f) => Object.keys(f).length <= 20, 'at most 20 fields');
+export const Fields = z.record(FieldName, Field).refine((f) => Object.keys(f).length <= 20, 'at most 20 fields');
 export type Fields = z.infer<typeof Fields>;
 
 export const Parameters = z.strictObject({
