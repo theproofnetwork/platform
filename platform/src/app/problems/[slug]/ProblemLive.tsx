@@ -565,7 +565,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 </PhoneSheet>
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
-              {viewer.isAdmin && <BookAdmin market={picked ?? market} onDone={onFilled} />}
+              {viewer.isAdmin && market && (
+                <BookAdmin key={(picked ?? market).id} market={picked ?? market} onDone={onFilled} />
+              )}
               <div className="flex justify-end">
                 <Button asChild variant="quiet" size="text" className="font-sans text-[13px] max-sm:py-3">
                   <Link href={createHref} title="Open a new market on this problem, with a new due date">
@@ -643,7 +645,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <div className="mt-8">
             {tradingWidget}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
-            {viewer.isAdmin && <BookAdmin market={picked ?? market} onDone={onFilled} />}
+            {viewer.isAdmin && market && (
+              <BookAdmin key={(picked ?? market).id} market={picked ?? market} onDone={onFilled} />
+            )}
           </div>
         </>
       ) : (

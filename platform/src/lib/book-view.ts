@@ -130,21 +130,6 @@ export interface BookFadeSettingsJson {
 export const fetchBookFadeSettings = (signal?: AbortSignal) =>
   getJson<BookFadeSettingsJson>('/api/v1/admin/book-fade', signal);
 
-export const patchBookFadeSettings = (mode: FadeMode) =>
-  sendJson<BookFadeSettingsJson>('/api/v1/admin/book-fade', { mode });
-
-/** The part of `S.AdminSettings` the panel uses. */
-export interface MakerSettingsJson {
-  defaultMarketMaker: string;
-  allowed: { defaultMarketMaker: string[] };
-}
-
-export const fetchMakerSettings = (signal?: AbortSignal) =>
-  getJson<MakerSettingsJson>('/api/v1/admin/settings', signal);
-
-export const patchDefaultMaker = (defaultMarketMaker: string) =>
-  sendJson<MakerSettingsJson>('/api/v1/admin/settings', { defaultMarketMaker });
-
 /** A `PATCH`: the new state, or an error with the API's message. */
 async function sendJson<T>(url: string, patch: unknown): Promise<T> {
   const res = await fetch(url, {

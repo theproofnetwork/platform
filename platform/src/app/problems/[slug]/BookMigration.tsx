@@ -15,9 +15,9 @@ import {
 import { money, shares } from '@/lib/format';
 
 /**
- * An admin moves running LMSR markets to the order book (issue #219, `server/book-migration.ts`): this market, from the
- * "Market maker" panel, or many at once from a list of every open LMSR market. Both read what a move would do from
- * `GET /admin/markets/migrate-to-book` and ask before `POST`ing it, with a warning and an "I understand" box. Money does
+ * An admin moves a running LMSR market to the order book (issue #219, `server/book-migration.ts`), from the
+ * "Market maker" panel. It reads what the move would do from `GET /admin/markets/migrate-to-book` and asks before
+ * `POST`ing it, with a warning and an "I understand" box. Money does
  * not move: the dialog says so, and what changes (limit orders, the fade, one level boundary snapped to the price).
  */
 
@@ -91,13 +91,13 @@ const SKIPPED: Record<string, string> = {
 };
 const why = (code: string | null, message: string | null) => (code && SKIPPED[code]) ?? message ?? 'not moved';
 
-/** What changes and what does not: the same lines for one market and for many. */
+/** What changes and what does not. */
 function Warning() {
   return (
     <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
       <li>Positions and balances do not change.</li>
       <li>Limit orders become possible.</li>
-      <li>The market maker may pull its quotes when the price moves fast (setting: fade).</li>
+      <li>The market maker may pull its quotes where traders’ orders give the depth (the fade).</li>
       <li>It cannot be moved back to the LMSR.</li>
     </ul>
   );
@@ -218,176 +218,6 @@ export function MigrateMarket({ marketId, onDone }: { marketId: string; onDone?:
             {busy ? 'Moving…' : 'Move to order book'}
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Every open LMSR market, to move many at once. `onDone` reads the page's market again after a move. */
-export function MigrateMarkets({ onDone }: { onDone?: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<CandidateJson[] | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [stage, setStage] = useState<'pick' | 'confirm' | 'done'>('pick');
-  const [sure, setSure] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [results, setResults] = useState<ResultJson[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const abort = new AbortController();
-    fetchCandidates(undefined, abort.signal)
-      .then(setItems)
-      .catch((e: Error) => !abort.signal.aborted && setError(e.message));
-    return () => abort.abort();
-  }, [open]);
-
-  const openWith = (next: boolean) => {
-    if (next) {
-      setItems(null);
-      setPicked(new Set());
-      setStage('pick');
-      setSure(false);
-      setResults(null);
-      setError(null);
-    }
-    setOpen(next);
-  };
-
-  const eligible = (items ?? []).filter((i) => i.eligible);
-  const all = eligible.length > 0 && eligible.every((i) => picked.has(i.marketId));
-  const toggle = (id: string, on: boolean) =>
-    setPicked((s) => {
-      const next = new Set(s);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  const chosen = eligible.filter((i) => picked.has(i.marketId));
-  const largestSnap = chosen.reduce((m, i) => Math.max(m, i.plan?.snap ?? 0), 0);
-  const titleOf = new Map((items ?? []).map((i) => [i.marketId, i.problemTitle]));
-
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setResults(await migrate(chosen.map((i) => i.marketId)));
-      setStage('done');
-      onDone?.();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={openWith}>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="md" className="mt-2 w-full max-sm:min-h-11">
-          Move LMSR markets to order book…
-        </Button>
-      </DialogTrigger>
-      <DialogContent closedby="closerequest" className="w-[min(560px,calc(100vw-32px))] p-5">
-        <DialogTitle className="font-serif text-lg font-normal text-ink">Move markets to the order book</DialogTitle>
-        {stage === 'pick' && (
-          <>
-            {!items && !error && <p className="mt-3 text-muted">Reading the markets…</p>}
-            {items && items.length === 0 && <p className="mt-3 text-muted">No open LMSR market.</p>}
-            {items && items.length > 0 && (
-              <>
-                <Checkbox
-                  className="mt-3 font-medium"
-                  checked={all}
-                  disabled={eligible.length === 0}
-                  onCheckedChange={(on) => setPicked(new Set(on ? eligible.map((i) => i.marketId) : []))}
-                >
-                  Select all ({eligible.length})
-                </Checkbox>
-                <ul className="mt-2 max-h-[50dvh] divide-y divide-rule overflow-y-auto border-y border-rule">
-                  {items.map((i) => (
-                    <li key={i.marketId} className="py-2">
-                      <Checkbox
-                        checked={picked.has(i.marketId)}
-                        disabled={!i.eligible}
-                        onCheckedChange={(on) => toggle(i.marketId, on)}
-                        className="items-start [&>button]:mt-0.5"
-                      >
-                        <span className="min-w-0">
-                          <span className="block break-words">{i.problemTitle}</span>
-                          <span className="block text-xs text-muted">
-                            Due {i.dueAt.slice(0, 10)} · {i.plan ? pct(i.plan.price) : '–'} · b {liquidity(i.b)} ·
-                            collateral {money(i.collateralMicro)}
-                            {!i.eligible && ` · cannot move: ${why(i.code, i.reason)}`}
-                          </span>
-                        </span>
-                      </Checkbox>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="ghost" size="md" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button size="md" disabled={chosen.length === 0} onClick={() => setStage('confirm')}>
-                Migrate selected to order book ({chosen.length})
-              </Button>
-            </div>
-          </>
-        )}
-        {stage === 'confirm' && (
-          <>
-            <div className="mt-3">
-              <KeyValue label="Markets">{chosen.length}</KeyValue>
-              <KeyValue label="Largest snap">{points(largestSnap)}</KeyValue>
-            </div>
-            <Fine>Each market’s nearest level boundary snaps to its price; prices do not move.</Fine>
-            <Warning />
-            <Understand checked={sure} onChange={setSure} />
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="ghost" size="md" onClick={() => setStage('pick')} disabled={busy}>
-                Back
-              </Button>
-              <Button size="md" className="bg-down" disabled={!sure || busy} onClick={() => void run()}>
-                {busy ? 'Moving…' : `Move ${chosen.length} to order book`}
-              </Button>
-            </div>
-          </>
-        )}
-        {stage === 'done' && results && (
-          <>
-            <p className="mt-3">
-              {results.filter((r) => r.status === 'migrated').length} of {results.length} moved.
-            </p>
-            <ul className="mt-2 max-h-[50dvh] divide-y divide-rule overflow-y-auto border-y border-rule text-sm">
-              {results.map((r) => (
-                <li key={r.marketId} className="flex justify-between gap-3 py-1.5">
-                  <span className="min-w-0 break-words">{titleOf.get(r.marketId) ?? r.marketId}</span>
-                  <span className={r.status === 'migrated' ? 'shrink-0' : 'shrink-0 text-down'}>
-                    {r.status === 'migrated'
-                      ? 'moved'
-                      : r.status === 'skipped'
-                        ? `skipped: ${why(r.code, r.message)}`
-                        : `failed: ${r.message ?? 'error'}`}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-5 flex justify-end">
-              <Button size="md" onClick={() => setOpen(false)}>
-                Close
-              </Button>
-            </div>
-          </>
-        )}
-        {error && (
-          <Note ok={false} className="mt-3">
-            {error}
-          </Note>
-        )}
       </DialogContent>
     </Dialog>
   );
