@@ -378,7 +378,7 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion, activity or holders" className="gap-5">
+          <TabsList aria-label="Discussion, activity or holders" className="flex-wrap gap-x-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
@@ -514,7 +514,7 @@ export function Comments({
 
 /** A tab set as a section's heading: serif small caps, faint until chosen. */
 const HEADING_TAB =
-  'border-0 p-0 font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
+  'border-0 p-0 whitespace-nowrap font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
 
 /** What every comment in the tree needs from the discussion. */
 interface Tree {

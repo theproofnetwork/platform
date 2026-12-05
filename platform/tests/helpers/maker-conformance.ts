@@ -1,7 +1,8 @@
 import { expect } from 'vitest';
-import { clampPrice } from '@/lib/price-curve';
+import { clampPrice, UNPRICED } from '@/lib/price-curve';
 import type { MakerUi } from '@/lib/maker-ui';
-import type { MarketMaker } from '@/server/makers/types';
+import { EngineError } from '@/server/errors';
+import type { MakerQuote, MakerState, MarketMaker } from '@/server/makers/types';
 
 /**
  * What the engine, `money-check.ts` and the pages assume of every market maker, as checks to run on one (issue #408).
@@ -28,6 +29,20 @@ function states(): bigint[][] {
   ];
 }
 
+/**
+ * What the maker quotes, or `null` when it refuses the order: clause 5 of the contract lets a maker say `invalid_size`
+ * for an order it cannot take (the book ends at its last level and takes only so many levels for one order).
+ * Anything else it throws is a failure.
+ */
+function offered(impl: MarketMaker, state: MakerState, index: number, size: bigint): MakerQuote | null {
+  try {
+    return impl.quote(state, index, size);
+  } catch (err) {
+    if (err instanceof EngineError && err.code === 'invalid_size') return null;
+    throw err;
+  }
+}
+
 /** `a` and `b` agree to within `tolerance`, with a message that says what was compared. */
 function near(a: number, b: number, tolerance: number, what: string) {
   expect(Math.abs(a - b), `${what}: ${a} vs ${b}`).toBeLessThanOrEqual(tolerance);
@@ -45,6 +60,9 @@ export function checkMakerContract(impl: MarketMaker): void {
 
     // Opening: the creator pays exactly the collateral, and it covers the pool of the untraded market and the worst loss.
     const open = impl.stateOf(b, [0n, 0n]);
+    for (const index of [0, 1]) {
+      expect(offered(impl, open, index, 1_500n), `${label}: the untraded market takes a small order`).not.toBeNull();
+    }
     expect(impl.poolMicro(open), `${label}: the opening pool is within the collateral`).toBeLessThanOrEqual(collateral);
     expect(impl.maxLossMicro(b), `${label}: the most it can lose is within the collateral`).toBeLessThanOrEqual(
       collateral,
@@ -90,7 +108,9 @@ export function checkMakerContract(impl: MarketMaker): void {
 
         for (const size of [1_500n, 3n * UNIT, 40n * UNIT]) {
           // A buy costs more than nothing and raises the price of what was bought; the quote's prices are the state's.
-          const buy = impl.quote(state, index, size);
+          const buy = offered(impl, state, index, size);
+          // A maker may refuse an order it cannot take (clause 5): there is nothing more to check of this one.
+          if (!buy) continue;
           expect(buy.costMicro > 0n, `${where}: buying ${size} of ${index} costs something`).toBe(true);
           expect(buy.priceAfter, `${where}: a buy raises its price`).toBeGreaterThanOrEqual(buy.priceBefore);
           const after = impl.apply(state, index, size);
@@ -108,10 +128,14 @@ export function checkMakerContract(impl: MarketMaker): void {
 
           // The value is a function of the state, not of the path: two orders cost what one of the sum does, to the
           // rounding of each. This is what lets the pool be the value (`money-check.ts`).
-          const second = impl.quote(after, index, size);
-          const both = impl.quote(state, index, 2n * size);
-          const gap = buy.costMicro + second.costMicro - both.costMicro;
-          expect(gap >= -1n && gap <= 2n, `${where}: ${size} twice is ${size * 2n} once, to the roundings`).toBe(true);
+          const second = offered(impl, after, index, size);
+          const both = offered(impl, state, index, 2n * size);
+          if (second && both) {
+            const gap = buy.costMicro + second.costMicro - both.costMicro;
+            expect(gap >= -1n && gap <= 2n, `${where}: ${size} twice is ${size * 2n} once, to the roundings`).toBe(
+              true,
+            );
+          }
 
           // The pool grows by the cost, to the rounding: `pool = value`, whatever order it was reached by.
           const poolGrew = Number(impl.poolMicro(after) - impl.poolMicro(state));
@@ -143,40 +167,44 @@ export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): voi
     const state = impl.stateOf(b, shares);
     const p = impl.yesPrice(state);
     const where = `${impl.type}, shares ${shares}`;
+    // A maker whose page has no closed forms (`UNPRICED`) says nothing of its curve: no trade is staged.
+    const priced = curve !== UNPRICED;
 
-    // The price after some shares is what the server's state after them says.
-    for (const yes of [3_000_000, -2_000_000, 40_000_000]) {
-      const mine = curve.priceAfterShares(p, yes);
-      const theirs = impl.yesPrice(impl.apply(state, 0, BigInt(yes)));
-      expect(mine, `${where}: price after ${yes} YES`).not.toBeNull();
-      near(mine!, theirs, 1e-9, `${where}: price after ${yes} YES shares`);
-    }
+    if (priced) {
+      // The price after some shares is what the server's state after them says.
+      for (const yes of [3_000_000, -2_000_000, 40_000_000]) {
+        const mine = curve.priceAfterShares(p, yes);
+        const theirs = impl.yesPrice(impl.apply(state, 0, BigInt(yes)));
+        expect(mine, `${where}: price after ${yes} YES`).not.toBeNull();
+        near(mine!, theirs, 1e-9, `${where}: price after ${yes} YES shares`);
+      }
 
-    // A bet to a target price costs what the server would charge for those shares, and lands on that price.
-    for (const target of [0.1, 0.35, 0.65, 0.9]) {
-      const bet = curve.betToPrice(p, target);
-      if (!bet) continue;
-      const index = bet.side === 'yes' ? 0 : 1;
-      const whole = BigInt(Math.floor(bet.shares));
-      const quote = impl.quote(state, index, whole);
-      near(Number(quote.costMicro), bet.cost, 3, `${where}: cost of the bet from ${p} to ${target}`);
-      const reached = impl.yesPrice(impl.apply(state, index, whole));
-      near(reached, clampPrice(target), 1e-6, `${where}: the bet reaches ${target}`);
-      // The shares the curve says move one price to the other are the ones the bet buys.
-      const between = curve.sharesBetween(p, clampPrice(target), bet.side);
-      expect(between, where).not.toBeNull();
-      near(between!, bet.shares, 1e-6 * Math.max(1, bet.shares), `${where}: shares between ${p} and ${target}`);
-    }
+      // A bet to a target price costs what the server would charge for those shares, and lands on that price.
+      for (const target of [0.1, 0.35, 0.65, 0.9]) {
+        const bet = curve.betToPrice(p, target);
+        if (!bet) continue;
+        const index = bet.side === 'yes' ? 0 : 1;
+        const whole = BigInt(Math.floor(bet.shares));
+        const quote = impl.quote(state, index, whole);
+        near(Number(quote.costMicro), bet.cost, 3, `${where}: cost of the bet from ${p} to ${target}`);
+        const reached = impl.yesPrice(impl.apply(state, index, whole));
+        near(reached, clampPrice(target), 1e-6, `${where}: the bet reaches ${target}`);
+        // The shares the curve says move one price to the other are the ones the bet buys.
+        const between = curve.sharesBetween(p, clampPrice(target), bet.side);
+        expect(between, where).not.toBeNull();
+        near(between!, bet.shares, 1e-6 * Math.max(1, bet.shares), `${where}: shares between ${p} and ${target}`);
+      }
 
-    // Spending an amount buys the shares the curve says: the price it leaves is the server's after that many.
-    for (const spend of [1_000_000, 25_000_000, 300_000_000, -2_000_000, -20_000_000]) {
-      const q = curve.priceAfterSpend(p, 'yes', spend);
-      expect(q, `${where}: spending ${spend}`).not.toBeNull();
-      const shares = curve.sharesBetween(p, q!, 'yes')!;
-      const whole = BigInt(Math.floor(shares));
-      const quote = impl.quote(state, 0, whole);
-      near(Number(quote.costMicro), spend, 3, `${where}: ${whole} shares cost the spend`);
-      near(impl.yesPrice(impl.apply(state, 0, whole)), q!, 1e-6, `${where}: the price after spending ${spend}`);
+      // Spending an amount buys the shares the curve says: the price it leaves is the server's after that many.
+      for (const spend of [1_000_000, 25_000_000, 300_000_000, -2_000_000, -20_000_000]) {
+        const q = curve.priceAfterSpend(p, 'yes', spend);
+        expect(q, `${where}: spending ${spend}`).not.toBeNull();
+        const shares = curve.sharesBetween(p, q!, 'yes')!;
+        const whole = BigInt(Math.floor(shares));
+        const quote = impl.quote(state, 0, whole);
+        near(Number(quote.costMicro), spend, 3, `${where}: ${whole} shares cost the spend`);
+        near(impl.yesPrice(impl.apply(state, 0, whole)), q!, 1e-6, `${where}: the price after spending ${spend}`);
+      }
     }
 
     // The trade box's estimate of the shares a stake buys is never more than what the stake pays for at the server.

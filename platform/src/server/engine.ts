@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
@@ -16,17 +16,42 @@ import {
 import { creatorPayout, tradeFeeMicro } from '@/lib/fee';
 import { MAX_MARKET_COLLATERAL_MICRO } from '@/lib/market-depth';
 import { unitsToMicro } from '@/lib/money';
-import { redeemedBy, redeemPays, type Held, type Side } from '@/lib/redeem';
-import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
+import { redeemedBy, redeemPays } from '@/lib/redeem';
 import { EngineError } from './errors';
 import * as events from './events';
-import { getMaker, type MakerState, type MarketMaker } from './makers';
+import { runFade } from './book-fade';
+import { bookQuote, bookTrade } from './limit-orders';
+import { getMaker } from './makers';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
 import { problemForChallenge } from './problems';
+import { cancelAllOpen, escrowByAccount, ownersOfOpen } from './resting-orders';
+import { marketColumns, orderColumns, referenceAfter, tradeYes } from './reference';
 import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
 import { requireCurrent } from './verifier-deprecation';
+import {
+  OUTCOMES,
+  heldOf,
+  lockMarket,
+  outcomeIndex,
+  readBoard,
+  requireBalance,
+  requireHeld,
+  requireTradable,
+  requireTradingAccount,
+  requireUndecided,
+  sideOf,
+  type Board,
+  type Fill,
+  type OrderVia,
+  type Verdict,
+  type Quote,
+} from './engine-core';
+
+// What the engine's callers have always imported from here; the definitions are in `engine-core.ts` (issue #219).
+export { OUTCOMES };
+export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
 
 /**
  * The engine. **The only module that writes market state** (`markets`,
@@ -79,123 +104,8 @@ import { requireCurrent } from './verifier-deprecation';
  * (`lockCounted`, issue #205), so settlement waits for it, and they for settlement.
  */
 
-export const OUTCOMES = ['yes', 'no'] as const;
-export type Verdict = (typeof OUTCOMES)[number];
-
-export interface Quote {
-  marketId: string;
-  outcomeId: string;
-  outcomeLabel: string;
-  /** Signed: negative is a sell. */
-  sharesMicro: bigint;
-  /** Priced for the whole size, slippage included; not `shares × price`. Positive is paid, negative received. */
-  costMicro: bigint;
-  /**
-   * The fee on the cash of the trade (issue #408), at the setting now: paid on top of `costMicro` for a buy, taken out
-   * of the proceeds for a sell. 0 while the fee is 0. Never part of the market maker's cost or price.
-   */
-  feeMicro: bigint;
-  priceBefore: number;
-  priceAfter: number;
-  /**
-   * The YES and NO pairs the order closes (issue #218), in micro-shares of each outcome: all the pairs the account
-   * holds once it is filled. A quote knows them only for a given account.
-   */
-  redeemedPairsMicro: bigint;
-  /** What the pairs pay: exactly 1 credit each, with no fee. Paid in the order's transaction, on top of its cost. */
-  redeemPayoutMicro: bigint;
-}
-
 /** A trade as priced by the market maker alone, before the fee and what the account holds are known. */
 type Priced = Omit<Quote, 'feeMicro' | 'redeemedPairsMicro' | 'redeemPayoutMicro'>;
-
-export interface Fill extends Quote {
-  orderId: string;
-  accountId: string;
-  balanceAfterMicro: bigint;
-  positionAfterMicro: bigint;
-  createdAt: Date;
-  /** True when an `idempotencyKey` replay returned the original fill. */
-  replayed: boolean;
-}
-
-export type OrderVia = 'web' | 'api' | null;
-
-// ---------------------------------------------------------------------------
-// the share vector
-// ---------------------------------------------------------------------------
-
-interface Board {
-  /** Outcome rows in `ordinal` order. */
-  rows: schema.Outcome[];
-  /** The market's maker (`markets.maker`) and what it prices from now. */
-  maker: MarketMaker;
-  state: MakerState;
-}
-
-async function readBoard(ex: Executor, market: schema.Market): Promise<Board> {
-  const rows = await ex.select().from(outcomes).where(eq(outcomes.marketId, market.id)).orderBy(asc(outcomes.ordinal));
-  if (rows.length !== OUTCOMES.length) {
-    throw new EngineError('invalid_market', `market ${market.id} has ${rows.length} outcomes`);
-  }
-  // The cost function is indexed by ordinal: a gap would reprice the wrong outcome.
-  rows.forEach((row, i) => {
-    if (row.ordinal !== i) throw new EngineError('invalid_market', `market ${market.id} has a gap in its ordinals`);
-  });
-  const maker = getMaker(market.maker);
-  return {
-    rows,
-    maker,
-    state: maker.stateOf(
-      market.b,
-      rows.map((r) => r.sharesMicro),
-    ),
-  };
-}
-
-async function lockMarket(tx: Executor, marketId: string): Promise<schema.Market> {
-  const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for('update');
-  if (!market) throw new EngineError('not_found', `no market ${marketId}`);
-  return market;
-}
-
-/**
- * Check the trader or creator under the account lock. A ban takes the same lock (issue #80), so a request
- * already past the API check can't slip in after a ban commits. Admins are also refused (#335).
- */
-function requireTradingAccount(account: schema.Account | undefined, accountId: string): schema.Account {
-  if (!account) throw new EngineError('not_found', `no account ${accountId}`);
-  if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
-  if (tradingBarred(account)) throw new EngineError('admin_cannot_trade', TRADING_BARRED_MESSAGE);
-  return account;
-}
-
-/**
- * The account can pay `costMicro`, with what the same order redeems (issue #218) paying it back: buying the side
- * opposite to one's holding is the sale of that holding, which needs no cash.
- */
-function requireBalance(account: schema.Account, costMicro: bigint, redeemMicro = 0n, feeMicro = 0n): void {
-  if (account.balanceMicro + redeemMicro < costMicro) {
-    throw new EngineError('insufficient_balance', 'not enough money', {
-      // What it needs: the cost with the fee on it, when there is one (issue #408).
-      costMicro: costMicro.toString(),
-      balanceMicro: account.balanceMicro.toString(),
-      ...(redeemMicro > 0n ? { redeemMicro: redeemMicro.toString() } : {}),
-      ...(feeMicro > 0n ? { feeMicro: feeMicro.toString() } : {}),
-    });
-  }
-}
-
-/** What an account holds of the market's YES and NO, from its position rows: nothing for a row it never had. */
-function heldOf(board: Board, rows: { outcomeId: string; sharesMicro: bigint }[]): Held {
-  const of = (ordinal: number) => rows.find((r) => r.outcomeId === board.rows[ordinal].id)?.sharesMicro ?? 0n;
-  return { yes: of(0), no: of(1) };
-}
-
-/** Which side an outcome row is: the engine's two outcomes are YES then NO, in ordinal order (`readBoard`). */
-function sideOf(board: Board, index: number): Side {
-  return board.rows[index].label as Side;
-}
 
 // ---------------------------------------------------------------------------
 // creating a market
@@ -321,7 +231,8 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
   // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
-  const { b } = getMaker(makerType).open(collateralMicro);
+  // What the maker freezes besides `b` (the book's levels, as integers, #219) is stored with the market.
+  const { b, params } = getMaker(makerType).open(collateralMicro);
   // The creator's share of the fees is what the setting is now, and stays so for this market (issue #408).
   const creatorFeeShareBps = await getCreatorFeeShareBps(database);
 
@@ -349,6 +260,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
         verifierId: challenge.verifierId,
         slug,
         b,
+        makerParams: params ?? null,
         collateralMicro,
         makerType,
         creatorFeeShareBps,
@@ -397,6 +309,7 @@ async function insertMarket(
     verifierId: string;
     slug: string;
     b: number;
+    makerParams: string | null;
     collateralMicro: bigint;
     makerType: string;
     creatorFeeShareBps: number;
@@ -434,13 +347,14 @@ async function insertMarket(
         verifierId: input.verifierId,
         dueAt: input.dueAt,
         b: input.b,
+        makerParams: input.makerParams,
         collateralMicro: input.collateralMicro,
         collateralSponsorId: sponsor?.id,
         makerAccountId: maker.id,
         maker: marketMaker.type,
         creatorFeeShareBps: input.creatorFeeShareBps,
         createdBy: creator.id,
-        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n])),
+        headline: marketMaker.yesPrice(marketMaker.stateOf(input.b, [0n, 0n], input.makerParams)),
       })
       .returning();
 
@@ -500,12 +414,6 @@ function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: 
   };
 }
 
-function outcomeIndex(board: Board, outcomeId: string, marketId: string): number {
-  const index = board.rows.findIndex((r) => r.id === outcomeId);
-  if (index < 0) throw new EngineError('not_found', `outcome ${outcomeId} is not on market ${marketId}`);
-  return index;
-}
-
 /**
  * Price a hypothetical trade. **Never writes.** Advisory: `trade()` re-prices
  * under the lock and checks the caller's `maxCostMicro`.
@@ -523,6 +431,8 @@ export async function quote(
   requireTradable(market, new Date());
   await requireUndecided(database, market);
   const board = await readBoard(database, market);
+  // A market with a book: the walk through its resting orders and its levels (`limit-orders.ts`).
+  if (board.maker.levels) return bookQuote(database, market, board, accountId, outcomeId, sharesMicro);
   const index = outcomeIndex(board, outcomeId, marketId);
   const priced = priceTrade(board, index, sharesMicro, marketId);
   // The fee at the setting now: the same rule and the same number the order below charges (issue #408).
@@ -546,58 +456,21 @@ export async function quote(
     requireHeld(held[side], sharesMicro);
     pairsMicro = redeemedBy(held, side, sharesMicro);
   }
-  return { ...priced, feeMicro, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
-}
-
-/** No naked shorts: an unbacked short takes proceeds now and owes later. */
-function requireHeld(heldMicro: bigint, sharesMicro: bigint): void {
-  if (sharesMicro < 0n && heldMicro + sharesMicro < 0n) {
-    throw new EngineError('insufficient_shares', 'cannot sell more shares than are held', {
-      heldMicro: heldMicro.toString(),
-      sellingMicro: (-sharesMicro).toString(),
-    });
-  }
+  // For a maker that ends (the book): the largest order of this kind it still takes, so that a page can say it (#219).
+  const end = board.maker.limit?.(board.state, index, sharesMicro > 0n ? 'buy' : 'sell');
+  return {
+    ...priced,
+    feeMicro,
+    redeemedPairsMicro: pairsMicro,
+    redeemPayoutMicro: redeemPays(pairsMicro),
+    maxSharesMicro: end ? end.sharesMicro : null,
+  };
 }
 
 /** A key names one order: another order with it is a mistake, not a retry. */
 function sameOrder(fill: Fill, marketId: string, outcomeId: string, sharesMicro: bigint): Fill {
   if (fill.marketId === marketId && fill.outcomeId === outcomeId && fill.sharesMicro === sharesMicro) return fill;
   throw new EngineError('idempotency_conflict', 'this key was used for another order');
-}
-
-/** Trading stops at the due date, and while an admin has paused it; the market resolves once its submissions are verified. */
-function requireTradable(market: typeof markets.$inferSelect, now: Date): void {
-  if (market.status !== 'open') throw new EngineError('market_not_open', `market ${market.id} is ${market.status}`);
-  if (market.pausedAt) {
-    throw new EngineError('market_paused', `market ${market.id} is paused by an admin: ${market.pauseReason}`, {
-      reason: market.pauseReason,
-    });
-  }
-  if (now.getTime() >= market.dueAt.getTime()) {
-    throw new EngineError('market_closed', `market ${market.id} closed for trading at its due date`);
-  }
-}
-
-/**
- * Trading also stops once a submission that counts for the market has passed,
- * before the market is resolved YES (`verification/outcome.ts`): a pass is
- * public from then on (issue #144), and nobody may buy on it. Read in the
- * order's transaction, after its market lock.
- */
-async function requireUndecided(database: Executor, market: typeof markets.$inferSelect): Promise<void> {
-  const [passed] = await database
-    .select({ id: submissions.id })
-    .from(submissions)
-    .where(
-      and(
-        eq(submissions.challengeId, market.challengeId),
-        eq(submissions.verifierId, market.verifierId),
-        eq(submissions.status, 'passed'),
-        lte(submissions.createdAt, market.dueAt),
-      ),
-    )
-    .limit(1);
-  if (passed) throw new EngineError('market_not_open', `a submission for market ${market.id} has passed`);
 }
 
 /**
@@ -661,14 +534,34 @@ async function runTrade(
     requireTradable(market, new Date());
     await requireUndecided(tx, market);
 
+    const board = await readBoard(tx, market);
+    const index = outcomeIndex(board, outcomeId, marketId);
+    if (board.maker.levels) {
+      // A market with a book: the order meets its resting orders first, then the maker's levels (`limit-orders.ts`),
+      // and locks the accounts it meets, with its own and the maker's, in id order.
+      const { fill } = await bookTrade(tx, {
+        accountId,
+        market,
+        board,
+        order: {
+          outcome: sideOf(board, index),
+          action: sharesMicro > 0n ? 'buy' : 'sell',
+          sizeMicro: sharesMicro > 0n ? sharesMicro : -sharesMicro,
+          limitTicks: null,
+        },
+        rest: null,
+        maxCostMicro,
+        idempotencyKey,
+        via,
+      });
+      return fill!;
+    }
     // The trader and the maker, in id order, as every write that moves money between accounts takes them.
     const locked = await lockAccounts(tx, [accountId, market.makerAccountId]);
     const account = requireTradingAccount(
       locked.find((a) => a.id === accountId),
       accountId,
     );
-    const board = await readBoard(tx, market);
-    const index = outcomeIndex(board, outcomeId, marketId);
     const priced = priceTrade(board, index, sharesMicro, marketId);
     // The fee is on the cash leg and never in the maker's price (issue #408): read under the lock, as the cost is, so
     // that the order pays the fee its quote said unless the setting changed in between.
@@ -705,6 +598,11 @@ async function runTrade(
       .set({ sharesMicro: sql`${outcomes.sharesMicro} + ${sharesMicro}` })
       .where(eq(outcomes.id, outcomeId));
 
+    // The price the pages read after this fill (issue #219, `reference.ts`): the maker's, until real orders rest in the
+    // market. It goes in the fill's own row and on the market, in the statements the fill already makes.
+    const afterState = board.maker.apply(board.state, index, sharesMicro);
+    const reference = await referenceAfter(tx, market, afterState, tradeYes(index, priced.costMicro, sharesMicro));
+
     const [order] = await tx
       .insert(orders)
       .values({
@@ -717,12 +615,16 @@ async function runTrade(
         redeemedMicro: pairsMicro,
         priceBefore: priced.priceBefore,
         priceAfter: priced.priceAfter,
+        ...orderColumns(reference),
         idempotencyKey,
         via,
       })
       .returning();
 
-    const afterState = board.maker.apply(board.state, index, sharesMicro);
+    // The reversible fade of the book (issue #219, 7.1): the rule is run on what the real book holds now, under this
+    // transaction's lock, and the market's maker state is stored with this order's own update if it changed. A layered
+    // book also keeps each layer's position there, which this order moved. The fade moves no money (`book-fade.ts`).
+    const nextParams = (await runFade(tx, market, afterState, market.orderCount + 1)) ?? afterState.params ?? null;
     const tradedMicro = priced.costMicro < 0n ? -priced.costMicro : priced.costMicro;
     await tx
       .update(markets)
@@ -731,7 +633,8 @@ async function runTrade(
         feePotMicro: sql`${markets.feePotMicro} + ${feeMicro}`,
         orderCount: sql`${markets.orderCount} + 1`,
         lastTradeAt: order.createdAt,
-        headline: board.maker.yesPrice(afterState),
+        ...marketColumns(reference),
+        ...(nextParams !== (market.makerParams ?? null) ? { makerParams: nextParams } : {}),
       })
       .where(eq(markets.id, marketId));
     await participate(market.problemId, accountId, takenPartAt.order(order.id), tx);
@@ -895,10 +798,14 @@ export async function resolveIf(
     const funderId = market.collateralSponsorId ?? market.createdBy;
     await lockAccounts(tx, [
       ...winners,
+      ...(await ownersOfOpen(tx, marketId)),
       market.makerAccountId,
       funderId,
       ...(market.feePotMicro > 0n && treasury ? [treasury.id] : []),
     ]);
+    // Every open limit order ends first (issue #219): the cash held for the buys goes back to its owners, so that the
+    // maker holds the pool and the fee pot and nothing of anyone else's when it pays the winners.
+    await cancelAllOpen(tx, market, 'resolved');
     for (const position of held) {
       if (position.outcomeId === winner.id && position.sharesMicro > 0n) {
         await credit(tx, position.accountId, position.sharesMicro, 'settlement', { marketId });
@@ -1144,7 +1051,11 @@ async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Pro
   const funderId = market.collateralSponsorId ?? market.createdBy;
   stakes.set(funderId, (stakes.get(funderId) ?? 0n) + market.collateralMicro);
 
-  const ids = [...new Set([market.makerAccountId, ...stakes.keys()])];
+  // The cash held for open limit orders goes back to their owners before anything else (issue #219): counted with the
+  // owner's balance (for what a void takes back) and not with the maker's, and the owners are locked with the rest.
+  const escrow = await escrowByAccount(ex, market.id);
+  const escrowTotal = [...escrow.values()].reduce((sum, v) => sum + v, 0n);
+  const ids = [...new Set([market.makerAccountId, ...stakes.keys(), ...escrow.keys()])];
   if (lock) ids.push((await treasuryAccount(ex)).id);
   const query = ex.select().from(accounts).where(inArray(accounts.id, ids)).orderBy(asc(accounts.id));
   const rows = lock ? await query.for('update') : await query;
@@ -1162,14 +1073,16 @@ async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Pro
       else refunds.push({ accountId, handle: account.handle, refundMicro: stake });
     } else if (stake < 0n) {
       const owedMicro = -stake;
-      const collectedMicro = account.balanceMicro < owedMicro ? max0(account.balanceMicro) : owedMicro;
+      const balanceMicro = account.balanceMicro + (escrow.get(accountId) ?? 0n);
+      const collectedMicro = balanceMicro < owedMicro ? max0(balanceMicro) : owedMicro;
       clawbacks.push({ accountId, handle: account.handle, owedMicro, collectedMicro });
     }
   }
   const paidOut = refunds.reduce((sum, r) => sum + r.refundMicro, creatorMicro);
   const collected = clawbacks.reduce((sum, c) => sum + c.collectedMicro, 0n);
-  const shortfallMicro = max0(paidOut - maker.balanceMicro - collected);
-  return { refunds, clawbacks, creatorMicro, shortfallMicro, makerMicro: maker.balanceMicro };
+  const makerMicro = maker.balanceMicro - escrowTotal;
+  const shortfallMicro = max0(paidOut - makerMicro - collected);
+  return { refunds, clawbacks, creatorMicro, shortfallMicro, makerMicro };
 }
 
 function max0(x: bigint): bigint {
@@ -1250,6 +1163,8 @@ export async function voidMarket(
           { shortfallMicro: plan.shortfallMicro.toString(), maxShortfallMicro: maxShortfallMicro.toString() },
         );
       }
+      // Every open limit order ends first, its escrow back with its owner (`planVoid` counted it there).
+      await cancelAllOpen(tx, market, 'voided');
       const maker = market.makerAccountId;
       const move = async (from: string, to: string, amount: bigint) => {
         if (amount === 0n) return;

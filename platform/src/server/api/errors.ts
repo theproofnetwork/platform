@@ -32,6 +32,13 @@ export const API_ERROR_CODES = [
   'slippage_exceeded',
   'invalid_market',
   'admin_cannot_trade',
+  // limit orders (issue #219)
+  'limit_orders_unsupported',
+  'self_cross',
+  'order_not_open',
+  'too_many_fills',
+  'would_cross',
+  'fok_unfilled',
   // from the HTTP layer
   'validation_error',
   'unauthorized',
@@ -145,6 +152,12 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   invalid_market: 409,
   account_banned: 403,
   admin_cannot_trade: 403,
+  limit_orders_unsupported: 409,
+  self_cross: 409,
+  order_not_open: 409,
+  too_many_fills: 409,
+  would_cross: 409,
+  fok_unfilled: 409,
 };
 
 export function fromEngineError(err: EngineError): ApiError {

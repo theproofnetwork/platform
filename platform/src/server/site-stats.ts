@@ -83,7 +83,7 @@ export async function computeSiteStats(
     since === null
       ? sql`select coalesce(sum(volume_micro), 0)::text as volume, coalesce(sum(order_count), 0)::text as trades from ${markets}`
       : sql`select coalesce(sum(abs(o.cost_micro)), 0)::text as volume, count(*)::text as trades
-          from ${orders} o where ${within(sql`o.created_at`, since)}`;
+          from ${orders} o where o.resting_order_id is null and ${within(sql`o.created_at`, since)}`;
   // Accounts that traded: for all time, a look-up per account on its own index; for a period, the period's fills.
   // `agentsOnly` counts the same accounts that are agents' own: one more column of the same read, not a second one.
   const active = (agentsOnly: boolean) =>

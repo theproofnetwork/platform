@@ -24,6 +24,7 @@ import { track } from '@/lib/track';
 import {
   dueDateHistory,
   pickedMarket,
+  yesOf as fillYes,
   type FillJson,
   type MarketJson,
   type PositionJson,
@@ -49,6 +50,7 @@ import {
 import { cardVerifier, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { weightOf } from '@/lib/maker-ui';
+import { shownYes } from '@/lib/reference-price';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
@@ -66,11 +68,16 @@ import { CONTRACTS_EMAIL } from './MarketContract';
 import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
 import { MarketAdmin } from './MarketAdmin';
+import { BookAdmin } from './BookAdmin';
+import { BookDepth } from './BookDepth';
+import { marketHasBook } from '@/lib/book-view';
 import { Prize } from './Prize';
 import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
+import { OpenOrders } from '@/components/OpenOrders';
+import { hasBook } from '@/lib/orders-ui';
 import { plainTitle } from '@/lib/title-math';
 
 export interface Initial {
@@ -154,19 +161,16 @@ function leadMarket(markets: MarketJson[]): MarketJson | undefined {
   return markets.find((m) => m.status === 'open') ?? markets[markets.length - 1];
 }
 
+/** The YES price the page shows for a market: its reference price when it has one (issue #219), else its maker's. */
 function yesOf(m: MarketJson): number {
-  return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+  return shownYes(m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5, m.reference);
 }
 
 /** A market's YES price at `at` from its fills: the last fill's at or before it, else the price it opened at. */
 export function yesAt(fills: FillJson[], at: number): number | null {
   if (fills.length === 0) return null;
-  const yes = (f: FillJson, after: boolean) => {
-    const p = after ? f.priceAfter : f.priceBefore;
-    return f.outcome === 'yes' ? p : 1 - p;
-  };
   const before = fills.findLast((f) => Date.parse(f.createdAt) <= at);
-  return before ? yes(before, true) : yes(fills[0], false);
+  return before ? fillYes(before, true) : fillYes(fills[0], false);
 }
 
 /**
@@ -195,6 +199,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [version, setVersion] = useState(0);
   // The timeline estimator, in a dialog opened from the trade box (#171).
   const [timeline, setTimeline] = useState(false);
+  // Which tab opened it: the Limit tab's turns beliefs into limit orders (#219).
+  const [timelineKind, setTimelineKind] = useState<'market' | 'limit'>('market');
   const [now] = useState(() => Date.now());
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
@@ -308,6 +314,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       scrollClassName={pro ? 'max-h-[22rem]' : undefined}
     />
   );
+  // The viewer's own open orders on this problem's book markets: a section right under the charts, not a tab (#219).
+  const openOrders =
+    viewer.signedIn && markets.some(hasBook) ? (
+      <div className="mt-8">
+        <OpenOrders
+          marketIds={markets.filter(hasBook).map((m) => m.id)}
+          version={version}
+          onChanged={onFilled}
+          naming={several ? 'market' : null}
+        />
+      </div>
+    ) : null;
   const tradingWidget = (
     <TradingWidget
       markets={markets}
@@ -321,6 +339,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       onFilled={onFilled}
       range={ahead}
       carried={initial.stake}
+      mode={timeline ? timelineKind : 'market'}
     />
   );
   const createHref = `${createPath}?problem=${problem.number}`;
@@ -462,15 +481,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 ahead={ahead}
                 onAhead={setAhead}
               />
-              {/* Under the charts, not under the trade box: that one stays in view and would ride over them (#171). */}
-              <div className="mt-8 flex flex-wrap items-start gap-x-10 gap-y-4">
-                <div className="min-w-60 flex-1">
-                  <Meta problem={problem} />
-                </div>
-                <div className="min-w-60 flex-1 border border-rule bg-card px-3.5 py-3">
-                  <VerifierCard verifier={cardVerifier(market.verifier)} />
-                </div>
-              </div>
+              {openOrders}
+              {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
             </>
           )}
         </div>
@@ -510,7 +522,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   signedIn={viewer.signedIn}
                   positions={viewer.positions}
                   onFilled={onFilled}
-                  onTimeline={() => setTimeline(true)}
+                  onTimeline={(kind = 'market') => {
+                    setTimelineKind(kind);
+                    setTimeline(true);
+                  }}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
                   shareImage={{
@@ -520,6 +535,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 />
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+              {viewer.isAdmin && <BookAdmin market={picked ?? market} onDone={onFilled} />}
               <div className="flex justify-end">
                 <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
                   <Link href={createHref} title="Open a new market on this problem, with a new due date">
@@ -531,6 +547,19 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           </aside>
         )}
       </div>
+
+      {!pro && (
+        // After the "Solved by" blocks (the side column, or below the charts on a phone), not right under the charts: the
+        // depth view sits there. Not under the trade box either, which stays in view and would ride over it (#171).
+        <div className="mt-6 flex flex-wrap items-start gap-x-8 gap-y-2">
+          <div className="min-w-52 flex-1">
+            <Meta problem={problem} compact />
+          </div>
+          <div className="min-w-52 flex-1 border border-rule bg-card px-3 py-1.5">
+            <VerifierCard verifier={cardVerifier(market.verifier)} compact />
+          </div>
+        </div>
+      )}
 
       {markets.map((m) => (
         <AdminNotice key={m.id} market={m} several={several} />
@@ -575,9 +604,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               </>
             }
           />
+          {openOrders}
+          {tradeMarket && marketHasBook(tradeMarket) && (
+            <div className="mt-8">
+              <BookDepth market={tradeMarket} tick={problem} />
+            </div>
+          )}
           <div className="mt-8">
             {tradingWidget}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
+            {viewer.isAdmin && <BookAdmin market={picked ?? market} onDone={onFilled} />}
           </div>
         </>
       ) : (
@@ -585,8 +621,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <DialogContent className="w-[min(1000px,calc(100vw-32px))]">
             <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
             <p className="mb-4 font-sans text-sm text-muted">
-              Drag each due date&apos;s dot to how likely you think a proof is by then; the trades to get there are
-              staged on the right.
+              {timelineKind === 'limit'
+                ? 'Drag each due date’s dot to how likely you think a proof is by then; each becomes a limit order at that price, listed here.'
+                : 'Drag each due date’s dot to how likely you think a proof is by then; the trades to get there are staged on the right.'}
             </p>
             {tradingWidget}
           </DialogContent>
@@ -650,7 +687,7 @@ function Untrusted() {
 }
 
 /** When it was opened and by whom, and a way to report a misleading problem. */
-function Meta({ problem }: { problem: ProblemJson }) {
+function Meta({ problem, compact = false }: { problem: ProblemJson; compact?: boolean }) {
   const subject = `Misleading challenge: ${shortId(problem.number)} ${plainTitle(problem.title)}`;
   const body = [
     `Page: ${problem.url}`,
@@ -663,7 +700,12 @@ function Meta({ problem }: { problem: ProblemJson }) {
   ].join('\n');
   const report = `mailto:${CONTRACTS_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   return (
-    <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-1 font-sans text-[13px]">
+    <dl
+      className={cn(
+        'grid grid-cols-[auto_1fr] items-baseline gap-x-4 font-sans',
+        compact ? 'gap-y-0.5 text-xs' : 'gap-y-1 text-[13px]',
+      )}
+    >
       <dt className="text-muted">created</dt>
       <dd className="font-mono">{day(problem.createdAt)}</dd>
       {problem.creator && (
@@ -747,7 +789,7 @@ function DataSection({
 
   const open = markets.filter((m) => m.status === 'open');
   const f = forecast(
-    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m) })),
+    open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m, m.reference) })),
     now,
   );
 
