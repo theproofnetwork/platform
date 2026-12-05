@@ -23,6 +23,7 @@ import {
   type SQL,
 } from 'drizzle-orm';
 import { getDb } from '@/db';
+import { submissionMethodsOf, type SubmissionMethodPresentation } from '@/lib/contract';
 import { parametersOf, valueOf, type Fields, type Values } from '@/lib/contract/parameters';
 import { verifierState } from './challenges';
 import {
@@ -230,7 +231,19 @@ export function presentVerifier(v: Verifier) {
 /** With whether it takes new markets. */
 export async function presentVerifierDetail(v: Verifier, database: Db = getDb()) {
   const { state, reason } = await verifierState(v, database);
-  return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v) };
+  const legacy = !v.manifest.submissionMethods;
+  const submissionMethods = Object.fromEntries(
+    Object.entries(submissionMethodsOf(v.manifest)).map(([id, method]) => {
+      const presentation: SubmissionMethodPresentation =
+        v.manifest.presentation?.submissionMethods?.[id] ??
+        (method.source === 'repository'
+          ? { label: 'A repository' }
+          : { label: 'An export you built', upload: { extensions: ['.zst'], mediaTypes: ['application/zstd'] } });
+      const docsUrl = presentation.docsPath ? `${v.repoUrl}/blob/${v.commit}/${presentation.docsPath}` : undefined;
+      return [id, { ...method, presentation, docsUrl, ...(legacy && { legacy: true }) }];
+    }),
+  );
+  return { ...presentVerifier(v), state, stateReason: reason, parameters: parametersOf(v), submissionMethods };
 }
 
 /**
@@ -1962,11 +1975,17 @@ export function presentSubmission(s: Submission, handle: string, v: Verifier, pr
     url: pageUrl(submissionPath(s.id)),
     challengeId: s.challengeId,
     verifierId: s.verifierId,
+    method: s.method ?? (s.exportBytes === null ? 'repository' : 'export'),
+    methodLabel: s.method ? v.manifest.presentation?.submissionMethods?.[s.method]?.label : undefined,
     submitter: handle,
     locator:
       s.repoUrl !== null && s.commit !== null
         ? { git: { repoUrl: s.repoUrl, commit: s.commit }, params: s.params }
-        : { export: { sha256: s.sha256, bytes: s.exportBytes ?? 0 }, source: s.exportSource },
+        : {
+            export: { sha256: s.sha256, bytes: s.exportBytes ?? 0 },
+            source: s.exportSource,
+            ...(s.method && { params: s.params }),
+          },
     snapshot: snapshotOf(s),
     sources: sourcesOf('submission', s),
     sourceUrl:
@@ -2097,7 +2116,11 @@ export async function findEvidence(submissionId: string, reader: SubmissionReade
     submissionId: e.submissionId,
     job: {
       challenge: { snapshot: snapshotOf(row.challenge), params: row.challenge.params },
-      submission: { snapshot: snapshotOf(row.submission), params: row.submission.params },
+      submission: {
+        snapshot: snapshotOf(row.submission),
+        params: row.submission.params,
+        method: row.submission.method ?? (row.submission.exportBytes === null ? 'repository' : 'export'),
+      },
       verifier: presentVerifier(row.verifier).locator,
     },
     verdict: e.verdict as Verdict,

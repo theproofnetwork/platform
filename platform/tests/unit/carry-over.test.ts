@@ -267,12 +267,21 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
     markets: [{ id: 'm1' } as MarketJson],
   };
 
+  const methods = {
+    repository: {
+      source: 'repository' as const,
+      entrypoint: 'verify',
+      fields: {},
+      presentation: { label: 'A repository' },
+    },
+  };
+
   it('the submission form, with the repository and commit', () => {
     const html = renderToStaticMarkup(
       createElement(SubmitForm, {
         problemId: 'p1',
         target,
-        fields: {},
+        methods,
         signedOut: false,
         kept: { repo: 'https://github.com/me/proof', commit: SHA },
       }),
@@ -283,9 +292,7 @@ describe('I92: the forms come back filled in, to send or not (#140)', () => {
   });
 
   it('signed out, the submission form can be filled in, and "Sign in to submit" comes back to the page', () => {
-    const html = renderToStaticMarkup(
-      createElement(SubmitForm, { problemId: 'p1', target, fields: {}, signedOut: true }),
-    );
+    const html = renderToStaticMarkup(createElement(SubmitForm, { problemId: 'p1', target, methods, signedOut: true }));
     expect(html).toContain('name="repository"');
     expect(nextOf(html, 'Sign in to submit')).toBe('/problems/100');
     expect(html).not.toContain('>Submit proof<');

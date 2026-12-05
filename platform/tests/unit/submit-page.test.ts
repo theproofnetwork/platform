@@ -83,7 +83,17 @@ const initial = (statements: SubmitInitial['statements']): SubmitInitial => ({
     url: '/problems/100',
     markets: [market],
   },
-  fields: {},
+  methods: {
+    v: {
+      repository: {
+        source: 'repository',
+        entrypoint: 'verify',
+        fields: {},
+        presentation: { label: 'A repository' },
+        legacy: true,
+      },
+    },
+  },
   challengeFields: {},
   statements,
   submissions: { items: [], nextCursor: null },
@@ -222,11 +232,56 @@ describe('the Submit page shows what a proof is for (#78: the challenge page’s
       createElement(SubmitForm, {
         problemId: 'p',
         target: formTarget(props.params),
-        fields: props.fields as never,
+        methods: {
+          repository: {
+            source: 'repository',
+            entrypoint: 'verify',
+            fields: props.fields as never,
+            presentation: { label: 'A repository' },
+            legacy: true,
+          },
+        },
         challengeFields: props.challengeFields as never,
         signedOut: false,
       }),
     );
+
+  it('shows named methods and the selected workflow’s instructions and fields', () => {
+    const html = renderToStaticMarkup(
+      createElement(SubmitForm, {
+        problemId: 'p',
+        target: formTarget({}),
+        signedOut: false,
+        methods: {
+          ordinary: {
+            source: 'repository',
+            entrypoint: 'check_ordinary',
+            fields: {},
+            presentation: { label: 'Ordinary repository' },
+          },
+          compiled: {
+            source: 'upload',
+            entrypoint: 'check_compiled',
+            fields: {
+              target: { type: 'string', label: 'Target name', format: 'text', maxLength: 80, optional: false },
+            },
+            presentation: {
+              label: 'Compiled proof',
+              instructions: 'Build the portable proof.',
+              upload: { extensions: ['.proof'] },
+            },
+          },
+        },
+        kept: { repo: '', commit: '', method: 'compiled' },
+      }),
+    );
+    expect(html).toContain('Ordinary repository');
+    expect(html).toContain('Compiled proof');
+    expect(html).toContain('Build the portable proof.');
+    expect(html).toContain('accept=".proof"');
+    expect(html).toContain('Target name');
+    expect(html).not.toContain('name="repository"');
+  });
 
   it('I158: the module field says which theorem the module must prove, and that it can’t be the challenge’s', () => {
     const html = form({

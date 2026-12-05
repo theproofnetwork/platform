@@ -437,6 +437,23 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
   const [judge] = verify.steps;
   const manifest = {
     ...standInWithExports,
+    submissionMethods: {
+      repository: { source: 'repository' as const, entrypoint: 'verify', fields: standIn.parameters.submission.fields },
+      compiled_export: { source: 'upload' as const, entrypoint: 'verify_export', fields: {} },
+    },
+    presentation: {
+      submissionMethods: {
+        repository: {
+          label: 'Build from a repository',
+          instructions: 'Submit a Lean package with a module that proves the challenge theorem.',
+        },
+        compiled_export: {
+          label: 'Upload a compiled export',
+          instructions: 'Build the export with make_export.py in the verifier’s build image.',
+          upload: { extensions: ['.zst'], mediaTypes: ['application/zstd'] },
+        },
+      },
+    },
     entrypoints: {
       ...standInWithExports.entrypoints,
       verify: {

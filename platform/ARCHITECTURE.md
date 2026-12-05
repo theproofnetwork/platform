@@ -175,11 +175,25 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 ## Verifiers
 
 - **Challenge:** belongs to one verifier and has the values of the fields that verifier declares. Whether it has a repository depends on the verifier.
-- **Submission:** a repository at a commit, and the values of the verifier's fields for submissions.
+- **Submission:** a repository at a commit or an uploaded file, the selected method, and that method's field values.
 - **Run:** one use of a verifier on a submission. Its steps run in sandboxes without network; trusted checks accept or reject, and only `src/lib/contract/verdict.ts` makes a verdict of that.
 
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
+
+### Submission methods
+
+A verifier release can declare several `submissionMethods` with stable IDs. A method selects a repository or
+upload source, an entry point, and the fields for that pipeline. The verifier declares labels, instructions,
+pinned documentation paths and file picker hints in `presentation.submissionMethods`. The app and API read both
+from the pinned manifest so a verifier can offer different workflows for the same source. The chosen method and
+canonical field values are part of proof identity for retries, verdict reuse and due-date holds. Passing any offered
+method settles markets on the challenge by the usual rules, because all offered methods belong to its published
+verifier contract.
+
+Manifests without named methods keep their original `verify` and optional `verify_export` behavior. Existing rows
+store a null method and derive the legacy ID from the source. This preserves the identity of proofs already submitted
+and lets old clients omit the method when the source identifies it unambiguously.
 
 ### Deprecated, not blocked, when a new version comes (issue #154)
 
@@ -283,7 +297,7 @@ says who gets the pot when a market resolves; a void gives every fee back.
 ### Uploaded exports (issue #33)
 
 A submission can instead be an export its prover built on their own machine (for Lean, lean4export's NDJSON,
-compressed with zstd), for a verifier whose manifest has the entry point `verify_export`. It is for proofs whose
+compressed with zstd), for a verifier that offers an upload method (or the legacy entry point `verify_export`). It is for proofs whose
 build is too large or slow for our machines: none of the prover's code runs here, only the checks, on the exported
 terms. The choices, and why:
 

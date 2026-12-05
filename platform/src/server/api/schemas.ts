@@ -1,6 +1,6 @@
 import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
-import { Manifest, Sha256 as Sha256Hex } from '@/lib/contract';
+import { Manifest, Sha256 as Sha256Hex, SubmissionMethodId, SubmissionMethodView } from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import {
   COMMENT_REMOVAL_REASON_MAX,
@@ -288,7 +288,10 @@ export const VerifierDetail = Verifier.extend({
       'Only a `ready` verifier takes new markets, and only while it isn’t `deprecated`. `preparing`: its images are being copied.',
   }),
   stateReason: z.string().nullable(),
-  parameters: Parameters.meta({ description: 'The fields its challenges and submissions have.' }),
+  parameters: Parameters.meta({ description: 'Challenge fields and legacy submission fields.' }),
+  submissionMethods: z.record(SubmissionMethodId, SubmissionMethodView).meta({
+    description: 'The submission methods offered by this verifier release, by method ID.',
+  }),
 }).meta({ id: 'VerifierDetail' });
 
 export const VerifierPage = VerifierDetail.extend({
@@ -1121,14 +1124,18 @@ export const SubmissionStatus = z
   .enum(['snapshotting', 'queued', 'verifying', 'passed', 'rejected', 'couldnt_finish', 'stalled'])
   .meta({
     description:
-      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: its run of the verifier’s `verify` entry point waits for a machine or is running; one run decides it. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict: it keeps the markets it counts for from resolving NO until an admin retries it or gives it up.',
+      '`snapshotting`: its repository is being copied; it counts as submitted already. `queued`: its run of the selected submission method waits for a machine or is running; one run decides it. `verifying`: no longer used. `passed` and `rejected` are final verdicts. `couldnt_finish`: no verdict on the proof (out of memory, out of quota, …); the same locator may be submitted again. `stalled`: failures on our side; operators are looking. Never a verdict: it keeps the markets it counts for from resolving NO until an admin retries it or gives it up.',
   });
 
 export const SubmitRequest = z
   .object({
+    method: SubmissionMethodId.optional().meta({
+      description:
+        'The method ID from the pinned verifier. Required when more than one method accepts this source type.',
+    }),
     locator: z.union([SubmissionLocator, ExportLocator]).meta({
       description:
-        'Either a repository at a full commit and the values of the verifier’s fields, or an export you uploaded (`POST /exports`). For Lean: a package whose module declares the challenge’s theorem, with the same full name, and its proof. The platform snapshots the repository when it is submitted: it must be public on github.com, without submodules, and at most 100 MB as a git bundle. An export is lean4export’s NDJSON of that module, compressed with zstd, made with the verifier’s pinned versions (`make_export.py` in its build image); `source` is shown as unverified.',
+        'A public GitHub repository at a full commit or an uploaded file from POST /exports, plus the selected method’s field values. An upload’s optional source link is shown as unverified.',
     }),
   })
   .meta({ id: 'SubmitRequest' });
@@ -1141,6 +1148,7 @@ export const ExportSubmissionLocator = z
       bytes: z.number().int(),
     }),
     source: z.string().nullable().meta({ description: 'Where the submitter says its source is. Never checked.' }),
+    params: AnyValues.optional(),
   })
   .meta({ id: 'ExportSubmissionLocator' });
 
@@ -1209,6 +1217,8 @@ export const Submission = z
     url: z.string().meta({ description: 'Its page, absolute: the permalink to share it by.' }),
     challengeId: Id,
     verifierId: Id,
+    method: SubmissionMethodId,
+    methodLabel: z.string().optional(),
     submitter: z.string().meta({ description: 'The submitter’s handle.' }),
     locator: z.union([SubmissionLocator, ExportSubmissionLocator]),
     snapshot: SnapshotOrNull,
@@ -1251,7 +1261,7 @@ export const Evidence = z
     job: z
       .object({
         challenge: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
-        submission: z.object({ snapshot: SnapshotOrNull, params: AnyValues }),
+        submission: z.object({ snapshot: SnapshotOrNull, params: AnyValues, method: SubmissionMethodId }),
         verifier: VerifierLocator,
       })
       .meta({ description: 'What was judged, and by what.' }),

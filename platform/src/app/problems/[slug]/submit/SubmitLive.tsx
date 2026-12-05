@@ -22,7 +22,6 @@ import {
   Note,
   Panel,
   SectionHeading,
-  SegmentedControl,
   Table,
   TableBody,
   Td,
@@ -61,20 +60,18 @@ import { useDraft } from '@/components/useDraft';
 import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
 import { ExportForm } from './ExportForm';
+import type { SubmissionMethodView } from '@/lib/contract';
 import { TitleText } from '@/components/TitleText';
 
 export interface SubmitInitial {
   problem: { id: string; number: number; title: string; url: string; markets: MarketJson[] };
-  /** The fields each verifier wants of a submission, by verifier id. */
-  fields: Record<string, Fields>;
+  methods: Record<string, Record<string, SubmissionMethodView>>;
   /** The fields each verifier wants of a challenge, by verifier id: which of a challenge's values is its module. */
   challengeFields: Record<string, Fields>;
   /** The Lean statement of each challenge, highlighted, by challenge id: what a proof must prove. */
   statements: Record<string, StatementJson>;
   /** Whether each verifier takes submissions now, by verifier id (issue #82). */
   verifiers: Record<string, VerifierStatus>;
-  /** The verifiers that judge uploaded exports (`verify_export`, issue #33), by id. */
-  exports?: Record<string, boolean>;
   submissions: { items: SubmissionJson[]; nextCursor: string | null };
   viewer: { signedIn: boolean; positions: PositionJson[] };
 }
@@ -203,9 +200,8 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
             kept={kept}
             problemId={problem.id}
             target={target}
-            fields={initial.fields[target.verifierId] ?? {}}
+            methods={initial.methods[target.verifierId] ?? {}}
             challengeFields={initial.challengeFields[target.verifierId] ?? {}}
-            takesExports={initial.exports?.[target.verifierId] ?? false}
             signedOut={!initial.viewer.signedIn}
           />
           <div>
@@ -271,23 +267,19 @@ function Solved({ submission }: { submission: SubmissionJson }) {
 export function SubmitForm({
   problemId,
   target,
-  fields,
+  methods,
   challengeFields = {},
   signedOut,
-  takesExports = false,
   kept = null,
 }: {
   problemId: string;
   target: Target;
-  /** The verifier's fields of a submission. */
-  fields: Fields;
+  methods: Record<string, SubmissionMethodView>;
   /** The verifier's fields of a challenge, which say how the challenge's values read. */
   challengeFields?: Fields;
   signedOut: boolean;
-  /** Whether its verifier judges uploaded exports: only then is there the choice (issue #33). */
-  takesExports?: boolean;
   /** The repository and commit typed before signing in (`useDraft`). */
-  kept?: { repo: string; commit: string } | null;
+  kept?: ReturnType<typeof submitDraft>;
 }) {
   const router = useRouter();
   const market = target.open[0] ?? null;
@@ -296,8 +288,10 @@ export function SubmitForm({
   const [inputs, setInputs] = useState<Record<string, FieldInput>>({});
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  // A repository, or an export built and uploaded by its submitter (issue #33).
-  const [kind, setKind] = useState<'repository' | 'export'>('repository');
+  const choices = Object.entries(methods);
+  const [picked, setPicked] = useState(kept?.method ?? choices[0]?.[0] ?? '');
+  const [methodId, method] = choices.find(([id]) => id === picked) ?? choices[0] ?? [];
+  const fields = method?.fields ?? {};
   const disabled = !market || busy;
   // What the Lean module field asks for, said with this challenge's names (#158): the verifier's manifest may only
   // label it "Module". Which values are the challenge's module and theorem, its fields' formats say, not their names.
@@ -307,7 +301,7 @@ export function SubmitForm({
   const challengeModule = valueOf(challengeFields, 'lean_module', params);
   const theorem = valueOf(challengeFields, 'lean_name', params);
   const hintFor = (field: Fields[string]) =>
-    field.type === 'string' && field.format === 'lean_module' && theorem ? (
+    method?.legacy && field.type === 'string' && field.format === 'lean_module' && theorem ? (
       <>
         The module in your repository that proves <bdi>{theorem}</bdi>, under that exact name, e.g. Proofs.Main for the
         file Proofs/Main.lean.
@@ -334,7 +328,7 @@ export function SubmitForm({
       const res = await fetch(`/api/v1/markets/${market.id}/submissions`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ locator: built.locator }),
+        body: JSON.stringify({ method: methodId, locator: built.locator }),
       });
       const body = await res.json().catch(() => null);
       if (res.ok) {
@@ -352,28 +346,55 @@ export function SubmitForm({
     setBusy(false);
   }
 
-  const kindSwitch = takesExports && (
-    <SegmentedControl
-      aria-label="What you submit"
-      value={kind}
-      onValueChange={(k) => {
-        setKind(k);
-        setNote(null);
-      }}
-      options={[
-        { value: 'repository', label: 'A repository' },
-        { value: 'export', label: 'An export you built' },
-      ]}
-      disabled={busy}
-      className="mb-3"
-    />
+  if (!method || !methodId) return <Note ok={false}>No submission method is available.</Note>;
+  const methodPicker = choices.length > 1 && (
+    <Field label="Submission method">
+      <NativeSelect
+        value={methodId}
+        onChange={(e) => {
+          setPicked(e.target.value);
+          setInputs({});
+          setNote(null);
+        }}
+        disabled={busy}
+      >
+        {choices.map(([id, choice]) => (
+          <option key={id} value={id}>
+            {choice.presentation.label}
+          </option>
+        ))}
+      </NativeSelect>
+    </Field>
   );
-  if (kind === 'export' && takesExports) {
+  const instructions = (method.presentation.instructions || method.docsUrl) && (
+    <Fine>
+      {method.presentation.instructions}
+      {method.docsUrl && (
+        <>
+          {' '}
+          <a href={method.docsUrl} className="text-accent underline">
+            Method documentation
+          </a>
+        </>
+      )}
+    </Fine>
+  );
+  if (method.source === 'upload') {
     return (
       <div className="font-sans text-sm">
         <SectionHeading className="mb-1">Your proof</SectionHeading>
-        {kindSwitch}
-        <ExportForm marketId={market?.id ?? null} signedOut={signedOut} onNote={setNote} />
+        {methodPicker}
+        {instructions}
+        <ExportForm
+          key={methodId}
+          methodId={methodId}
+          method={method}
+          marketId={market?.id ?? null}
+          signedOut={signedOut}
+          busy={busy}
+          onBusy={setBusy}
+          onNote={setNote}
+        />
         {!market && (
           <Note ok={false}>
             Every market on this statement is past its due date or resolved: it takes no new submissions.
@@ -387,7 +408,8 @@ export function SubmitForm({
   return (
     <form onSubmit={submit} aria-label="Submit a proof" className="font-sans text-sm">
       <SectionHeading className="mb-1">Your proof</SectionHeading>
-      {kindSwitch}
+      {methodPicker}
+      {instructions}
       <Field label="Repository">
         <Input
           name="repository"
@@ -424,7 +446,9 @@ export function SubmitForm({
       ))}
       {signedOut ? (
         <Button asChild className="mt-4">
-          <SignInLink onClick={() => saveDraft(submitKey(problemId), { repo, commit })}>Sign in to submit</SignInLink>
+          <SignInLink onClick={() => saveDraft(submitKey(problemId), { repo, commit, method: methodId })}>
+            Sign in to submit
+          </SignInLink>
         </Button>
       ) : (
         <Button type="submit" disabled={disabled} className="mt-4">
@@ -440,8 +464,8 @@ export function SubmitForm({
       <Fine>
         {signedOut &&
           'Submitting needs an account: the repository and commit you typed are kept in this browser and are back here after you sign in. '}
-        Free up to your verification quota. Submitting the same commit again returns your earlier submission. Only you
-        and the admins see it until it passes.
+        Free up to your verification quota. Submitting the same proof with the same method and values returns your
+        earlier submission. Only you and the admins see it until it passes.
       </Fine>
     </form>
   );

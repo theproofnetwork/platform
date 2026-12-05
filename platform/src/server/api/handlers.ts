@@ -592,7 +592,7 @@ export const postSubmission = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.SubmitRequest);
-  const input = { marketId: market.id, accountId: principal.account.id };
+  const input = { marketId: market.id, accountId: principal.account.id, method: body.method };
   const { submission, created } =
     'export' in body.locator
       ? await createExportSubmission({ ...input, locator: body.locator })

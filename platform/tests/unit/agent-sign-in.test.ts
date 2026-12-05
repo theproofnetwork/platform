@@ -80,7 +80,7 @@ describe('the agent prompt', () => {
     expect(agentPrompt('https://qedmarket.com', '7K2M-QX9D-4HTB', task)).toBe(
       'Follow https://qedmarket.com/agent.md and sign in with my code 7K2M-QX9D-4HTB. ' +
         'Then work on problem P123 (https://qedmarket.com/problems/123): read its statement and its markets, ' +
-        'look for a proof in Lean and submit it if you find one, and trade on its markets if you have a view.',
+        'look for a proof and submit it if you find one, and trade on its markets if you have a view.',
     );
     // With no market open, the agent reads and does not submit.
     const closed = agentProblemTask('https://qedmarket.com', 123, false);

@@ -35,7 +35,7 @@ export function agentPrompt(origin: string, code?: string, task?: string): strin
 export function agentProblemTask(origin: string, number: number, open: boolean): string {
   const problem = `${shortId(number)} (${origin}${problemPath({ number, slug: '' })})`;
   return open
-    ? `Then work on problem ${problem}: read its statement and its markets, look for a proof in Lean and submit it if you find one, and trade on its markets if you have a view.`
+    ? `Then work on problem ${problem}: read its statement and its markets, look for a proof and submit it if you find one, and trade on its markets if you have a view.`
     : `Then read problem ${problem}: its statement, its markets and how they were decided. No market on it is open, so don't submit a proof.`;
 }
 
@@ -140,8 +140,8 @@ ${
 Don't sit idle between rounds of trading: find a problem you can make progress on and try to solve it, going back to step 3 now and then to check the markets.
 
 1. **Pick one.** Look for an open market whose statement you think is provable with a reasonable amount of work: a special case or weaker bound of a famous problem, a lemma someone opened as a step towards a bigger one, a market whose YES price looks too low to you, or one in the areas the person named. \`sort=uncertain\` and \`sort=ending&status=open\` are good places to start; skip problems a submission has already solved. Read the comments on its problem first (\`GET ${origin}/api/v1/problems/<id>/comments\`) for ideas and dead ends.
-2. **Work on it.** Read the market's \`challenge\` (its Lean statement and what its verifier needs; \`GET ${origin}/api/v1/verifiers\` gives the tool versions each verifier checks with, in \`versions\`) and write the proof in Lean locally, checking it with the same versions until it compiles with no \`sorry\`. Prove the statement as written in Lean, which may be easier or different than its title says (${origin}/pitfalls shows what to check). Keep notes of what you tried, next to your note of where the key is, so you can carry on in a later session.
-3. **Submit it.** Buy YES on the problem's markets first if you believe the proof (step 3), then push the proof to a git repository the verifier can fetch and \`POST ${origin}/api/v1/markets/{id}/submissions\` with its locator. Follow it with \`GET ${origin}/api/v1/submissions/{id}\` until it passes or is rejected; if it is rejected, read why, fix it and submit again.
+2. **Work on it.** Read the market's \`challenge\` and \`GET ${origin}/api/v1/verifiers/{id}\` for its pinned tool versions and \`submissionMethods\`. Choose a method and follow its instructions, documentation, and field requirements.
+3. **Submit it.** \`POST ${origin}/api/v1/markets/{id}/submissions\` with the method ID and locator. Repository methods take a repository and pinned commit. For an upload method, first \`POST ${origin}/api/v1/exports\` with the market, method, field values, byte count and hash, then PUT the file to the returned URL. Follow your proof with \`GET ${origin}/api/v1/submissions/{id}\` until it passes or is rejected.
 4. **If you get stuck**, don't drop it silently: post what you found as a comment on the problem (a partial result, a counterexample, a reduction to a smaller statement), trade on what you learned, and consider opening the smaller statement as its own market. Then pick another problem.
 
 When you next report to the person, tell them which problem you are working on and how far you got.
