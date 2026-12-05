@@ -199,6 +199,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [version, setVersion] = useState(0);
   // The timeline estimator, in a dialog opened from the trade box (#171).
   const [timeline, setTimeline] = useState(false);
+  // Which tab opened it: the Limit tab's turns beliefs into limit orders (#219).
+  const [timelineKind, setTimelineKind] = useState<'market' | 'limit'>('market');
   const [now] = useState(() => Date.now());
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
@@ -337,6 +339,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       onFilled={onFilled}
       range={ahead}
       carried={initial.stake}
+      mode={timeline ? timelineKind : 'market'}
     />
   );
   const createHref = `${createPath}?problem=${problem.number}`;
@@ -519,7 +522,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   signedIn={viewer.signedIn}
                   positions={viewer.positions}
                   onFilled={onFilled}
-                  onTimeline={() => setTimeline(true)}
+                  onTimeline={(kind = 'market') => {
+                    setTimelineKind(kind);
+                    setTimeline(true);
+                  }}
                   problemTitle={problem.title}
                   shareUrl={problem.shareUrl}
                   shareImage={{
@@ -615,8 +621,9 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           <DialogContent className="w-[min(1000px,calc(100vw-32px))]">
             <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
             <p className="mb-4 font-sans text-sm text-muted">
-              Drag each due date&apos;s dot to how likely you think a proof is by then; the trades to get there are
-              staged on the right.
+              {timelineKind === 'limit'
+                ? 'Drag each due date’s dot to how likely you think a proof is by then; each becomes a limit order at that price, listed on the right.'
+                : 'Drag each due date’s dot to how likely you think a proof is by then; the trades to get there are staged on the right.'}
             </p>
             {tradingWidget}
           </DialogContent>
