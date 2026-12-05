@@ -10,9 +10,9 @@ describe('how the OpenAPI document and the pages describe verification (issue #1
     expect(text).not.toMatch(/two (agreeing )?runs|different machines|second run|agreeing runs/i);
   });
 
-  it('I120: submitting a proof says one `verify` run decides it, and what the new submission’s status is', () => {
+  it('I120: submitting a proof says one run of the selected method decides it, and what the new submission’s status is', () => {
     const submit = openApiDocument().paths?.['/markets/{id}/submissions']?.post;
-    expect(submit?.description).toContain('One run of the verifier’s `verify` entry point decides it.');
+    expect(submit?.description).toContain('One run of the selected method’s entry point decides it.');
     expect(submit?.description).toContain('`snapshotting`');
     expect(submit?.description).toContain('`queued`');
     expect(text).toContain('`verifying`: no longer used.');
@@ -21,13 +21,15 @@ describe('how the OpenAPI document and the pages describe verification (issue #1
   // M1ngXU's review of #147: these held even with the new texts reverted.
   it('I120: the status says `queued` waits for a machine or runs, and one run decides it', () => {
     expect(text).toContain(
-      '`queued`: its run of the verifier’s `verify` entry point waits for a machine or is running; one run decides it.',
+      '`queued`: its run of the selected submission method waits for a machine or is running; one run decides it.',
     );
   });
 
   it('I120: submitting again returns your own submission, and after `stalled` queues a new one only in time', () => {
     const submit = openApiDocument().paths?.['/markets/{id}/submissions']?.post?.description;
-    expect(submit).toContain('The same locators again return your own existing submission, or anyone’s `passed` one');
+    expect(submit).toContain(
+      'The same method, locator and field values return your own existing submission, or anyone’s `passed` one',
+    );
     expect(submit).toContain(
       'After `couldnt_finish` or `stalled` a new one is queued while the market is open: before its due date, or, for its submitter, within 2 days of a `couldnt_finish` also past the due date',
     );

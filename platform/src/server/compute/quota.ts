@@ -1,7 +1,7 @@
 import { and, count, eq } from 'drizzle-orm';
 import { accounts } from '@/db/schema';
 import { jobs, runs, type RunPayload } from '@/db/verify-schema';
-import type { Manifest } from '@/lib/contract';
+import { VERIFY, type Manifest } from '@/lib/contract';
 import { ApiError } from '../api/errors';
 import type { Db, Executor, Tx } from '../ledger';
 import { budgetEnds, firstSlice, SLICE_MS } from './queue';
@@ -41,7 +41,7 @@ export async function requireQuota(
   accountId: string,
   manifest: Manifest,
   database: Db,
-  entrypoint: string,
+  entrypoint: string = VERIFY,
 ): Promise<void> {
   const now = new Date();
   await requireRoom(accountId, database);

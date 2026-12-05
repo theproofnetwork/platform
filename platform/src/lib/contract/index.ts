@@ -183,6 +183,7 @@ export const SubmissionMethodPresentation = z.strictObject({
     })
     .optional(),
 });
+export type SubmissionMethodPresentation = z.infer<typeof SubmissionMethodPresentation>;
 export const SubmissionMethodView = SubmissionMethod.extend({
   presentation: SubmissionMethodPresentation,
   docsUrl: z.string().optional(),

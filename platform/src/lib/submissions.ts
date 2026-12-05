@@ -62,6 +62,8 @@ export interface SubmissionJson {
   url: string;
   challengeId: string;
   verifierId: string;
+  method?: string;
+  methodLabel?: string;
   submitter: string;
   locator: RepositoryLocator | ExportLocatorJson;
   snapshot: { commit: string; sha256: string; bundleSha256: string } | null;
