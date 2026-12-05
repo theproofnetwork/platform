@@ -260,7 +260,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Open a market',
       description:
-        'A `solved_by` market on an existing or inline challenge with a due date. The collateral sets `b` (`b = collateral / ln 2`, so a larger one is a deeper market): by default and at least `marketCollateralMicro`, or `collateralMicro` up to `maxMarketCollateralMicro` (both in `GET /verifiers`). The creator puts all of it at risk and gets back what the maker did not lose. Opening uses an available free creation before charging the creator; a free creation covers `marketCollateralMicro` only, so with more the creator pays all of it and keeps the creation. Set `requireGift: true` to refuse a paid opening. The market is listed under `problem`, by default the problem of the challenge’s other markets. If a challenge check is needed, the answer is `202` with a pending market. The gift or charge is applied when the market opens after a passing check. Follow it with `GET /pending-markets/{id}`. The creator is also mailed after it opens or fails.',
+        'A `solved_by` market on an existing or inline challenge with a due date. The collateral sets `b` (`b = collateral / ln 2`, so a larger one is a deeper market): by default and at least `marketCollateralMicro`, or `collateralMicro` up to `maxMarketCollateralMicro` (both in `GET /verifiers`). Opening uses an available gift to cover `marketCollateralMicro` and charges the creator any excess. Without a gift the creator pays the full amount. Set `requireGift: true` to require the gift. On resolution the funders share the proceeds according to their contributions. The market is listed under `problem`, by default the problem of the challenge’s other markets. If a challenge check is needed, the answer is `202` with a pending market. The gift or charge is applied when the market opens after a passing check. Follow it with `GET /pending-markets/{id}`. The creator is also mailed after it opens or fails.',
       scope: 'trade',
       request: body(S.CreateMarketRequest),
       ok: { status: 201, schema: S.Market, description: 'The market.' },
@@ -273,7 +273,7 @@ export function buildRegistry(): OpenAPIRegistry {
         400: 'validation_error: the request did not match the schema. invalid_due_date. invalid_collateral: `collateralMicro` is below `marketCollateralMicro` or above `maxMarketCollateralMicro`.',
         403: 'admin_cannot_trade: admin accounts run the platform and don’t open markets (the platform’s own account excepted).',
         404: 'not_found: no such challenge, verifier or problem.',
-        409: 'insufficient_balance (also when `collateralMicro` is more than you hold), market_exists, market_gift_unavailable or slug_taken.',
+        409: 'insufficient_balance (when the creator’s contribution is more than their balance), market_exists, market_gift_unavailable or slug_taken.',
         422: 'challenge_invalid: the verifier can’t use the challenge; challenge_solved: a submission on the challenge has passed, so it takes no new markets; verifier_deprecated: the verifier is deprecated, so it takes no new challenges or markets (use its `successorId`); or verifier_unusable: the verifier is blocked or its images could not be copied, so it takes no new markets.',
         503: 'verifier_not_ready: the verifier’s images are being copied; try again in a few minutes.',
       },

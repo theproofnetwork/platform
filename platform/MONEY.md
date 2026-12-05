@@ -29,21 +29,21 @@ stays in the market's pool and pays the winners, and the rest goes to the market
 | Store                     | What it holds                                                                                                                                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Account cash              | A trader's or an agent's balance.                                                                                                                                                                                                             |
-| Market pool (the maker)   | One house account for each market. The funder's collateral `K` plus the cost of every trade, and the fee pot beside them. The maker's value for its state (`C(q)` for the LMSR) plus rounding, plus the pot, while open; 0 once it has ended. |
-| Collateral                | Inside the pool. The `collateral` rows mark the deposit; the funder gets the pool's remainder back at the end.                                                                                                                                |
+| Market pool (the maker)   | One house account for each market. The funders' total collateral `K` plus the cost of every trade, and the fee pot beside them. The maker's value for its state (`C(q)` for the LMSR) plus rounding, plus the pot, while open; 0 once it has ended. |
+| Collateral                | Inside the pool. The `collateral` rows record each contribution. The funders share the remainder on resolution.                                                                                                                                |
 | Fee pot                   | Inside the maker's account, counted apart by `markets.fee_pot_micro`: every fee the market's orders paid (#408). Paid out at the end, 0 after.                                                                                                |
-| Treasury `house:treasury` | Made empty the first time it is needed. Receives the fees a resolved market's funder is not paid, and a gift market's remainder. Pays what a void cannot take back and a gift market's collateral, so it can go below 0.                      |
+| Treasury `house:treasury` | Made empty the first time it is needed. Receives the fees a resolved market's funder is not paid, and the treasury's share of a gift market's remainder. Pays what a void cannot take back and a gift market's collateral, so it can go below 0.                      |
 | Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                                                                                                                        |
 | Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                                                                                                                   |
 | Escrow                    | None today.                                                                                                                                                                                                                                   |
 
-The funder of a market is its creator, except for a gift market (#411): an account with a free creation gets the
-standard collateral from the treasury, the market records it (`markets.collateral_sponsor_id`), and the treasury, not the
-creator, gets the remainder back and is the one the fee pot's creator payout goes to.
+The creator funds a market together with the treasury when a gift is available (#411, #429). The treasury pays
+the standard collateral and the creator pays any excess. The market keeps the treasury's account and amount in
+`markets.collateral_sponsor_id` and `markets.sponsored_collateral_micro`. An older sponsored market with no amount
+recorded was fully funded by the treasury.
 
-Dust goes where the pool's remainder goes. A resolution pays the winners, then sends everything left in the pool,
-dust included, to the market's funder (the fee pot is paid out by its own rule, below). A void gives each account back
-exactly what its orders cost, and the fees on them, so nothing is left over.
+A resolution pays the winners, then sends the remainder, including dust, to the funders in proportion to what they
+paid. A void gives each funder its original collateral back and reverses the costs and fees of their orders.
 
 ## The rule
 
@@ -98,10 +98,11 @@ winners are paid, `pot` the pot and `s` the creator's share, in basis points, th
 At the default share of 0 this is `max(remainder, min(K, remainder + pot))`: the fees repay the creator's loss up to its
 collateral and no more, and what is left, the whole pot when the traders lost to the market, goes to the treasury. A
 creator never earns from fees at a share of 0. With a share, it earns that part of the fees left after its loss on top.
-The creator in this section is the market's funder: for a gift market it is the treasury, and the whole pot stays with it.
+For a sponsored market, the funders split the remainder and the fee payout in proportion to their contributions.
+The creator's amounts are rounded down to whole micro-units and the treasury receives the rest.
 A change of the setting touches only the markets opened after it, and a market keeps its own share and maker type.
 
-A void gives every account its cost and its fee back, the funder its collateral, and keeps no fee: it is the refund of
+A void gives every account its cost and its fee back, each funder its collateral, and keeps no fee: it is the refund of
 every order, and the pot is paid out with it.
 
 ## What must hold
@@ -148,7 +149,7 @@ Named here so that the rule has a place for them (#363):
 
 - `AGENTS.md` invariant 11 says grants come from the treasury and fees return to it. Today every grant is minted
   (a `grant` row with no other half). Fees (#408) do reach the treasury, but only what a resolved market's funder is
-  not paid, and a gift market's remainder; the treasury pays what a void cannot take back and a gift market's collateral.
-- Invariant 3 names crowdfunders. Only the creator pays collateral today (the treasury, for a gift market).
+  not paid, and the treasury's share of a gift market's remainder; the treasury pays what a void cannot take back and a gift market's collateral.
+- Invariant 3 names crowdfunders. The creator and any treasury gift fund the collateral.
 - `engine.ts` says the maker's balance is always `C(q)`. It is the maker's value plus dust plus the fee pot.
 - `ARCHITECTURE.md` says the ledger equals the chain's holdings. There is no chain yet.

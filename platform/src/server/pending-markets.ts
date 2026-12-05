@@ -22,6 +22,7 @@ import {
   createMarket,
   marketCollateralMicro,
   marketGiftAvailable,
+  marketSponsoredCollateral,
   requireMarketGift,
   requireUnsolved,
 } from './engine';
@@ -90,12 +91,12 @@ export async function askForMarket(
   }
   const [creator] = await database.select().from(accounts).where(eq(accounts.id, input.creatorId));
   const collateral = chosenCollateralMicro(input.collateralMicro);
-  // A free creation covers the usual collateral only (#381): a creator who chooses more pays all of it.
-  const giftAvailable = creator !== undefined && (await marketGiftAvailable(creator, database, collateral));
+  const giftAvailable = creator !== undefined && (await marketGiftAvailable(creator, database));
   if (input.requireGift) requireMarketGift(giftAvailable);
-  if (!giftAvailable && (!creator || creator.balanceMicro < collateral)) {
+  const creatorCollateral = collateral - (giftAvailable ? marketCollateralMicro() : 0n);
+  if (!creator || creator.balanceMicro < creatorCollateral) {
     throw new EngineError('insufficient_balance', 'your balance is below the collateral a market needs', {
-      collateralMicro: collateral.toString(),
+      collateralMicro: creatorCollateral.toString(),
     });
   }
   const values = {
@@ -128,7 +129,7 @@ export async function askForMarket(
     );
   // It ended between the insert and this read: ask again.
   if (!same) return askForMarket(input, database, now);
-  // A gift-only request must never be treated as consent to pay for an earlier pending request.
+  // A request requiring a gift must keep that requirement if a pending request already exists.
   if (input.requireGift && !same.requireGift) {
     throw new EngineError('market_exists', 'a pending request for this market already exists');
   }
@@ -354,11 +355,14 @@ export async function presentPendingMarket(row: PendingMarket, database: Executo
           problemSlug: problems.slug,
           collateralMicro: markets.collateralMicro,
           collateralSponsorId: markets.collateralSponsorId,
+          sponsoredCollateralMicro: markets.sponsoredCollateralMicro,
         })
         .from(markets)
         .innerJoin(problems, eq(problems.id, markets.problemId))
         .where(eq(markets.id, row.marketId))
     : [];
+  const standardCollateral = marketCollateralMicro();
+  const requestedCollateral = row.collateralMicro ?? standardCollateral;
   return {
     id: row.id,
     url: pageUrl(pendingMarketPath(row.id)),
@@ -371,15 +375,11 @@ export async function presentPendingMarket(row: PendingMarket, database: Executo
     problemId: row.problemId,
     dueAt: row.dueAt,
     slug: row.slug,
-    // What it charges: the amount the creator chose, else the usual one (a pending one of before #386); nothing once
-    // it opened as a gift, or while it waits to open as one (#381).
+    // Before opening, show the maximum charge under the request's gift requirement.
     collateralMicro: market
-      ? market.collateralSponsorId === null
-        ? market.collateralMicro
-        : 0n
-      : row.requireGift
-        ? 0n
-        : (row.collateralMicro ?? marketCollateralMicro()),
+      ? market.collateralMicro - marketSponsoredCollateral(market)
+      : requestedCollateral -
+        (row.requireGift ? (requestedCollateral < standardCollateral ? requestedCollateral : standardCollateral) : 0n),
     market: market
       ? {
           id: market.id,

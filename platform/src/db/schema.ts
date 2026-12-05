@@ -606,8 +606,10 @@ export const markets = pgTable(
     b: doublePrecision('b').notNull(),
     /** The market maker's maximum loss. What remains at resolution goes back to whoever funded it. */
     collateralMicro: money('collateral_micro').notNull(),
-    /** The treasury for a gifted market. Null means the creator paid. */
+    /** The treasury for a gifted market. Null means the creator paid in full. */
     collateralSponsorId: uuid('collateral_sponsor_id').references(() => accounts.id),
+    /** The treasury's contribution at opening. Legacy sponsored rows have null here and were funded in full. */
+    sponsoredCollateralMicro: money('sponsored_collateral_micro'),
     /** This market's maker: the account holding its collateral and its takings. */
     makerAccountId: uuid('maker_account_id')
       .notNull()
@@ -678,6 +680,13 @@ export const markets = pgTable(
     index('markets_collateral_sponsor_idx')
       .on(t.collateralSponsorId)
       .where(sql`${t.collateralSponsorId} is not null`),
+    check(
+      'markets_sponsored_collateral',
+      sql`${t.sponsoredCollateralMicro} is null or (
+        ${t.collateralSponsorId} is not null and ${t.sponsoredCollateralMicro} > 0
+        and ${t.sponsoredCollateralMicro} <= ${t.collateralMicro}
+      )`,
+    ),
     check('markets_fee_pot_not_negative', sql`${t.feePotMicro} >= 0`),
     check(
       'markets_creator_fee_share',

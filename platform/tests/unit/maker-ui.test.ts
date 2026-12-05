@@ -241,22 +241,22 @@ describe('the pages follow the maker type (issue #408)', () => {
     });
     const lm = html(createElement(CollateralField, { depth: depth('lmsr'), disabled: false }));
     expect(lm).toContain('One share moves the odds');
-    expect(lm).toContain('You put all of it at risk');
+    expect(lm).toContain('85% of the collateral');
 
     registerMakerUi('fake-book', FAKE_UI);
     const fake = html(createElement(CollateralField, { depth: depth('fake-book'), disabled: false }));
     expect(fake).toContain('Collateral: how deep the market is');
     expect(fake).toContain('role="slider"');
     expect(fake).not.toContain('One share moves the odds');
-    expect(fake).not.toContain('You put all of it at risk');
+    expect(fake).not.toContain('85% of the collateral');
 
-    const cost = (maker: string, tradeFeeBps: number, creatorFeeShareBps: number, giftAvailable = false) =>
+    const cost = (maker: string, tradeFeeBps: number, creatorFeeShareBps: number, collateral = 100n, gift = 0n) =>
       html(
         createElement(Cost, {
-          collateralMicro: (100n * UNIT).toString(),
+          collateralMicro: (collateral * UNIT).toString(),
           balanceMicro: (1000n * UNIT).toString(),
           short: false,
-          giftAvailable,
+          giftMicro: gift * UNIT,
           maker,
           tradeFeeBps,
           creatorFeeShareBps,
@@ -273,10 +273,13 @@ describe('the pages follow the maker type (issue #408)', () => {
     expect(withFee).toContain('what is left goes to the platform');
     expect(cost('lmsr', 100, 0)).not.toContain('is yours');
     // A market the platform pays for (a free creation) has no creator's loss or share to tell: the fees go to the platform.
-    const gift = cost('lmsr', 100, 2500, true);
+    const gift = cost('lmsr', 100, 2500, 100n, 100n);
     expect(gift).toContain('a fee of 1%');
     expect(gift).toContain('the fees go to the platform');
     expect(gift).not.toContain('is yours');
+    const partialGift = cost('lmsr', 100, 2500, 150n, 100n);
+    expect(partialGift).toContain(`Your gift covers ${money(100n * UNIT)} and you pay ${money(50n * UNIT)}`);
+    expect(partialGift).toContain('in proportion to what you put in');
   });
 });
 
@@ -314,12 +317,12 @@ describe('F-408-ui-second-maker: what a page computes follows the maker, not the
     });
     const lm = html(createElement(CollateralField, { depth: depth('lmsr'), disabled: false }));
     expect(lm).toContain('One share moves the odds 0.17 points at 50%');
-    expect(lm).toContain('you lose 85% of it');
+    expect(lm).toContain('85% of the collateral');
     const hy = html(createElement(CollateralField, { depth: depth(HYPERBOLIC_TYPE), disabled: false }));
     expect(hy).toContain('One share moves the odds 0.25 points at 50%');
     expect(hy).toContain('from 50% to 54.8%');
     // 1 − √((1 − 0.9)/0.9): a third of the collateral is kept at a winner on 90%, the LMSR keeps 15%.
-    expect(hy).toContain('you lose 67% of it');
+    expect(hy).toContain('67% of the collateral');
   });
 
   it('the market’s details name the size parameter this maker has', () => {
