@@ -1,3 +1,4 @@
+import type { ChallengePresentationView } from './contract';
 import { FORMATS, type Fields, type Values } from './contract/parameters';
 import { buildLocator, paramsFromInputs, splitRepoLink, type FieldInput } from './submissions';
 import type { CardVerifier } from './cards';
@@ -17,6 +18,7 @@ export interface CreateVerifier {
   /** Whether a challenge names a repository at a commit. */
   source: 'required' | 'none';
   fields: Fields;
+  presentation?: ChallengePresentationView;
   /** Whether it checks a challenge before its first market: then the market is pending a while. */
   checks: boolean;
   /** `preparing`: its images are being copied, and it takes markets once they are. */
@@ -69,11 +71,21 @@ export function defaultVerifierIndex(verifiers: Pick<CreateVerifier, 'state'>[])
   );
 }
 
+const PINNED_FILE = /^(https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+)\/blob\/([a-f0-9]{40})\/([^?#]+)(?:[?#].*)?$/i;
+
+export function pinnedFilePath(text: string): string | null {
+  const match = PINNED_FILE.exec(text.trim());
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[3]);
+  } catch {
+    return null;
+  }
+}
+
 /** A pinned GitHub file URL contains enough information to suggest a Lean module. */
 export function marketSource(text: string): { repoUrl: string; commit: string | null; module: string | null } {
-  const file = /^(https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+)\/blob\/([a-f0-9]{40})\/([^?#]+)(?:[?#].*)?$/i.exec(
-    text.trim(),
-  );
+  const file = PINNED_FILE.exec(text.trim());
   if (!file) return { ...splitRepoLink(text), module: null };
   const filePath = file[3];
   const moduleName = filePath.endsWith('.lean') ? filePath.slice(0, -5).replaceAll('/', '.') : '';

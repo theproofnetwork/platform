@@ -1,9 +1,15 @@
+import type { ChallengePresentationView } from '@/lib/contract';
 import Link from 'next/link';
 import { Fragment, type ReactNode } from 'react';
 import { OriginalLink } from '@/components/OurCopy';
-import { ScrollArea } from '@/components/ui';
+import { CodeBlock, ScrollArea } from '@/components/ui';
 import { day } from '@/lib/format';
-import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
+import {
+  linesLabel,
+  type MarketStatement,
+  type Statement as StatementJson,
+  type StatementToken,
+} from '@/lib/statement';
 
 /**
  * Highlighted by Shiki on the server (`server/highlight.ts`, issue #77); plain without it.
@@ -21,6 +27,75 @@ import { linesLabel, type Statement as StatementJson } from '@/lib/statement';
  * can follow.
  */
 export function Statement({
+  statement,
+  explorer,
+  fileHref,
+  original,
+  action,
+}: {
+  statement: MarketStatement;
+  explorer?: string;
+  fileHref?: (path: string) => string;
+  original?: string | null;
+  action?: ReactNode;
+}) {
+  if (!('kind' in statement)) {
+    return (
+      <LeanStatement
+        statement={statement}
+        explorer={explorer ?? fileHref?.(statement.filePath) ?? statement.url ?? ''}
+        fileHref={fileHref}
+        action={action}
+      />
+    );
+  }
+  const location = statement.location;
+  const saved = location && fileHref?.(location.path);
+  return (
+    <figure className="mt-6 max-w-[760px] border border-frame bg-card">
+      <figcaption className="px-3.5 py-2 font-sans text-sm text-muted">{statement.label}</figcaption>
+      <CodeBlock className="border-y border-frame bg-card px-3.5 py-3 text-[13px] leading-[1.6]">
+        <code>
+          {statement.code.split('\n').map((line, i) => (
+            <Fragment key={i}>
+              {i > 0 && '\n'}
+              {statement.tokens?.[i] ? <Tokens line={statement.tokens[i]} /> : line}
+            </Fragment>
+          ))}
+          {statement.truncated && '\n…'}
+        </code>
+      </CodeBlock>
+      {(saved || original || action) && (
+        <div className="flex flex-wrap justify-end gap-3 px-3.5 py-2 font-sans text-xs text-muted">
+          {saved && (
+            <Link href={location.startLine ? `${saved}#L${location.startLine}` : saved} className="underline">
+              View pinned source
+            </Link>
+          )}
+          {original && <OriginalLink href={original} />}
+          {action}
+        </div>
+      )}
+    </figure>
+  );
+}
+
+function Tokens({ line }: { line: StatementToken[] }) {
+  return line.map((token, i) => (
+    <span
+      key={i}
+      style={{
+        color: token.color ?? undefined,
+        fontStyle: token.italic ? 'italic' : undefined,
+        fontWeight: token.bold ? 600 : undefined,
+      }}
+    >
+      {token.text}
+    </span>
+  ));
+}
+
+function LeanStatement({
   statement,
   explorer,
   fileHref,
@@ -49,20 +124,7 @@ export function Statement({
                     {statement.startLine + i}
                   </span>
                   <span className="pr-3.5 whitespace-pre">
-                    {statement.tokens?.[i]
-                      ? statement.tokens[i].map((t, k) => (
-                          <span
-                            key={k}
-                            style={{
-                              color: t.color ?? undefined,
-                              fontStyle: t.italic ? 'italic' : undefined,
-                              fontWeight: t.bold ? 600 : undefined,
-                            }}
-                          >
-                            {t.text}
-                          </span>
-                        ))
-                      : line || ' '}
+                    {statement.tokens?.[i] ? <Tokens line={statement.tokens[i]} /> : line || ' '}
                   </span>
                 </span>
               ))}
@@ -136,11 +198,15 @@ export function Statement({
 export function SourceNotStored({
   params,
   sourceUrl,
+  generic = false,
+  snapshotHref,
 }: {
   /** The challenge's field values: the module and the theorem it names. */
   params: Record<string, unknown>;
   /** The module on GitHub at the commit, if there is one. */
   sourceUrl: string | null;
+  generic?: boolean;
+  snapshotHref?: string;
 }) {
   const names = Object.entries(params);
   return (
@@ -155,15 +221,37 @@ export function SourceNotStored({
           ))}
         </dl>
       )}
-      <p className="text-muted">
-        The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.
-        {sourceUrl && (
-          <>
-            {' '}
-            The <OriginalLink href={sourceUrl} /> on GitHub may have changed or been deleted since.
-          </>
-        )}
-      </p>
+      {generic ? (
+        snapshotHref && (
+          <Link href={snapshotHref} className="text-muted underline">
+            View pinned source
+          </Link>
+        )
+      ) : (
+        <p className="text-muted">
+          The source of this challenge isn’t stored on qedmarket, so it can’t be shown here.
+          {sourceUrl && (
+            <>
+              {' '}
+              The <OriginalLink href={sourceUrl} /> on GitHub may have changed or been deleted since.
+            </>
+          )}
+        </p>
+      )}
     </div>
+  );
+}
+
+export function VerifierRules({ presentation }: { presentation?: ChallengePresentationView }) {
+  if (!presentation?.rules) return null;
+  return (
+    <section aria-label="Verifier rules" className="mt-3 max-w-[760px] font-sans text-sm text-muted">
+      <p>{presentation.rules.text}</p>
+      {presentation.rulesUrl && (
+        <a className="underline hover:text-ink" href={presentation.rulesUrl}>
+          Verifier rules
+        </a>
+      )}
+    </section>
   );
 }

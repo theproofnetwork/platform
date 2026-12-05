@@ -138,7 +138,7 @@ describe('the first-trade screen (#171)', () => {
     const { firstTradeStatement } = await import('@/app/problems/[slug]/FirstTrade');
     const { shareHref } = await import('@/components/ShareDialog');
     const yes = firstTradeStatement({ side: 'yes', title: 'The Collatz conjecture', due: '15 Mar 2032' });
-    expect(yes).toBe('I bet that The Collatz conjecture will be proven in Lean by 15 Mar 2032. What do you think?');
+    expect(yes).toBe('I bet that The Collatz conjecture will be solved by 15 Mar 2032. What do you think?');
     expect(firstTradeStatement({ side: 'no', title: 'X', due: 'D' })).toContain("won't be proven");
     expect(shareHref('x', yes, 'https://qedmarket.com/problems/100')).toMatch(
       /^https:\/\/x\.com\/intent\/post\?text=I%20bet/,

@@ -11,6 +11,7 @@ import {
 } from '@/lib/exports';
 import { NO_RESUBMIT_WINDOW, RESUBMIT_WINDOW_MS } from '@/lib/submissions';
 import { ApiError } from './api/errors';
+import type { StoredExport } from '@/verify-worker/exports';
 import type { Db, Executor } from './ledger';
 import { requireSubmissionMethod } from './submission-methods';
 
@@ -25,7 +26,7 @@ export interface ExportStore {
     sha256: string,
     bytes: number,
   ): Promise<{ url: string; method: 'PUT'; headers: Record<string, string>; expiresAt: string }>;
-  exportStored(accountId: string, sha256: string): Promise<{ bytes: number; uploadedAt: string } | null>;
+  exportStored(accountId: string, sha256: string): Promise<StoredExport | null>;
 }
 
 let store: ExportStore | null = null;
@@ -133,7 +134,7 @@ export async function uploadedExport(
   database: Executor = getDb(),
   now: Date = new Date(),
   status: 409 | 422 = 422,
-): Promise<number> {
+): Promise<StoredExport> {
   const asked = await database
     .select({ bytes: exportUploads.bytes })
     .from(exportUploads)
@@ -150,5 +151,5 @@ export async function uploadedExport(
   if (there.bytes < 1 || there.bytes > MAX_EXPORT_BYTES || !asked.some((a) => a.bytes === there.bytes)) {
     throw new ApiError(status, 'export_not_uploaded', 'the stored file is not the one asked for; upload it again');
   }
-  return there.bytes;
+  return there;
 }

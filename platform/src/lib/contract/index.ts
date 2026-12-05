@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Fields, Parameters } from './parameters';
+import { FieldName, Fields, Parameters, RepositoryPath } from './parameters';
 
 /**
  * The contract between the verification Worker, the nodes and verifiers: the
@@ -164,12 +164,7 @@ export type SubmissionMethod = z.infer<typeof SubmissionMethod>;
 export const SubmissionMethodPresentation = z.strictObject({
   label: z.string().trim().min(1).max(80),
   instructions: z.string().trim().min(1).max(4000).optional(),
-  docsPath: z
-    .string()
-    .max(512)
-    .regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
-    .refine((path) => path.split('/').every((part) => part !== '.' && part !== '..'))
-    .optional(),
+  docsPath: RepositoryPath.optional(),
   upload: z
     .strictObject({
       extensions: z
@@ -184,6 +179,54 @@ export const SubmissionMethodPresentation = z.strictObject({
     .optional(),
 });
 export type SubmissionMethodPresentation = z.infer<typeof SubmissionMethodPresentation>;
+export const ChallengePresentation = z.strictObject({
+  titleFrom: FieldName.optional(),
+  rules: z
+    .strictObject({
+      text: z.string().trim().min(1).max(4000),
+      docsPath: RepositoryPath.optional(),
+    })
+    .optional(),
+  statement: z
+    .strictObject({
+      label: z.string().trim().min(1).max(80),
+      language: z
+        .string()
+        .regex(/^[a-z][a-z0-9_+-]{0,31}$/)
+        .optional(),
+      source: z.discriminatedUnion('kind', [
+        z.strictObject({ kind: z.literal('snapshotFile'), pathField: FieldName }),
+        z.strictObject({ kind: z.literal('checkOutput'), ref: Ref }),
+      ]),
+    })
+    .optional(),
+});
+export const ChallengePresentationView = ChallengePresentation.extend({ rulesUrl: z.string().optional() });
+export type ChallengePresentationView = z.infer<typeof ChallengePresentationView>;
+
+export const StatementLocation = z
+  .strictObject({
+    path: RepositoryPath,
+    startLine: z.number().int().min(1).max(1_000_000).optional(),
+    endLine: z.number().int().min(1).max(1_000_000).optional(),
+  })
+  .refine(
+    (location) =>
+      location.endLine === undefined || (location.startLine !== undefined && location.endLine >= location.startLine),
+    'invalid statement line range',
+  );
+export type StatementLocation = z.infer<typeof StatementLocation>;
+
+export const MAX_STATEMENT_TEXT = 20_000;
+export const StatementPreview = z.strictObject({
+  text: z
+    .string()
+    .min(1)
+    .max(MAX_STATEMENT_TEXT)
+    .refine((text) => text.isWellFormed() && !text.includes('\0')),
+  location: StatementLocation.optional(),
+});
+
 export const SubmissionMethodView = SubmissionMethod.extend({
   presentation: SubmissionMethodPresentation,
   docsUrl: z.string().optional(),
@@ -203,6 +246,7 @@ export const Manifest = z
     presentation: z
       .strictObject({
         submissionMethods: z.record(SubmissionMethodId, SubmissionMethodPresentation).optional(),
+        challenge: ChallengePresentation.optional(),
       })
       .optional(),
   })
@@ -216,6 +260,29 @@ export const Manifest = z
     for (const [name, entry] of Object.entries(m.entrypoints)) checkEntrypoint(name, entry, m.groups, fail);
     const check = m.entrypoints[CHECK_CHALLENGE];
     const source = m.parameters.challenge.source === 'required' ? ['challenge'] : [];
+    const display = m.presentation?.challenge;
+    const fields = m.parameters.challenge.fields;
+    if (
+      display?.titleFrom &&
+      (!Object.hasOwn(fields, display.titleFrom) || fields[display.titleFrom].type !== 'string')
+    ) {
+      fail('presentation.challenge.titleFrom must name a challenge string field');
+    }
+    const preview = display?.statement?.source;
+    if (preview?.kind === 'snapshotFile') {
+      const field = Object.hasOwn(fields, preview.pathField) ? fields[preview.pathField] : undefined;
+      if (source.length === 0 || field?.type !== 'string' || field.format !== 'repo_path' || field.optional) {
+        fail('snapshotFile needs a required repo_path field and a challenge repository');
+      }
+    }
+    if (preview?.kind === 'checkOutput') {
+      const [step, name] = preview.ref.split('.');
+      const producer = check?.steps.find((s) => s.name === step);
+      const output = producer?.outputs.find((o) => o.name === name);
+      if (!check?.evidence.includes(preview.ref) || !output?.json || producer?.forEach || output.maxBytes > 160_000) {
+        fail('checkOutput needs a retained JSON output of check_challenge, at most 160 KB');
+      }
+    }
     const presentations = m.presentation?.submissionMethods ?? {};
     const methods = submissionMethodsOf(m);
     if (m.submissionMethods && (Object.keys(methods).length < 1 || Object.keys(methods).length > 16))

@@ -1,3 +1,4 @@
+import { Manifest } from '@/lib/contract';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -126,6 +127,53 @@ const TWIN = [
 ].join('\n');
 
 describe('statements in search', () => {
+  it('indexes a declared snapshot statement and keeps each challenge in its own forecast series', async () => {
+    const alice = await personWithToken('alice');
+    const verifier = await lean();
+    const manifest = Manifest.parse({
+      ...verifier.manifest,
+      parameters: {
+        challenge: {
+          fields: {
+            task: { type: 'string', label: 'Task title' },
+            path: { type: 'string', label: 'Statement file', format: 'repo_path' },
+          },
+        },
+      },
+      presentation: {
+        challenge: {
+          titleFrom: 'task',
+          statement: { label: 'Problem statement', source: { kind: 'snapshotFile', pathField: 'path' } },
+        },
+      },
+    });
+    await db.update(verifiers).set({ manifest }).where(eq(verifiers.id, verifier.id));
+    const text = 'Find a certificate of equinumerosity.';
+    setSnapshotter(fakeSnapshotter({ 'tasks/a.txt': text, 'tasks/b.txt': 'Find a bijection.' }));
+    const git = { repoUrl: 'https://github.com/example/tasks', commit: '1'.repeat(40) };
+    const market = async (task: string, path: string, due: number, problem?: string) =>
+      api('POST', '/markets', {
+        token: alice.token,
+        body: {
+          verifier: verifier.id,
+          problem,
+          dueAt: inDays(due),
+          newChallenge: { title: task, locator: { git, params: { task, path } } },
+        },
+      });
+    const first = await market('Certificate A', 'tasks/a.txt', 10);
+    expect(first).toMatchObject({
+      status: 201,
+      body: { challenge: { statement: text, sourceUrl: `${git.repoUrl}/blob/${git.commit}/tasks/a.txt` } },
+    });
+    expect((await market('Certificate B', 'tasks/b.txt', 20, first.body.problem.id)).status).toBe(201);
+    expect(titlesOf(await get('/markets?q=equinumerosity'))).toEqual(['Certificate A']);
+    expect(titlesOf(await get('/markets?q=param.path%3Aa.txt'))).toEqual(['Certificate A']);
+    const forecast = await get(`/problems/${first.body.problem.id}/forecast`);
+    expect(forecast.expectedAt).toBeNull();
+    expect(forecast.series.map((s: { markets: unknown[] }) => s.markets.length)).toEqual([1, 1]);
+  });
+
   it('I18-AC1: a word only in the Lean statement finds the challenge', async () => {
     const alice = await personWithToken('alice');
     setSnapshotter(fakeSnapshotter({ 'Challenges/Twin.lean': TWIN }));

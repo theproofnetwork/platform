@@ -129,6 +129,7 @@ describe('F-227-AC3: the imports of a challenge’s module', () => {
     const challenge = await kept(MODULE, sha);
     const statements = await highlightedStatements([challenge.id]);
     const statement = statements[challenge.id];
+    if ('kind' in statement) throw new Error('expected a legacy Lean statement');
     expect(statement.found).toBe(true);
     expect(statement.code).toContain('theorem collatz');
     expect(statement.imports?.filter((i) => i.path).map((i) => i.path)).toEqual(['Prove2Me/Definitions/Foo.lean']);

@@ -27,10 +27,19 @@ export function blobUrl(
   module: string,
   lines?: { start: number; end: number },
 ): string | null {
+  return blobFileUrl(git, modulePath(module), lines);
+}
+
+/** A file in a pinned repository, with an optional line range. */
+export function blobFileUrl(
+  git: { repoUrl: string; commit: string },
+  path: string,
+  lines?: { start: number; end?: number },
+): string | null {
   const repo = githubRepo(git.repoUrl);
   if (!repo) return null;
-  const anchor = lines ? `#L${lines.start}-L${lines.end}` : '';
-  return `https://github.com/${repo}/blob/${git.commit}/${modulePath(module)}${anchor}`;
+  const anchor = lines ? `#L${lines.start}${lines.end === undefined ? '' : `-L${lines.end}`}` : '';
+  return `https://github.com/${repo}/blob/${git.commit}/${path.split('/').map(encodeURIComponent).join('/')}${anchor}`;
 }
 
 /** A Lean module name as `import` takes it: ASCII identifiers joined by dots (as `LEAN_NAME` in `locators.ts`). */
@@ -143,6 +152,17 @@ export interface Statement extends Excerpt {
   /** What the module imports, each with its file in the saved copy if it has one (#227); absent: none shown. */
   imports?: StatementImport[];
 }
+
+export interface VerifierStatement {
+  kind: 'verifier';
+  label: string;
+  code: string;
+  truncated: boolean;
+  location: import('./contract').StatementLocation | null;
+  tokens: StatementToken[][] | null;
+}
+
+export type MarketStatement = Statement | VerifierStatement;
 
 /** A piece of a highlighted line: its text and how it is shown. */
 export interface StatementToken {

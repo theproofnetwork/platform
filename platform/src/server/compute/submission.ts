@@ -17,8 +17,7 @@ export async function runSubmission(
   submission: Submission,
   challenge: Challenge,
   manifest: Manifest,
-  /** 0 for its first run; an operator's retry of a stalled one is the next (issue #109). */
-  attempt = 0,
+  options: { attempt?: number; legacyUpload?: boolean } = {},
 ): Promise<void> {
   const upload = submission.exportBytes !== null;
   const { entrypoint } = requireSubmissionMethod(
@@ -39,7 +38,12 @@ export async function runSubmission(
             tree: submission.sha256,
           },
         }
-      : { export: { key: exportKey(submission.accountId, submission.sha256), sha256: submission.sha256 } }),
+      : {
+          export: {
+            key: exportKey(submission.accountId, submission.sha256, options.legacyUpload),
+            sha256: submission.sha256,
+          },
+        }),
   };
   const payload: RunPayload = {
     manifest,
@@ -62,7 +66,7 @@ export async function runSubmission(
   await reserveSlice(tx, submission.accountId, manifest, entrypoint);
   await startRun(
     tx,
-    { accountId: submission.accountId, subject: subjectOf(submission.id, attempt), entrypoint, payload },
+    { accountId: submission.accountId, subject: subjectOf(submission.id, options.attempt), entrypoint, payload },
     new Date(),
   );
 }

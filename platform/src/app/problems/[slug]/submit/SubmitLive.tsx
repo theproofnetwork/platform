@@ -9,7 +9,7 @@ import { VerifierInput } from '@/components/VerifierInput';
 import { OriginalLink } from '@/components/OurCopy';
 import { MarketContract } from '../MarketContract';
 import { challengeExplorerPath } from '@/lib/source-view';
-import { SourceNotStored, Statement } from '../Statement';
+import { SourceNotStored, Statement, VerifierRules } from '../Statement';
 import {
   Button,
   EmptyState,
@@ -56,7 +56,7 @@ import {
   verifierNotice,
 } from '@/lib/submissions';
 import { shortId } from '@/lib/problem-numbers';
-import type { Statement as StatementJson } from '@/lib/statement';
+import type { MarketStatement as StatementJson } from '@/lib/statement';
 import { useDraft } from '@/components/useDraft';
 import { saveDraft, submitDraft, submitKey } from '@/lib/drafts';
 import { track } from '@/lib/track';
@@ -176,14 +176,21 @@ export function SubmitLive({ initial }: { initial: SubmitInitial }) {
       {statement ? (
         <Statement
           statement={statement}
-          explorer={challengeExplorerPath(problem, problem.markets, contracted.challenge.id, statement.filePath)}
+          original={contracted.challenge.sourceUrl}
           fileHref={(path) => challengeExplorerPath(problem, problem.markets, contracted.challenge.id, path)}
         />
       ) : (
-        contracted.challenge.locator.git && (
-          <SourceNotStored params={contracted.challenge.locator.params} sourceUrl={contracted.challenge.sourceUrl} />
+        (contracted.challenge.locator.git || Object.keys(contracted.challenge.locator.params).length > 0) && (
+          <SourceNotStored
+            params={contracted.challenge.locator.params}
+            sourceUrl={contracted.challenge.sourceUrl}
+            generic={!!contracted.verifier.challengePresentation || !contracted.challenge.locator.git}
+            snapshotHref={contracted.challenge.sources?.page}
+          />
         )
       )}
+
+      <VerifierRules presentation={contracted.verifier.challengePresentation} />
 
       {notice ? (
         // The verifier takes no submissions now (issue #82): say so instead of the form.

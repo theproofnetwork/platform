@@ -32,6 +32,7 @@ export async function challengeStatement(
   verifier: Pick<Verifier, 'manifest'>,
   options: { db?: Db } = {},
 ): Promise<Statement | null> {
+  if (verifier.manifest.presentation?.challenge?.statement) return null;
   const database = options.db ?? getDb();
   const { fields } = parametersOf(verifier).challenge;
   const moduleName = valueOf(fields, 'lean_module', challenge.params);

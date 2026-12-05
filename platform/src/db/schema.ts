@@ -1,3 +1,5 @@
+import type { StatementLocation } from '@/lib/contract';
+import type { Prize } from '@/lib/prizes';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -419,6 +421,7 @@ export const challenges = pgTable(
      * again (the API shows both as null). Display and search only, like `source`.
      */
     statement: text('statement'),
+    statementLocation: jsonb('statement_location').$type<StatementLocation>(),
     /**
      * How many lines the repository has at the commit (#78): every text file's, as its snapshot counted them
      * (`lineCount` in a fetch node's report). Null from a node from before it, or before this column: the
@@ -542,6 +545,8 @@ export const problems = pgTable(
     title: text('title').notNull(),
     /** Markdown with TeX math. Never decides anything. */
     description: text('description'),
+    /** A prize association curated by the platform. */
+    prize: jsonb('prize').$type<Prize>(),
     createdBy: uuid('created_by').references(() => accounts.id),
     createdAt: createdAt(),
     /** The latest comment's time, for "recently active" (`server/comments.ts`). */

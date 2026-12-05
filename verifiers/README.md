@@ -93,6 +93,38 @@ Images must be public, pinned by digest, for linux/amd64, under 10 GB packed, an
 
 Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}`: at most 5 tools, each a lower-case name (`a-z0-9-`) and a plain version (letters, digits and `.-+_`, at most 40 characters, not starting with `-`, and not a word for a moving target such as `latest`, `stable`, `nightly`, `main`, `master`, `head`, `any` or `none`). Its page shows them; the card shows them for an official verifier only. The slugs `lean`, `official` and `admin`, and those starting `lean-v<digit>`, `qed` or `proofexchange`, are reserved for admins. They belong to the commit you register and can't be changed later, so take them from that commit: for the Lean verifier, the workflow that publishes its images prints them (`versions.json`, read from its `toolchain/toolchain.lock`).
 
+## Challenge presentation
+
+Put challenge presentation in `presentation.challenge`. Use `titleFrom` to suggest the editable market
+title from a declared string field. Use `rules.text` for what traders should know and `rules.docsPath`
+for a file in the verifier repository, linked at the registered commit. Any declared field can have an
+`example` that passes that field's validation.
+
+A statement preview has a `label`, optional `language`, and a `source`. A repository-backed challenge
+can use a required string field with `format: "repo_path"`:
+
+```json
+{
+  "titleFrom": "task",
+  "statement": {
+    "label": "Challenge statement",
+    "language": "text",
+    "source": { "kind": "snapshotFile", "pathField": "statement_path" }
+  },
+  "rules": {
+    "text": "The certificate must establish the identity for every natural number n.",
+    "docsPath": "docs/rules.md"
+  }
+}
+```
+
+For a tailored preview, set `source` to `{ "kind": "checkOutput", "ref": "statement.preview" }`.
+The named `check_challenge` step declares that output as JSON, at most 160 KB, and lists it in `evidence`.
+Its value has a `text` string of up to 20,000 characters, and optionally a `location` with `path`,
+`startLine`, and `endLine` in the pinned challenge snapshot. Only the first passing check supplies the
+preview. Supported highlighting includes Lean 4, Python and JavaScript. Other languages display plain text.
+The preview is for reading and search. Use the existing `results` mapping for files later entry points judge.
+
 ## Submission methods
 
 Use `submissionMethods` to offer several workflows, including several with the same source. Each method

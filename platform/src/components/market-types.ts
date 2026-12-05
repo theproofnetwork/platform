@@ -1,3 +1,5 @@
+import type { ChallengePresentationView } from '@/lib/contract';
+import type { Prize } from '@/lib/prizes';
 /**
  * The JSON shapes of the `/api/v1` market endpoints, as a browser receives
  * them: money as decimal strings, times as ISO strings. The Zod schemas in
@@ -54,6 +56,7 @@ export interface MarketJson {
     official: boolean;
     /** What it checks with at its commit, by tool (issue #79). */
     versions: Record<string, string>;
+    challengePresentation?: ChallengePresentationView;
   };
   dueAt: string;
   /** The market maker that prices it (`lib/maker-ui.ts` says what a page shows for it), fixed when it opened (#408). */
@@ -131,6 +134,7 @@ export interface ProblemJson {
   shareUrl: string;
   title: string;
   description: string | null;
+  prize?: Prize | null;
   /** Labels to find it by (`lib/tags.ts`). */
   tags: string[];
   /** What its markets ask together: "Twin primes solved by …?". */

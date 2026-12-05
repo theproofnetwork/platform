@@ -61,12 +61,6 @@ function CardTip({ content, children }: { content: ReactNode; children: ReactNod
   );
 }
 
-/**
- * Whether a card names its market's verifier ("Lean 4"). Not while every market has the same one (#171): it
- * only takes room. The problem's page still shows it; turn this on when a second verifier is in use.
- */
-export const SHOW_VERIFIER = false;
-
 /** The frame every card shares: a box that links to the problem as a whole, with room for links of its own above it. */
 function Frame({
   href,
@@ -179,7 +173,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
   const m = card.markets.find((x) => x.id === card.focus) ?? card.markets[0];
   const href = problemPath(card.problem, m.slug);
   const due = <span className="whitespace-nowrap text-subtle">{dueLine(m)}</span>;
-  const verifier = SHOW_VERIFIER ? <VerifierMark verifier={card.verifier} className="text-subtle" /> : null;
+  const verifier = <VerifierMark verifier={card.verifier} className="text-subtle" />;
   const volume = <Volume micro={BigInt(m.volumeMicro)} />;
   const price = <Price m={m} />;
   const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 66} />;
@@ -213,7 +207,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
   const e = now?.expected ?? null;
   const a =
     e !== null ? (
-      <CardTip content="Expected solve date, from all its markets">
+      <CardTip content="Expected solve date for this challenge and verifier">
         <span className="whitespace-nowrap text-subtle">𝔼 {day(new Date(e))}</span>
       </CardTip>
     ) : (
@@ -247,7 +241,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
         size={size}
         title={<Title href={href} title={card.problem.title} size={size} />}
         a={a}
-        b={SHOW_VERIFIER ? <VerifierMark verifier={card.verifier} className="text-subtle" /> : null}
+        b={<VerifierMark verifier={card.verifier} className="text-subtle" />}
         volume={<Volume micro={totalVolumeMicro(card)} />}
         value={value}
         plot={plot}

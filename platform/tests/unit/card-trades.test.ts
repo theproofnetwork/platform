@@ -23,9 +23,9 @@ describe('market cards (#171)', () => {
     expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1]);
   });
 
-  it('F-171-AC8: no card names the verifier while there is only one', async () => {
+  it('market and challenge cards label their verifier', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('../../src/components/cards/Cards.tsx', import.meta.url), 'utf8');
-    expect(src).toContain('const SHOW_VERIFIER = false;');
+    expect(src.match(/<VerifierMark verifier=\{card.verifier\}/g)).toHaveLength(2);
   });
 });

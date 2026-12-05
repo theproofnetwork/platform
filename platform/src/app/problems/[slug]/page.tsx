@@ -61,7 +61,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   if (!comment || comment.removed || comment.problem.id !== problem.id) {
     // The problem's own preview: its question, the price and a chart of every market on it (`./image`).
     const description =
-      plainPreview(problem.description ?? '', 200) || 'A prediction market on a math problem, settled by Lean.';
+      plainPreview(problem.description ?? '', 200) || 'A prediction market settled by a machine-checked solution.';
     const image = {
       url: pageUrl(`${problemPath(problem)}/image`),
       ...COMMENT_IMAGE,

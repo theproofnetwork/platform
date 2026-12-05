@@ -122,7 +122,7 @@ async function draw(id: string): Promise<Response> {
           qedmarket
           <span style={{ width: 16, height: 16, background: C.ink, marginLeft: 8 }} />
         </span>
-        <span style={{ color: C.muted }}>Lean Markets</span>
+        <span style={{ color: C.muted }}>Proof markets</span>
       </div>
     </div>,
     COMMENT_IMAGE,

@@ -1,5 +1,7 @@
 'use client';
 
+import { NativeSelect } from '@/components/ui';
+
 import { SolvedMark } from './SolvedMark';
 import { isPending, MY_SUBMISSIONS_SHOWN, type SubmissionJson } from '@/lib/submissions';
 import { MySubmissions } from '@/components/MySubmissions';
@@ -49,20 +51,20 @@ import {
   Tip,
 } from '@/components/ui';
 import { cardVerifier, type CardJson } from '@/lib/cards';
-import { forecast } from '@/lib/forecast';
+import { forecast, forecastGroups, forecastLabel, forecastPair } from '@/lib/forecast';
 import { weightOf } from '@/lib/maker-ui';
 import { shownYes } from '@/lib/reference-price';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
 import { createPath, problemPath, submitPath } from '@/lib/paths';
-import type { Statement as StatementJson } from '@/lib/statement';
+import type { MarketStatement as StatementJson } from '@/lib/statement';
 import { AgentWorkButton } from './AgentWorkButton';
 import { FollowButton } from './FollowButton';
 import { ProblemTags } from './ProblemTags';
 import type { LinksJson } from './Links';
 import { Comments, type CommentListJson, type CommentThreadJson } from './Comments';
 import { challengeExplorerPath } from '@/lib/source-view';
-import { SourceNotStored, Statement } from './Statement';
+import { SourceNotStored, Statement, VerifierRules } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
 import { Holders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
@@ -73,7 +75,6 @@ import { BookAdmin } from './BookAdmin';
 import { BookDepth } from './BookDepth';
 import { marketHasBook } from '@/lib/book-view';
 import { Prize } from './Prize';
-import { problemPrize } from '@/lib/prizes';
 import { TradeBox } from './TradeBox';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
@@ -244,7 +245,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
 
   const markets = problem.markets;
   // Prize money someone else offers for it (lefttosolve.com/prizes), by its challenges' statements.
-  const prize = useMemo(() => problemPrize(markets.map((m) => m.challenge)), [markets]);
+  const prize = problem.prize ?? null;
   const picked = pickedMarket(markets, selectedId);
   const market = picked ?? leadMarket(markets);
   const live = markets.some((m) => !ended(m));
@@ -339,9 +340,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       onPick={(id) => select(id === picked?.id ? null : id)}
     />
   ) : null;
+  const timelineMarkets = markets.filter((m) => forecastPair(m) === forecastPair(market));
   const tradingWidget = (
     <TradingWidget
-      markets={markets}
+      markets={timelineMarkets}
       colorOf={colorOf}
       pickedId={picked?.id ?? null}
       focusId={focusId}
@@ -474,14 +476,20 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           {statement ? (
             <Statement
               statement={statement}
-              explorer={challengeExplorerPath(problem, markets, market.challenge.id, statement.filePath)}
+              original={market.challenge.sourceUrl}
               fileHref={(path) => challengeExplorerPath(problem, markets, market.challenge.id, path)}
             />
           ) : (
-            market.challenge.locator.git && (
-              <SourceNotStored params={market.challenge.locator.params} sourceUrl={market.challenge.sourceUrl} />
+            (market.challenge.locator.git || Object.keys(market.challenge.locator.params).length > 0) && (
+              <SourceNotStored
+                params={market.challenge.locator.params}
+                sourceUrl={market.challenge.sourceUrl}
+                generic={!!market.verifier.challengePresentation || !market.challenge.locator.git}
+                snapshotHref={market.challenge.sources?.page}
+              />
             )
           )}
+          <VerifierRules presentation={market.verifier.challengePresentation} />
           {!pro && (
             <>
               <DataSection
@@ -539,10 +547,14 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                     signedIn={viewer.signedIn}
                     positions={viewer.positions}
                     onFilled={onFilled}
-                    onTimeline={(kind = 'market') => {
-                      setTimelineKind(kind);
-                      setTimeline(true);
-                    }}
+                    onTimeline={
+                      timelineMarkets.filter((m) => m.status === 'open').length > 1
+                        ? (kind = 'market') => {
+                            setTimelineKind(kind);
+                            setTimeline(true);
+                          }
+                        : undefined
+                    }
                     problemTitle={problem.title}
                     shareUrl={problem.shareUrl}
                     shareImage={{
@@ -697,7 +709,7 @@ function Untrusted() {
       trigger={<Badge className="border-down/50 text-down normal-case">untrusted</Badge>}
       className="max-w-80 text-[13px] leading-normal"
     >
-      This is unverified user content: only the Lean statement decides. Always read the full source before trading.{' '}
+      This description is user-supplied. Read the challenge and its verifier’s rules before trading.{' '}
       <Link href="/pitfalls" className="text-accent underline">
         Common pitfalls and scam tactics
       </Link>
@@ -807,11 +819,21 @@ function DataSection({
     .map((p) => ({ at: Date.parse(p.at), v: p.prices[lineIndex] }))
     .filter((p): p is { at: number; v: number } => p.v !== null);
 
-  const open = markets.filter((m) => m.status === 'open');
+  const groups = forecastGroups(markets.filter((m) => m.status === 'open'));
+  const openMarkets = groups.map(([m]) => m);
+  const [pickedForecast, setPickedForecast] = useState<string | null>(null);
+  const open =
+    groups.find((group) => forecastPair(group[0]) === pickedForecast) ??
+    groups.find((group) => group.some((m) => m.id === focusId)) ??
+    groups[0] ??
+    [];
   const f = forecast(
     open.map((m) => ({ at: Date.parse(m.dueAt), price: yesOf(m), weight: weightOf(m, m.reference) })),
     now,
   );
+
+  const last = f?.curve.at(-1)?.at;
+  const predictionRange = ahead && last !== undefined && ahead[1] > now && ahead[1] <= last ? ahead : undefined;
 
   return (
     <section
@@ -887,6 +909,25 @@ function DataSection({
           )}
         </TabsContent>
         <TabsContent value="prediction" className="pt-4">
+          {groups.length > 1 && (
+            <label className="mb-3 inline-flex flex-wrap items-baseline gap-2 font-sans text-sm text-muted">
+              Forecast for
+              <NativeSelect
+                value={forecastPair(open[0])}
+                onChange={(e) => {
+                  setPickedForecast(e.target.value);
+                  const group = groups.find((g) => forecastPair(g[0]) === e.target.value);
+                  if (group) onAhead([now, Math.max(...group.map((m) => Date.parse(m.dueAt)))]);
+                }}
+              >
+                {groups.map(([m]) => (
+                  <option key={forecastPair(m)} value={forecastPair(m)}>
+                    {forecastLabel(m, openMarkets)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
           {f ? (
             <>
               <PredictionPlot
@@ -901,7 +942,7 @@ function DataSection({
                 axes
                 highlight={focusId}
                 onHighlight={onHover}
-                range={ahead ?? undefined}
+                range={predictionRange}
               />
               {f.expected === null && (
                 <p className="mt-2 font-sans text-[13px] text-subtle">
@@ -914,7 +955,7 @@ function DataSection({
                   <RangeBrush
                     start={f.from}
                     end={f.curve[f.curve.length - 1].at}
-                    value={ahead ?? [f.from, f.curve[f.curve.length - 1].at]}
+                    value={predictionRange ?? [f.from, f.curve[f.curve.length - 1].at]}
                     onChange={onAhead}
                     line={f.curve.map((p) => ({ at: p.at, v: p.price }))}
                     startLabel="now"
@@ -1081,6 +1122,7 @@ function SolvedBy({
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
 }) {
+  const mixed = forecastGroups(markets).length > 1;
   return (
     <div>
       <h2 className="border-b border-rule pb-2 text-[20px] font-normal">Solved by …?</h2>
@@ -1118,6 +1160,7 @@ function SolvedBy({
                     {/* Due today: the time, not the date (#78). */}
                     <span className="text-ink">
                       {day(m.dueAt) === day(new Date(now)) ? `${clock(m.dueAt)} UTC` : shortDay(m.dueAt)}
+                      {mixed && <span className="block font-sans text-xs text-muted">{forecastLabel(m, markets)}</span>}
                     </span>
                     <span className="text-muted">{money(m.volumeMicro, 0)}</span>
                     <span className="min-w-14 text-right whitespace-nowrap">

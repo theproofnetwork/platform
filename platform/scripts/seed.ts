@@ -1,3 +1,4 @@
+import { Manifest } from '@/lib/contract';
 import { indexSearchDocuments } from '@/server/search-index';
 /**
  * Fills the database with semi-realistic fake data, for development and demos:
@@ -487,6 +488,124 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     new Date(Date.now() - 30 * DAY),
   );
   return current;
+}
+
+const ODD_SUMS_FILE = 'challenges/odd-sums.txt';
+const ODD_SUMS_TASK = 'Sum of the first n odd numbers';
+
+async function seedVerifierPresentation(admin: Account, creator: Account, lean: Verifier) {
+  const alternate = await createVerifier({
+    name: 'Certificate checker',
+    description: 'Checks a proof of an arithmetic identity from a repository or a portable certificate.',
+    createdBy: admin.id,
+    locator: {
+      git: {
+        repoUrl: 'https://github.com/theproofnetwork/platform',
+        commit: sha1('certificate'),
+        sha256: sha256('certificate'),
+      },
+      folder: 'verifiers/certificate',
+      image: lean.image,
+    },
+    manifest: Manifest.parse({
+      ...standInWithExports,
+      name: 'certificate',
+      parameters: {
+        challenge: {
+          fields: {
+            task: { type: 'string', label: 'Challenge title', example: ODD_SUMS_TASK },
+            path: { type: 'string', format: 'repo_path', label: 'Statement file', example: ODD_SUMS_FILE },
+          },
+        },
+      },
+      entrypoints: {
+        verify_source: standInWithExports.entrypoints.verify,
+        check_certificate: standInWithExports.entrypoints.verify_export,
+      },
+      submissionMethods: {
+        repository: {
+          source: 'repository',
+          entrypoint: 'verify_source',
+          fields: {
+            proof: { type: 'string', format: 'repo_path', label: 'Proof file', example: 'proofs/odd-sums.json' },
+          },
+        },
+        certificate: {
+          source: 'upload',
+          entrypoint: 'check_certificate',
+          fields: {
+            encoding: { type: 'choice', label: 'Certificate format', options: ['JSON', 'CBOR'], example: 'JSON' },
+          },
+        },
+      },
+      presentation: {
+        challenge: {
+          titleFrom: 'task',
+          statement: {
+            label: 'Certificate challenge',
+            language: 'text',
+            source: { kind: 'snapshotFile', pathField: 'path' },
+          },
+          rules: { text: 'The certificate must establish the identity for every natural number n.' },
+        },
+        submissionMethods: {
+          repository: {
+            label: 'Submit a repository',
+            instructions: 'Give the path to the certificate in your committed repository.',
+          },
+          certificate: {
+            label: 'Upload a certificate',
+            instructions: 'Choose the certificate encoding and upload the generated file.',
+            upload: { extensions: ['.json', '.cbor'], mediaTypes: ['application/json', 'application/cbor'] },
+          },
+        },
+      },
+    }),
+  });
+  const first = await createChallenge(
+    {
+      verifierId: alternate.id,
+      createdBy: creator.id,
+      title: ODD_SUMS_TASK,
+      description: 'The same identity has separate markets for a portable certificate and for a Lean proof.',
+      locator: { git: CHALLENGE_REPO, params: { task: ODD_SUMS_TASK, path: ODD_SUMS_FILE } },
+    },
+    db,
+  );
+  const formal = await createChallenge(
+    {
+      verifierId: lean.id,
+      createdBy: creator.id,
+      title: 'Odd sums in Lean',
+      locator: { git: CHALLENGE_REPO, params: { module: 'Challenges.OddSums', theorem: 'oddSums' } },
+    },
+    db,
+  );
+  const opened = await createMarket(
+    {
+      creatorId: creator.id,
+      challengeId: first.challenge.id,
+      verifierId: alternate.id,
+      dueAt: new Date(Date.now() + 60 * DAY),
+    },
+    db,
+  );
+  for (const [challenge, verifier, days] of [
+    [first.challenge, alternate, 120],
+    [formal.challenge, lean, 90],
+    [formal.challenge, lean, 180],
+  ] as const) {
+    await createMarket(
+      {
+        problemId: opened.problemId,
+        creatorId: creator.id,
+        challengeId: challenge.id,
+        verifierId: verifier.id,
+        dueAt: new Date(Date.now() + days * DAY),
+      },
+      db,
+    );
+  }
 }
 
 async function seedChallenges(creators: Account[], verifierId: string) {
@@ -1972,6 +2091,9 @@ async function main() {
   const spec = process.env.SNAPSHOT_STORE;
   const copies = !!spec && spec !== 'queue';
   const repoFiles = Object.fromEntries(files.map((c) => [modulePath(c.module), c.lean!]));
+  repoFiles[ODD_SUMS_FILE] = 'For every natural number n, prove that the sum of the first n odd numbers is n².\n';
+  repoFiles['Challenges/OddSums.lean'] =
+    'import Mathlib\n\ntheorem oddSums (n : ℕ) : ∑ i ∈ Finset.range n, (2 * i + 1) = n ^ 2 := by\n  sorry\n';
   const readme = copies ? [fakeReadme({ ...CHALLENGE_REPO, commit: '' })] : [];
   const repoLines = [...Object.values(repoFiles), ...readme].reduce((n, text) => n + countedLines(text), 0);
   setSnapshotter(
@@ -1985,6 +2107,7 @@ async function main() {
   const verifier = await seedVerifier(dev.admin);
   const challenges = await seedChallenges([...people, dev.admin], verifier.id);
   const all = await seedMarkets(challenges, verifier, people);
+  await seedVerifierPresentation(dev.admin, dev.dev, verifier);
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
   const expired = all.filter((m) => m.expired);

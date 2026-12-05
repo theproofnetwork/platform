@@ -29,6 +29,21 @@ describe('parseSearch', () => {
     expect(parseSearch('`back ticks`').node).toEqual(text(['"back ticks"']));
   });
 
+  it('filters verifier-defined fields and leaves legacy aliases available', () => {
+    expect(parseSearch('param.task_name:"odd numbers"').node).toEqual({
+      kind: 'param',
+      key: 'task_name',
+      op: '=',
+      value: 'odd numbers',
+    });
+    expect(parseSearch('param.module!=Imports').node).toEqual({
+      kind: 'param',
+      key: 'module',
+      op: '!=',
+      value: 'Imports',
+    });
+  });
+
   it('reads every field with its operators and aliases', () => {
     const text = parseSearch('t:"twin primes" thm:twin_prime mod:NumberTheory repo:mathlib ver:lean by:alice');
     expect(text.errors).toEqual([]);

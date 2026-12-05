@@ -97,6 +97,43 @@ describe('a challenge', () => {
     expect((await db.select().from(wallets))[0].accountId).toBe(account);
   });
 
+  it('stores the first passing check’s declared preview and source location', async () => {
+    const withPreview = Manifest.parse({
+      ...raw({
+        steps: [step('build', ['job.challenge'], { outputs: [{ name: 'o', maxBytes: 512, json: true }] })],
+      }),
+      presentation: {
+        challenge: {
+          statement: { label: 'Statement', source: { kind: 'checkOutput', ref: 'build.o' } },
+        },
+      },
+    });
+    [verifier] = await db
+      .update(verifiers)
+      .set({ manifest: withPreview })
+      .where(eq(verifiers.id, verifier.id))
+      .returning();
+    await expect(ask()).rejects.toMatchObject(checking);
+    const location = { path: 'challenge.txt', startLine: 3, endLine: 5 };
+    await run({
+      outputs: [
+        {
+          name: 'o',
+          sha256: sha('7'),
+          bytes: 130,
+          value: {
+            text: 'Every integer is the sum of two consecutive triangular numbers or their negatives.',
+            location,
+          },
+        },
+      ],
+    });
+    await expect(ask()).resolves.toBeUndefined();
+    const [saved] = await db.select().from(challenges).where(eq(challenges.id, challenge.id));
+    expect(saved.statement).toContain('consecutive triangular numbers');
+    expect(saved.statementLocation).toEqual(location);
+  });
+
   it('gives submissions what the check made of it', async () => {
     await expect(ask()).rejects.toMatchObject(checking);
     await run();

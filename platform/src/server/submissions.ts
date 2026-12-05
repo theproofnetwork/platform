@@ -302,7 +302,7 @@ export async function createExportSubmission(
     throw new ApiError(422, 'invalid_job', 'this challenge has no snapshot, so no run can judge it');
   }
   await requireReady(pair.verifier, database, 'submissions');
-  const bytes = await uploadedExport(accountId, sha256, database, now);
+  const upload = await uploadedExport(accountId, sha256, database, now);
   await requireQuota(accountId, pair.verifier.manifest, database, method.entrypoint);
   let submission: Submission;
   try {
@@ -332,7 +332,7 @@ export async function createExportSubmission(
           repoUrl: null,
           commit: null,
           sha256,
-          exportBytes: bytes,
+          exportBytes: upload.bytes,
           exportSource: parsed.data.source ?? null,
           params,
           method: method.storedId,
@@ -342,7 +342,8 @@ export async function createExportSubmission(
           countsAt,
         })
         .returning();
-      if (fate === 'run') await runSubmission(tx, row, pair.challenge, pair.verifier.manifest);
+      if (fate === 'run')
+        await runSubmission(tx, row, pair.challenge, pair.verifier.manifest, { legacyUpload: upload.legacy });
       return row;
     });
   } catch (err) {
@@ -505,7 +506,7 @@ export async function releaseHeld(
         if (fate === 'hold') return null;
         if (fate === 'cancel') return 'cancel' as const;
         // An uploaded export may have waited longer than the store keeps it (issue #33): a run couldn't read it.
-        if (row.exportBytes !== null) await uploadedExport(row.accountId, row.sha256, tx, now);
+        const upload = row.exportBytes === null ? null : await uploadedExport(row.accountId, row.sha256, tx, now);
         const [pairRow] = await tx
           .select({ challenge: challenges, verifier: verifiers })
           .from(challenges)
@@ -516,7 +517,9 @@ export async function releaseHeld(
           .set({ heldAt: null })
           .where(eq(submissions.id, row.id))
           .returning();
-        await runSubmission(tx, released, pairRow.challenge, pairRow.verifier.manifest);
+        await runSubmission(tx, released, pairRow.challenge, pairRow.verifier.manifest, {
+          legacyUpload: upload?.legacy,
+        });
         return 'started' as const;
       });
       if (outcome === 'started') {

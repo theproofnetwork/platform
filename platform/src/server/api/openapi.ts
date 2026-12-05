@@ -472,7 +472,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['problems'],
       summary: 'When it gets solved',
       description:
-        'Its open markets read together: each due date’s YES price is P(solved by then). The prices are fitted to rise with the due date, linear in between from 0 now, and give 𝔼, the expected solve date given a solve by the last due date; also as it was a day ago.',
+        'Fits open markets separately for each challenge and verifier release. Within a series, prices are fitted to rise with the due date and estimate when the challenge will be solved. The response includes a day-ago estimate, when available. The top-level forecast summary is provided for a single series.',
       request: { params: idParam },
       ok: { status: 200, schema: S.ProblemForecast, description: 'The forecast.' },
       errors: { 404: 'not_found' },
@@ -1725,7 +1725,7 @@ export function openApiDocument() {
       title: 'qedmarket API',
       version: '1.0.0',
       description:
-        'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
+        'Prediction markets on verifiable problems, priced by LMSR and resolved by their pinned verifiers. ' +
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +

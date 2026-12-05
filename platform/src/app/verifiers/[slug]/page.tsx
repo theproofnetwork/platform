@@ -133,6 +133,17 @@ export default async function VerifierPage({ params }: Props) {
           repository={v.parameters.challenge.source === 'required'}
           fields={v.parameters.challenge.fields}
         />
+        {v.challengePresentation?.rules && (
+          <div>
+            <p className="text-muted">Challenge rules</p>
+            <p>{v.challengePresentation.rules.text}</p>
+            {v.challengePresentation.rulesUrl && (
+              <a href={v.challengePresentation.rulesUrl} className="text-xs text-accent underline">
+                Rule documentation
+              </a>
+            )}
+          </div>
+        )}
         {Object.entries(v.submissionMethods).map(([id, method]) => (
           <div key={id}>
             <FieldList

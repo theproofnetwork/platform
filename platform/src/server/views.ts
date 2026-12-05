@@ -1,3 +1,5 @@
+import { blobFileUrl } from '@/lib/statement';
+import { problemPrize } from '@/lib/prizes';
 import { nameMatches } from '@/lib/filters';
 import { semanticParts } from '@/lib/semantic-search';
 import type { SearchMode } from '@/lib/search-ranking';
@@ -206,7 +208,17 @@ export function presentChallenge(
     locator: { git, params: c.params },
     snapshot: snapshotOf(c),
     sources: sourcesOf('challenge', c),
-    sourceUrl: linkOf(git, parametersOf(v).challenge.fields, c.params),
+    sourceUrl: v.manifest.presentation?.challenge?.statement
+      ? git && c.statementLocation
+        ? blobFileUrl(
+            git,
+            c.statementLocation.path,
+            c.statementLocation.startLine === undefined
+              ? undefined
+              : { start: c.statementLocation.startLine, end: c.statementLocation.endLine },
+          )
+        : null
+      : linkOf(git, parametersOf(v).challenge.fields, c.params),
     // `''`: the file was read and doesn't declare the theorem (`schema.ts`).
     ...(texts === 'all' && { statement: c.statement || null }),
     createdAt: c.createdAt,
@@ -214,6 +226,8 @@ export function presentChallenge(
 }
 
 export function presentVerifier(v: Verifier) {
+  const challenge = v.manifest.presentation?.challenge;
+  const docs = challenge?.rules?.docsPath;
   return {
     id: v.id,
     slug: v.slug,
@@ -226,6 +240,12 @@ export function presentVerifier(v: Verifier) {
     },
     official: v.official,
     versions: cleanVersions(v.versions),
+    ...(challenge && {
+      challengePresentation: {
+        ...challenge,
+        rulesUrl: docs ? (blobFileUrl(v, docs) ?? undefined) : undefined,
+      },
+    }),
     deprecated: presentDeprecation(v),
     reusesArchivesOf: v.reusesArchivesOf,
     createdAt: v.createdAt,
@@ -242,8 +262,15 @@ export async function presentVerifierDetail(v: Verifier, database: Db = getDb())
         v.manifest.presentation?.submissionMethods?.[id] ??
         (method.source === 'repository'
           ? { label: 'A repository' }
-          : { label: 'An export you built', upload: { extensions: ['.zst'], mediaTypes: ['application/zstd'] } });
-      const docsUrl = presentation.docsPath ? `${v.repoUrl}/blob/${v.commit}/${presentation.docsPath}` : undefined;
+          : {
+              label: 'An export you built',
+              ...(v.repoUrl === 'https://github.com/theproofnetwork/lean-verifier' && {
+                instructions:
+                  'Use make_export.py in the build image for this release to create the compressed Lean export.',
+              }),
+              upload: { extensions: ['.zst'], mediaTypes: ['application/zstd'] },
+            });
+      const docsUrl = presentation.docsPath ? (blobFileUrl(v, presentation.docsPath) ?? undefined) : undefined;
       return [id, { ...method, presentation, docsUrl, ...(legacy && { legacy: true }) }];
     }),
   );
@@ -592,6 +619,11 @@ function searchPredicate(node: SearchNode): SQL {
         .flatMap((w) => (/^p\d+$/i.test(w) ? [numberOfRef(w)] : []))
         .filter((n) => n !== null);
       return numbers.length > 0 ? sql`(${words} or ${inArray(problems.number, numbers)})` : words;
+    }
+    case 'param': {
+      const field = sql`(${challenges.params}->>(${node.key}::text))`;
+      const match = node.op === '=' ? sql`ilike` : sql`not ilike`;
+      return sql`coalesce(${field} ${match} ${containsPattern(node.value)}, false)`;
     }
     case 'match': {
       const column = {
@@ -1214,6 +1246,7 @@ export async function presentProblem(p: Problem, database: Db = getDb()) {
     shareUrl: pageUrl(problemSharePath(p)),
     title: p.title,
     description: p.description,
+    prize: p.prize ?? problemPrize(items.filter((m) => m.verifier.official).map((m) => m.challenge)),
     tags: p.tags,
     createdBy: p.createdBy,
     question: problemQuestion(

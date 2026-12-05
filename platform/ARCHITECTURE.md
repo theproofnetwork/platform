@@ -181,6 +181,21 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
 The platform stores repositories as git bundles, copied when the challenge or the submission is made.
 What is in them is entirely the verifier's business.
 
+### Verifier presentation
+
+The registered manifest carries the challenge and submission presentation for that exact verifier release.
+Challenge presentation names an optional title field and supplies rules with a documentation link pinned to
+the verifier commit. For a statement preview, a verifier can point to a required repository path field or to
+a bounded JSON output of its first passing challenge check. Both use the pinned challenge or its check. The
+platform stores the preview text for the API and search, and renders it as text or highlighted code. The run
+and its verdict continue to use the declared verification inputs. Existing Lean releases keep using the
+platform's declaration extractor until a release declares its own preview.
+
+Market cards label the release they represent. Forecasts compare due dates within each challenge and verifier
+pair. The problem API provides one series per pair and keeps the original summary for a single series.
+Prize associations come from platform-owned problem data. A curated catalog still covers existing official
+Lean challenges from trusted repositories.
+
 ### Submission methods
 
 A verifier release can declare several `submissionMethods` with stable IDs. A method selects a repository or
@@ -408,7 +423,7 @@ terms. The choices, and why:
 - **Straight to R2.** The browser or agent PUTs the file to a presigned URL (`src/verify-worker/exports.ts`). A Worker's
   request body is far smaller than an export, and only the verification Worker holds the store's credentials, so the
   web app asks it to sign. The URL signs the length and the sha256, so R2 takes no other bytes under that name.
-- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>.zst`, `exportKey`). A file counts as uploaded only
+- **Keyed by account and hash** (`uploads/exports/<account>/<sha256>`, `exportKey`). A file counts as uploaded only
   by whoever sent its bytes: the hash is public on every submission's page, so a content-only key would let anyone
   submit someone else's export as their own. What is judged is still the hash: a pass on it is everybody's, as a
   commit's is.

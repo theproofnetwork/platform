@@ -144,6 +144,7 @@ export type SearchNode =
   | { kind: 'text'; include: string[]; exclude: string[] }
   /** A text field: contains (`=`) or does not (`!=`), case-insensitively. */
   | { kind: 'match'; field: (typeof TEXT_FIELDS)[number]; op: '=' | '!='; value: string }
+  | { kind: 'param'; key: string; op: '=' | '!='; value: string }
   | { kind: 'status'; op: '=' | '!='; value: StatusValue }
   /** The problem has the tag (`=`) or not (`!=`); `value` is normalized (`lib/tags.ts`). */
   | { kind: 'tag'; op: '=' | '!='; value: string }
@@ -178,7 +179,7 @@ type Token =
   | { t: 'phrase'; neg: boolean; text: string }
   | { t: 'field'; neg: boolean; key: string; op: string; value: string; raw: string };
 
-const FIELD = /^([A-Za-z]+)(!=|>=|<=|:|=|>|<)/;
+const FIELD = /^(param\.[a-z][a-z0-9_]{0,31}|[a-z]+)(!=|>=|<=|:|=|>|<)/i;
 
 function tokenize(input: string): Token[] {
   const out: Token[] = [];
@@ -225,7 +226,7 @@ function tokenize(input: string): Token[] {
     } else {
       const start = i;
       const head = FIELD.exec(input.slice(i));
-      if (head && ALIASES[head[1].toLowerCase()] !== undefined) {
+      if (head && (head[1].toLowerCase().startsWith('param.') || Object.hasOwn(ALIASES, head[1].toLowerCase()))) {
         i += head[0].length;
         const value = i < n && (input[i] === '"' || input[i] === '`') ? quoted() : bare();
         out.push({ t: 'field', neg, key: head[1].toLowerCase(), op: head[2], value, raw: input.slice(start, i) });
@@ -305,6 +306,11 @@ function fieldNode(tok: Extract<Token, { t: 'field' }>, empty: string[], unreada
   }
   if (value === '') {
     empty.push(`“${tok.raw}”: no value`);
+    return null;
+  }
+  if (tok.key.startsWith('param.')) {
+    if (op === '=' || op === '!=') return { kind: 'param', key: tok.key.slice(6), op, value };
+    unreadable.push(`“${tok.raw}”: ${tok.key} takes : or !=`);
     return null;
   }
   if (isTextField(field)) {
@@ -474,7 +480,7 @@ export function parseSearch(input: string): ParsedSearch {
       } else if (tok.t === 'field') {
         const unreadable: string[] = [];
         node = fieldNode(tok, errors, unreadable);
-        if (node) fields.add(ALIASES[tok.key]);
+        if (node && Object.hasOwn(ALIASES, tok.key)) fields.add(ALIASES[tok.key]);
         else if (unreadable.length > 0) {
           // Not a filter after all: the text as typed, as a phrase (#275).
           const f = fragment(tok.raw, true);

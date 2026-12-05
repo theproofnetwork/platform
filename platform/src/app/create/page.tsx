@@ -81,6 +81,7 @@ async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>
       description: v.description,
       source: v.parameters.challenge.source,
       fields: v.parameters.challenge.fields,
+      presentation: v.challengePresentation,
       checks: await checks(v.id),
       state: v.state,
       card: cardVerifier(v),

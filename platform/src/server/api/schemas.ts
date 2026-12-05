@@ -1,6 +1,12 @@
 import { SEARCH_MODES } from '@/lib/search-ranking';
 import { z } from 'zod';
-import { Manifest, Sha256 as Sha256Hex, SubmissionMethodId, SubmissionMethodView } from '@/lib/contract';
+import {
+  ChallengePresentationView,
+  Manifest,
+  Sha256 as Sha256Hex,
+  SubmissionMethodId,
+  SubmissionMethodView,
+} from '@/lib/contract';
 import { AnyValues, Parameters } from '@/lib/contract/parameters';
 import {
   COMMENT_REMOVAL_REASON_MAX,
@@ -230,7 +236,7 @@ export const Challenge = z
     }),
     statement: z.string().nullable().optional().meta({
       description:
-        'The theorem’s declaration with its doc comment, as Lean source, from the module at the pinned commit; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. Only with one market or challenge (`GET /markets/{id}`), never in a list or a summary. For reading only: the verifier checks the real statement.',
+        'The displayed statement from the pinned snapshot or the verifier’s first passing challenge check; searched by `GET /markets?q=`. `null` when the file isn’t available or doesn’t declare the theorem. Only with one market or challenge (`GET /markets/{id}`), never in a list or a summary. For reading only: the verifier checks the real statement.',
     }),
     createdAt: Timestamp,
   })
@@ -257,6 +263,7 @@ export const Verifier = z
     name: z.string(),
     description: z.string().nullable(),
     locator: VerifierLocator,
+    challengePresentation: ChallengePresentationView.optional(),
     official: z.boolean().meta({
       description: 'Checked and maintained by the platform (shown with a tick); otherwise third-party.',
     }),
@@ -632,7 +639,7 @@ export const MarketListQuery = PageQuery.extend({
     .meta({ description: 'Only markets with this status. Omitted or `all`: every status.' }),
   q: z.string().max(SEARCH_MAX_LENGTH).optional().meta({
     description:
-      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, Lean names, description and Lean statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A filter whose value can’t be read is searched as text instead and listed in `asText`; one with no value is left out and listed in `ignored`.',
+      'A search, in the home page’s syntax. Words are full-text search of the challenge’s title, slug, declared fields, description and statement (the last word also matches as a prefix); `"a phrase"`, `-word`, `OR` and `( )` work. Filters: `param.<field>:` `title:` `theorem:` `module:` `repo:` `verifier:` `creator:` (contains; `!=` for does not), `status:open|closed|resolved`, `due<2027-06` (a UTC year, month or day), `yes>=70` (YES price in %), `volume>100` (in `$𝕚`), `trades>=5`; numbers and dates take `: = != > < >= <=`. `-` negates a filter or group. A filter whose value can’t be read is searched as text instead and listed in `asText`; one with no value is left out and listed in `ignored`.',
   }),
   sort: z.enum(MARKET_SORTS).optional().meta({
     description:
@@ -691,6 +698,17 @@ export const Problem = z
     shareUrl: PageUrl.meta({ description: 'The short link to share it by, `/p/<slug>`, which opens its page.' }),
     title: z.string(),
     description: z.string().nullable().meta({ description: 'Markdown with TeX math. Decides nothing.' }),
+    prize: z
+      .object({
+        problem: z.string(),
+        amount: z.string(),
+        approx: z.string().optional(),
+        offeredBy: z.string(),
+        url: z.string(),
+        rules: z.string().optional(),
+        relation: z.enum(['statement', 'implies', 'variant']),
+      })
+      .nullable(),
     tags: Tags,
     question: z.string().meta({
       description: 'What its markets ask, together: `<title> solved by …?` when they are all `solved_by`.',
@@ -919,40 +937,50 @@ export const PriceHistory = z
       'A market’s YES price over time, oldest first: the price it opened at, then the last fill in each of `points` equal slices of time from its first fill to now. Empty before any fill. Since 2026-12-04 (issue #219) a point after a fill is the market’s reference price at that fill when it has one, else the price the fill left; the two are equal while no resting order is near the price.',
   });
 
-export const ProblemForecast = z
-  .object({
-    now: Timestamp,
-    markets: z.array(
-      z.object({
-        id: Id,
-        slug: z.string(),
-        dueAt: Timestamp,
-        yes: Price.meta({
-          description:
-            'YES now: the market’s P(solved by `dueAt`). Since 2026-12-04 (issue #219) its reference price when it has one (`Market.reference`), else the market maker’s price; equal while no resting order is near the price.',
-        }),
-        yesDayAgo: Price.nullable().meta({ description: 'YES a day ago; null if it has never traded.' }),
-        fitted: Price.meta({
-          description: 'The non-decreasing fit to the YES prices (isotonic regression) at this due date.',
-        }),
-        weight: z.number().min(0).optional().meta({
-          description:
-            'Added 2026-12-04 (issue #219). What this market’s price counts for in the fit: the market maker’s depth plus the resting orders’ depth near the price, as `b` in micro-shares (only the ratios between markets count). A market’s `b` while no order rests near its price.',
-        }),
+const ForecastSeries = z.object({
+  markets: z.array(
+    z.object({
+      id: Id,
+      slug: z.string(),
+      dueAt: Timestamp,
+      yes: Price.meta({
+        description:
+          'YES now: the market’s P(solved by `dueAt`). Since 2026-12-04 (issue #219) its reference price when it has one (`Market.reference`), else the market maker’s price; equal while no resting order is near the price.',
       }),
-    ),
-    expectedAt: TimestampOrNull.meta({
-      description:
-        '𝔼: the expected solve date given a solve by the last due date, from the fit, linear between due dates from 0 now.',
+      yesDayAgo: Price.nullable().meta({ description: 'YES a day ago; null if it has never traded.' }),
+      fitted: Price.meta({
+        description: 'The non-decreasing fit to the YES prices (isotonic regression) at this due date.',
+      }),
+      weight: z.number().min(0).optional().meta({
+        description:
+          'Added 2026-12-04 (issue #219). What this market’s price counts for in the fit: the market maker’s depth plus the resting orders’ depth near the price, as `b` in micro-shares (only the ratios between markets count). A market’s `b` while no order rests near its price.',
+      }),
     }),
-    expectedDayAgoAt: TimestampOrNull.meta({ description: '𝔼 from the prices a day ago.' }),
-    solvedByLast: Price.nullable().meta({ description: 'P(solved by the last due date) under the fit.' }),
-    monotone: z.boolean().meta({ description: 'Whether the YES prices already rise with the due date.' }),
-  })
-  .meta({
-    id: 'ProblemForecast',
-    description: 'What a problem’s open markets say together about when it gets solved (issue #77).',
-  });
+  ),
+  expectedAt: TimestampOrNull.meta({
+    description:
+      '𝔼: the expected solve date given a solve by the last due date, from the fit, linear between due dates from 0 now.',
+  }),
+  expectedDayAgoAt: TimestampOrNull.meta({ description: '𝔼 from the prices a day ago.' }),
+  solvedByLast: Price.nullable().meta({ description: 'P(solved by the last due date) under the fit.' }),
+  monotone: z.boolean().meta({ description: 'Whether the YES prices already rise with the due date.' }),
+});
+
+export const ProblemForecast = ForecastSeries.extend({
+  now: Timestamp,
+  series: z
+    .array(
+      ForecastSeries.extend({
+        challenge: z.object({ id: Id, title: z.string() }),
+        verifier: z.object({ id: Id, name: z.string(), slug: z.string() }),
+      }),
+    )
+    .meta({ description: 'One fit per challenge and verifier release.' }),
+}).meta({
+  id: 'ProblemForecast',
+  description:
+    'Forecasts for open markets grouped by challenge and verifier release. The top-level dates and solved probability are null when several series exist. Each market’s fitted value comes from its own series.',
+});
 
 export const FollowState = z.object({ problemId: Id, following: z.boolean() }).meta({ id: 'FollowState' });
 
@@ -2649,12 +2677,9 @@ export const BookFadePending = z
     lowTicks: z.number(),
     highTicks: z.number(),
     sizeMicro: Micro,
-    since: z
-      .number()
-      .meta({
-        description:
-          'When the depth for the step that pulls this level was first seen, in milliseconds since the epoch.',
-      }),
+    since: z.number().meta({
+      description: 'When the depth for the step that pulls this level was first seen, in milliseconds since the epoch.',
+    }),
     dueAt: z
       .number()
       .meta({ description: 'When the level is pulled if the depth is still there: `since` plus the hold.' }),

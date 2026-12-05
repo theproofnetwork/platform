@@ -130,6 +130,19 @@ describe('the upload (issue #33)', () => {
     await expect(exportStored(store, acct, sha('1'), now, answer(500))).rejects.toThrow();
   });
 
+  it('uses the old suffix only when the format-neutral export is missing', async () => {
+    const keys: string[] = [];
+    const send = async (url: string | URL | Request) => {
+      const key = new URL(String(url)).pathname;
+      keys.push(key);
+      return key.endsWith('.zst')
+        ? new Response(null, { headers: { 'content-length': '77', 'last-modified': now.toUTCString() } })
+        : new Response(null, { status: 404 });
+    };
+    expect(await exportStored(store, acct, sha('2'), now, send)).toMatchObject({ bytes: 77, legacy: true });
+    expect(keys).toEqual([`/b/${exportKey(acct, sha('2'))}`, `/b/${exportKey(acct, sha('2'), true)}`]);
+  });
+
   it('I33-AC9: a source is a plain https link, or none', () => {
     const ok = { export: { sha256: sha('1') }, source: 'https://github.com/me/proof' };
     expect(ExportLocator.safeParse(ok).success).toBe(true);

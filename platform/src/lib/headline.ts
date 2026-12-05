@@ -13,10 +13,10 @@ export const HEADLINE_COOKIE = 'headline';
 export const HEADLINE_TEST_RUNNING: boolean = false;
 
 export const HEADLINES = {
-  a: { title: 'Bet on what gets proved.', subtitle: 'Prediction markets on math, settled by the Lean proof checker.' },
+  a: { title: 'Bet on what gets proved.', subtitle: 'Prediction markets on math, settled by machine-checked proofs.' },
   b: {
     title: 'Prediction markets for math problems.',
-    subtitle: 'Bet on which theorems will be proven in Lean, and when.',
+    subtitle: 'Bet on which problems will be solved, and when.',
   },
 } as const;
 
