@@ -24,6 +24,7 @@ export type EventKind =
   | 'market.resumed'
   | 'market.voided'
   | 'market.void_refused'
+  | 'market.maker_changed'
   | 'order.placed'
   | 'transfer.sent'
   | 'account.created'

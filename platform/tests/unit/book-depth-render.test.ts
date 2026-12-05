@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { marketHasBook, toBookView } from '@/lib/book-view';
 import { makerInfo } from '@/lib/book-view';
+import { depthRows } from '@/lib/book-depth';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh() {}, push() {} }), usePathname: () => '/' }));
-const { BookDepth, BookDepthView } = await import('@/app/problems/[slug]/BookDepth');
+const { BookDepth, BookDepthView, bookLines } = await import('@/app/problems/[slug]/BookDepth');
 
 const level = (n: number, others: string) => ({ level: n, makerMicro: '5000000', othersMicro: others, ownMicro: '0' });
 const view = toBookView({
@@ -58,5 +59,36 @@ describe('F-219-book-render: the book shows when the market is chosen by ?market
     const tradeMarket = (picked && markets.find((m) => m.id === picked.id)) ?? markets[0];
     expect(tradeMarket.id).toBe('b');
     expect(marketHasBook(tradeMarket)).toBe(true);
+  });
+});
+
+describe('F-219-book-pinned: the viewer own levels beyond the near rows stay in sight', () => {
+  const M = 1_000_000n;
+  const lv = (n: number, others = 0n, own = 0n) => ({
+    level: n,
+    makerMicro: 5n * M,
+    othersMicro: others,
+    ownMicro: own,
+  });
+  const bids = (own: number | null, other: number | null) =>
+    Array.from({ length: 20 }, (_, i) => 49 - i).map((n) => lv(n, n === other ? 9n * M : 0n, n === own ? 3n * M : 0n));
+  const rowsOf = (lines: { kind: string }[]) => lines.filter((l) => l.kind === 'row').length;
+
+  it('an own order at level 30 is pinned after a gap row, below the five near rows', () => {
+    const { bids: shown } = bookLines(depthRows({ asks: [], bids: bids(30, null) }), 5);
+    expect(shown.map((l) => l.kind)).toEqual(['row', 'row', 'row', 'row', 'row', 'gap', 'row']);
+    const last = shown[6];
+    expect(last.kind === 'row' && last.r.row.from).toBe(30);
+  });
+
+  it('an order of someone else that deep is not pinned, and an own order near the price needs no gap', () => {
+    expect(bookLines(depthRows({ asks: [], bids: bids(null, 30) }), 5).bids).toHaveLength(5);
+    expect(bookLines(depthRows({ asks: [], bids: bids(47, null) }), 5).bids).toHaveLength(5);
+  });
+
+  it('the full book lists every level', () => {
+    const { bids: all } = bookLines(depthRows({ asks: [], bids: bids(30, null) }), Infinity);
+    expect(rowsOf(all)).toBe(20);
+    expect(all.some((l) => l.kind === 'gap')).toBe(false);
   });
 });

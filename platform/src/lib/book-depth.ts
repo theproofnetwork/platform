@@ -221,3 +221,21 @@ export function spreadPct(rows: DepthRows): number | null {
   if (rows.asks.length === 0 || rows.bids.length === 0) return null;
   return Math.round((levelPct(rows.asks[0].from) - levelPct(rows.bids[0].to)) * 10) / 10;
 }
+
+/**
+ * What the bars of one book view are drawn against: the largest single level, but not above the level at the 90th
+ * percentile when one giant order would flatten the rest (that bar then runs the full width).
+ */
+export function barScale(rows: readonly DepthRow[]): bigint {
+  const sizes = rows.map(rowTotal).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sizes.length === 0) return 0n;
+  return sizes[Math.floor((sizes.length - 1) * 0.9)];
+}
+
+/** The bar of one level, from that level's own size (not the running total): its width and the viewer's part of it, in percent, the viewer's part as a share of the bar. */
+export function levelBar(row: DepthRow, scale: bigint): { width: number; yours: number } {
+  const total = rowTotal(row);
+  if (scale <= 0n || total <= 0n) return { width: 0, yours: 0 };
+  const width = Math.min(100, Math.round((Number(total) / Number(scale)) * 1000) / 10);
+  return { width, yours: Math.round((Number(row.yoursMicro) / Number(total)) * 1000) / 10 };
+}

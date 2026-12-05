@@ -306,9 +306,11 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
   `limit`: in the message, in `details.maxSharesMicro`, and with the price it ends at in `details.priceAfter`), and a
   quote carries the same size as `maxSharesMicro` (`null` for the LMSR), which the trade box shows. Resolve, void and the redeem of pairs are the engine's and unchanged: they move money
   between accounts, and the pool covers every claim.
-- **The pages.** The descriptor has no closed forms (`curve` is `UNPRICED`: the trading widget stages no trade on a book
-  market; `collateralDepth` is off: no depth text on the create page). The trade box sizes a stake against the book's own
-  integer prices (`sharesForStake`). The shown price is the LMSR's curve.
+- **The pages.** The trading widget stages trades on a book market with `lib/book-curve.ts`: the LMSR's price at the
+  position, the book's own integer cost (`orderCostMicro`), so a staged order is not refused for costing more than shown;
+  a book with several layers (re-anchored) has no curve (`UNPRICED`). `collateralDepth` is off: no depth text on the
+  create page. The trade box sizes a stake against the book's own integer prices (`sharesForStake`). The shown price is
+  the LMSR's curve.
 - **Unreadable levels.** A market whose `maker_params` cannot be read is refused (`invalid_market`) and `money:check` names it.
 - **The fade (#219, `specs/market-maker.md` 7.1).** Where real orders give depth, the maker takes back its own unfilled levels
   and offers them again when the depth goes (`lib/book-fade.ts`, pure; `server/book-fade.ts`, the hook and the admin reads).

@@ -5,7 +5,8 @@ import { levelsOf } from '@/lib/book-levels';
 import { orderCostMicro } from '@/lib/book-order';
 import { leanOf, makerTotal, planOrder, type RestingOrder } from '@/lib/matching';
 import type { MakerUi } from '@/lib/maker-ui';
-import { NO_DEPTH, UNPRICED } from '@/lib/price-curve';
+import { bookCurve } from '@/lib/book-curve';
+import { NO_DEPTH, type PriceCurve } from '@/lib/price-curve';
 
 /**
  * The book's descriptor for the pages (issue #219, `specs/market-maker.md`): what they show for a market it prices.
@@ -13,14 +14,16 @@ import { NO_DEPTH, UNPRICED } from '@/lib/price-curve';
  * more to sell past 99% (or below 1%). Its depth is the creator's collateral, as
  * the LMSR's is.
  *
- * What it does not give the pages yet: closed forms for the price curve (`curve` is `UNPRICED`: the trading widget
- * stages no trade on a book market) and for the create page's slider text (`NO_DEPTH`, `collateralDepth` off).
- * The curve's cost is not the book's, which is the chord of it, so the LMSR's closed forms would say a number the
- * server does not charge. The trade box asks the book itself, in integers (`sharesForStake`).
+ * Its price curve (`curve`, what the trading widget stages trades with) is the LMSR's price at the position with the
+ * book's own integer cost (`lib/book-curve.ts`): the curve's cost is not the book's, which is the chord of it, so the
+ * LMSR's closed forms would say a number the server does not charge. The trade box asks the book itself too
+ * (`sharesForStake`). What it does not give yet is the create page's slider text (`NO_DEPTH`, `collateralDepth` off).
  */
 
 /** The books the pages built for a size, so that a trade box asking again does not build 980 levels again. */
 const BUILT = new Map<number, Book>();
+/** Their curves, by size: the trading widget asks for one on every render. */
+const CURVES = new Map<number, PriceCurve>();
 
 function bookOf(b: number): Book {
   let book = BUILT.get(b);
@@ -115,7 +118,16 @@ export const BOOK_UI: MakerUi = {
     }
     return low;
   },
-  curve: () => UNPRICED,
+  // The LMSR's price at the position, the book's own cost (#219): book and LMSR markets of one problem stage together.
+  curve(b) {
+    let curve = CURVES.get(b);
+    if (!curve) {
+      curve = bookCurve(bookOf(b));
+      if (CURVES.size >= 32) CURVES.delete(CURVES.keys().next().value!);
+      CURVES.set(b, curve);
+    }
+    return curve;
+  },
   weight: (b) => b,
   depthModel: NO_DEPTH,
 };

@@ -1,17 +1,19 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { cn, SectionHeading } from '@/components/ui';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { cn, Dialog, DialogContent, DialogTitle, DialogTrigger, SectionHeading } from '@/components/ui';
 import type { OutcomeLabel } from '@/components/market-types';
 import {
   cumulative,
-  cumulativeBar,
+  barScale,
+  levelBar,
   depthRows,
   levelRangeLabel,
   mirrorDepth,
-  nearest,
   spreadPct,
   type CumulativeRow,
+  type DepthRow,
+  type DepthRows,
 } from '@/lib/book-depth';
 import { fetchBook, makerInfo, type BookView, type MakerStateJson } from '@/lib/book-view';
 import type { MakerStateInfo } from '@/lib/maker-state';
@@ -98,70 +100,175 @@ export function BookDepthView({
   /** A click on a row's price: the side of the order that meets it, and the level in the shown outcome's price. */
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
-  const { asks, bids, spread } = useMemo(() => {
+  const model = useMemo(() => {
     const all = view ? depthRows(outcome === 'yes' ? view.depth : mirrorDepth(view.depth)) : { asks: [], bids: [] };
-    const drawn = nearest(all, NEAR);
-    return { asks: cumulative(drawn.asks), bids: cumulative(drawn.bids), spread: spreadPct(all) };
+    return { ...bookLines(all, NEAR), full: bookLines(all, Infinity), spread: spreadPct(all) };
   }, [view, outcome]);
-  const max = [...asks, ...bids].reduce((m, r) => (r.totalMicro > m ? r.totalMicro : m), 0n);
+  const { asks, bids, spread } = model;
   const last = price === undefined ? null : outcome === 'yes' ? price : 1 - price;
+  const toggle = <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />;
 
   return (
     <section className="mt-8" aria-label="The book">
       <div className="flex items-center justify-between gap-3">
         <SectionHeading>Book</SectionHeading>
-        <div className="inline-flex border border-rule text-xs" role="group" aria-label="Show the book as">
-          {(['yes', 'no'] as const).map((o) => (
-            <button
-              key={o}
-              type="button"
-              aria-pressed={outcome === o}
-              onClick={() => onOutcome?.(o)}
-              className={cn(
-                'min-h-7 px-3 max-sm:min-h-11 max-sm:px-5',
-                outcome === o ? 'bg-ink text-bg' : 'text-muted hover:text-ink',
-              )}
-            >
-              {o === 'yes' ? 'Yes' : 'No'}
-            </button>
-          ))}
+        <div className="flex items-center gap-3">
+          {view && (
+            <Dialog>
+              <DialogTrigger className="cursor-pointer text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:flex max-sm:min-h-11 max-sm:items-center">
+                Full book
+              </DialogTrigger>
+              <DialogContent className="w-[min(520px,calc(100vw-32px))]">
+                <div className="mb-2 flex h-7 items-center gap-3 pr-8">
+                  <DialogTitle className="font-serif text-lg font-normal">Book</DialogTitle>
+                  <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />
+                </div>
+                <FullBookTable
+                  lines={model.full}
+                  spread={spread}
+                  last={last}
+                  outcome={outcome}
+                  onPick={onPick}
+                  label={`${outcome === 'yes' ? 'Yes' : 'No'} book, every level`}
+                />
+              </DialogContent>
+            </Dialog>
+          )}
+          {toggle}
         </div>
       </div>
       {view && <MakerState state={maker} className="mt-1" />}
       {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
       {view && (
-        <div className="mt-2 text-xs tabular-nums" role="table" aria-label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}>
-          <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
-            <span role="columnheader">Price</span>
-            <span role="columnheader" className="text-right">
-              Shares
-            </span>
-            <span role="columnheader" className="text-right">
-              Total
-            </span>
-          </div>
-          {[...asks].reverse().map((r) => (
-            <Row key={r.row.key} r={r} max={max} tone="ask" outcome={outcome} onPick={onPick} />
-          ))}
-          <div
-            role="row"
-            aria-label="Spread and last price"
-            className="flex h-[22px] items-center justify-between border-y border-rule bg-highlight px-2 text-muted max-sm:h-8"
-          >
-            <span>Spread {spread === null ? '–' : `${spread.toFixed(1)}%`}</span>
-            <span>Last {last === null ? '–' : pct(last, true)}</span>
-          </div>
-          {bids.map((r) => (
-            <Row key={r.row.key} r={r} max={max} tone="bid" outcome={outcome} onPick={onPick} />
-          ))}
-          {asks.length === 0 && bids.length === 0 && (
-            <p className="px-2 py-2 text-muted italic">Nothing is offered right now.</p>
-          )}
-        </div>
+        <BookTable
+          asks={asks}
+          bids={bids}
+          spread={spread}
+          last={last}
+          outcome={outcome}
+          onPick={onPick}
+          label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+        />
       )}
-      {view && [...asks, ...bids].some((r) => r.yoursMicro > 0n) && <Legend />}
+      {view && [...asks, ...bids].some((l) => l.kind === 'row' && l.r.yoursMicro > 0n) && <Legend />}
     </section>
+  );
+}
+
+export type Line = { kind: 'row'; r: CumulativeRow } | { kind: 'gap'; key: string };
+
+/**
+ * The lines of each side, the asks far to near (the order drawn, top down) and the bids near to far. Beyond the
+ * `near` rows only the viewer's own levels show, after one gap line, so that their orders are never out of sight.
+ */
+export function bookLines(all: DepthRows, near: number): { asks: Line[]; bids: Line[] } {
+  const side = (rows: DepthRow[], tone: 'ask' | 'bid'): Line[] => {
+    const sums = cumulative(rows);
+    const shown: Line[] = sums.slice(0, near).map((r) => ({ kind: 'row', r }));
+    const pinned: Line[] = sums
+      .slice(near)
+      .filter((r) => r.row.yoursMicro > 0n)
+      .map((r) => ({ kind: 'row', r }));
+    const gap: Line[] = pinned.length > 0 ? [{ kind: 'gap', key: `gap-${tone}` }] : [];
+    return tone === 'ask' ? [...pinned.reverse(), ...gap, ...shown.reverse()] : [...shown, ...gap, ...pinned];
+  };
+  return { asks: side(all.asks, 'ask'), bids: side(all.bids, 'bid') };
+}
+
+function OutcomeToggle({ outcome, onOutcome }: { outcome: OutcomeLabel; onOutcome?: (outcome: OutcomeLabel) => void }) {
+  return (
+    <div className="inline-flex border border-rule text-xs" role="group" aria-label="Show the book as">
+      {(['yes', 'no'] as const).map((o) => (
+        <button
+          key={o}
+          type="button"
+          aria-pressed={outcome === o}
+          onClick={() => onOutcome?.(o)}
+          className={cn(
+            'min-h-7 px-3 max-sm:min-h-11 max-sm:px-5',
+            outcome === o ? 'bg-ink text-bg' : 'text-muted hover:text-ink',
+          )}
+        >
+          {o === 'yes' ? 'Yes' : 'No'}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The whole book in a scrollable box, opened on the spread line. */
+function FullBookTable({
+  lines,
+  ...rest
+}: Omit<Parameters<typeof BookTable>[0], 'asks' | 'bids'> & { lines: { asks: Line[]; bids: Line[] } }) {
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = box.current;
+    const row = el?.querySelector<HTMLElement>('[aria-label="Spread and last price"]');
+    if (el && row) el.scrollTop = row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2;
+  }, []);
+  return (
+    <div ref={box} className="relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]">
+      <BookTable {...rest} asks={lines.asks} bids={lines.bids} />
+    </div>
+  );
+}
+
+function BookTable({
+  asks,
+  bids,
+  spread,
+  last,
+  outcome,
+  onPick,
+  label,
+}: {
+  asks: Line[];
+  bids: Line[];
+  spread: number | null;
+  last: number | null;
+  outcome: OutcomeLabel;
+  onPick?: (side: 'buy' | 'sell', level: number) => void;
+  label: string;
+}) {
+  // Each level's bar against the largest single level shown.
+  const max = barScale([...asks, ...bids].flatMap((l) => (l.kind === 'row' ? [l.r.row] : [])));
+  const line = (l: Line, tone: 'ask' | 'bid'): ReactNode =>
+    l.kind === 'gap' ? (
+      <div key={l.key} role="row" aria-label="Levels not shown" className="h-4 px-2 leading-none text-muted">
+        <span role="cell" aria-hidden>
+          ⋯
+        </span>
+      </div>
+    ) : (
+      <Row key={l.r.row.key} r={l.r} max={max} tone={tone} outcome={outcome} onPick={onPick} />
+    );
+  return (
+    <div className="mt-2 text-xs tabular-nums" role="table" aria-label={label}>
+      <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
+        <span role="columnheader">Price</span>
+        <span role="columnheader" className="text-right">
+          Shares
+        </span>
+        <span role="columnheader" className="text-right">
+          Total
+        </span>
+      </div>
+      {asks.map((l) => line(l, 'ask'))}
+      <div
+        role="row"
+        aria-label="Spread and last price"
+        className="flex h-[22px] items-center justify-between border-y border-rule bg-highlight px-2 text-muted max-sm:h-8"
+      >
+        <span>Spread {spread === null ? '–' : `${spread.toFixed(1)}%`}</span>
+        <span>Last {last === null ? '–' : pct(last, true)}</span>
+      </div>
+      {bids.map((l) => line(l, 'bid'))}
+      {asks.length === 0 && bids.length === 0 && (
+        <p className="px-2 py-2 text-muted italic">Nothing is offered right now.</p>
+      )}
+    </div>
   );
 }
 
@@ -197,13 +304,11 @@ function Row({
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
   const { row } = r;
-  const bar = cumulativeBar(r, max);
+  const bar = levelBar(r.row, max);
   const maker = row.makerTakenMicro + row.makerOpenMicro;
   const label = levelRangeLabel(row.from, row.to);
   const tip = `Market maker ${shares(maker, 1)} · Others ${shares(row.othersMicro, 1)} · Yours ${shares(row.yoursMicro, 1)}`;
   const color = tone === 'ask' ? 'text-down' : 'text-up';
-  // A part of the bar as a share of the bar.
-  const of = (part: number) => (bar.width > 0 ? (part / bar.width) * 100 : 0);
   const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
@@ -212,7 +317,7 @@ function Row({
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
         <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
           <span className={cn('h-full flex-1 opacity-30', tint)} />
-          <span className={cn('h-full', PART.yours.swatch)} style={{ width: `${of(bar.yours)}%` }} />
+          <span className={cn('h-full opacity-50', PART.yours.swatch)} style={{ width: `${bar.yours}%` }} />
         </span>
       </span>
       <span role="cell" className="relative flex items-center gap-1 max-sm:self-stretch">

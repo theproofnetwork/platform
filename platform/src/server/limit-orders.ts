@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation } from '@/db/errors';
 import {
+  accounts,
   markets,
   orders,
   outcomes,
@@ -475,6 +476,9 @@ const empty = (): Held => ({ yes: 0n, no: 0n });
  */
 export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<BookTradeResult> {
   const { market, board, accountId, order, rest } = input;
+  // A banned account is refused first, whatever the size: as for the other markets, which lock the account before pricing.
+  const [who] = await tx.select().from(accounts).where(eq(accounts.id, accountId));
+  requireTradingAccount(who, accountId);
   if (order.sizeMicro <= 0n || order.sizeMicro > MAX_TRADE_MICRO) {
     throw new EngineError('invalid_size', `an order is from 1 to ${MAX_TRADE_MICRO} micro-shares`);
   }
@@ -537,6 +541,14 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       heldRows.filter((r) => r.accountId === id),
     );
 
+  // The limit before the holdings, as for the other markets (`runTrade`).
+  if (rest === null && input.maxCostMicro !== null && walk.costMicro > input.maxCostMicro) {
+    throw new EngineError('slippage_exceeded', 'price moved past the limit', {
+      costMicro: walk.costMicro.toString(),
+      maxCostMicro: input.maxCostMicro.toString(),
+    });
+  }
+
   // No naked shorts, and no sale of what another open sale holds: a sale needs its whole size free.
   const side = order.outcome;
   if (order.action === 'sell') {
@@ -571,12 +583,6 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   }
   const takerPairs = pairs.get(accountId) ?? 0n;
   const feeMicro = crossed ? tradeFeeMicro(walk.sharesMicro, walk.costMicro, await getTradeFeeBps(tx)) : 0n;
-  if (rest === null && input.maxCostMicro !== null && walk.costMicro > input.maxCostMicro) {
-    throw new EngineError('slippage_exceeded', 'price moved past the limit', {
-      costMicro: walk.costMicro.toString(),
-      maxCostMicro: input.maxCostMicro.toString(),
-    });
-  }
   // A buy that rests keeps its cash in the maker's account, at its limit price for what is left of it.
   const escrowMicro =
     rest !== null && order.action === 'buy' && restMicro > 0n ? cashAt(order.limitTicks!, restMicro) : 0n;
