@@ -191,6 +191,8 @@ describe.skipIf(!local || !chromePath)('phones (#333)', () => {
       await signIn(page);
       // The seed's book market (#219): twin-primes-2027-09-30 of problem 101.
       await open(page, '/problems/101?market=twin-primes-2027-09-30', 360);
+      // The page hydrates as the server drew it: a mismatch is the dev server's error dialog, which covers the page.
+      expect(page.messages.filter((m) => /hydrat/i.test(m))).toEqual([]);
       expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
       const opener = `[...document.querySelectorAll('button[aria-expanded][aria-controls]')].pop()`;
       // A book market shows its reference price, Yes and No, in the bar.
@@ -212,6 +214,7 @@ describe.skipIf(!local || !chromePath)('phones (#333)', () => {
         return out;
       })()`);
       expect(small).toEqual([]);
+      expect(page.messages.filter((m) => /hydrat/i.test(m))).toEqual([]);
       expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
     },
   );

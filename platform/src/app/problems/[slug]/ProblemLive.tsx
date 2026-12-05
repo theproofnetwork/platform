@@ -200,7 +200,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [version, setVersion] = useState(0);
   // The timeline estimator, in a dialog opened from the trade box (#171).
   const [timeline, setTimeline] = useState(false);
-  const [now] = useState(() => Date.now());
+  const now = useMountedNow(initial.problem.markets);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
   const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
@@ -774,7 +774,7 @@ function DataSection({
 }) {
   const [tab, setTab] = useState<Tab>('history');
   const [linear, setLinear] = useState(false);
-  const [now] = useState(() => Date.now());
+  const now = useMountedNow(markets);
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
   const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
   const times = points.map((p) => Date.parse(p.at));
@@ -991,6 +991,20 @@ function Activity({
       {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
     </>
   );
+}
+
+/**
+ * "Now" for the charts and the markets list. The server and the first client render must agree, or React reports a
+ * hydration mismatch (the chart's end differs by the milliseconds between the two) and the dev overlay covers the page
+ * (#333). So the first value comes from the data (the latest market creation) and the clock is read once mounted.
+ */
+function useMountedNow(markets: readonly { createdAt: string }[]): number {
+  const [now, setNow] = useState(() =>
+    markets.reduce((latest, m) => Math.max(latest, Date.parse(m.createdAt) || 0), 0),
+  );
+  // The clock is read after the first render on purpose: the server cannot know it.
+  useEffect(() => setNow(Date.now()), []); // eslint-disable-line react-hooks/set-state-in-effect
+  return now;
 }
 
 /** Calls `onVisible` when it scrolls into view: put it after a list that loads more at its end. */
