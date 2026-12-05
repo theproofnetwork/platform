@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { cn, Dialog, DialogContent, DialogTitle, DialogTrigger, SectionHeading } from '@/components/ui';
+import { Button, cn, Dialog, DialogContent, DialogTitle, DialogTrigger, SectionHeading } from '@/components/ui';
 import type { OutcomeLabel } from '@/components/market-types';
 import {
   cumulative,
@@ -32,9 +32,11 @@ const NEAR = 5;
 export function BookDepth({
   market,
   tick,
+  inTab,
 }: {
   market: { id: string; outcomes: { label: string; price: number }[]; makerState?: MakerStateJson };
   tick: unknown;
+  inTab?: boolean;
 }) {
   const [view, setView] = useState<BookView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -64,6 +66,7 @@ export function BookDepth({
   return (
     <BookDepthView
       view={view}
+      inTab={inTab}
       failed={failed}
       maker={makerInfo(market.makerState)}
       price={market.outcomes.find((o) => o.label === 'yes')?.price}
@@ -89,9 +92,11 @@ export function BookDepthView({
   outcome = 'yes',
   onOutcome,
   onPick,
+  inTab = false,
 }: {
   view: BookView | null;
   failed: boolean;
+  inTab?: boolean;
   maker: MakerStateInfo;
   /** The YES price now, 0 to 1. */
   price?: number;
@@ -109,11 +114,11 @@ export function BookDepthView({
   const toggle = <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />;
 
   return (
-    <section className="mt-8" aria-label="The book">
-      <div className="flex items-center justify-between gap-3">
-        <SectionHeading>Book</SectionHeading>
+    <section className={inTab ? 'flex min-h-0 flex-1 flex-col' : 'mt-8'} aria-label="The book">
+      <div className={cn('flex items-center gap-3', inTab ? 'shrink-0 justify-end' : 'justify-between')}>
+        {!inTab && <SectionHeading>Book</SectionHeading>}
         <div className="flex items-center gap-3">
-          {view && (
+          {view && !inTab && (
             <Dialog>
               <DialogTrigger className="cursor-pointer text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:flex max-sm:min-h-11 max-sm:items-center">
                 Full book
@@ -123,7 +128,7 @@ export function BookDepthView({
                   <DialogTitle className="font-serif text-lg font-normal">Book</DialogTitle>
                   <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />
                 </div>
-                <FullBookTable
+                <ScrollableBookTable
                   lines={model.full}
                   spread={spread}
                   last={last}
@@ -137,20 +142,34 @@ export function BookDepthView({
           {toggle}
         </div>
       </div>
-      {view && <MakerState state={maker} className="mt-1" />}
+      {view && <MakerState state={maker} className="mt-1 shrink-0" />}
       {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
-      {view && (
-        <BookTable
-          asks={asks}
-          bids={bids}
-          spread={spread}
-          last={last}
-          outcome={outcome}
-          onPick={onPick}
-          label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
-        />
-      )}
+      {view &&
+        (inTab ? (
+          <ScrollableBookTable
+            lines={model.full}
+            spread={spread}
+            last={last}
+            outcome={outcome}
+            onPick={onPick}
+            pickRow
+            stickyHeader
+            label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+            className="min-h-0 max-h-none flex-1 focus-visible:outline-1 focus-visible:outline-ink"
+            tabIndex={0}
+          />
+        ) : (
+          <BookTable
+            asks={asks}
+            bids={bids}
+            spread={spread}
+            last={last}
+            outcome={outcome}
+            onPick={onPick}
+            label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+          />
+        ))}
       {view && [...asks, ...bids].some((l) => l.kind === 'row' && l.r.yoursMicro > 0n) && <Legend />}
     </section>
   );
@@ -197,19 +216,32 @@ function OutcomeToggle({ outcome, onOutcome }: { outcome: OutcomeLabel; onOutcom
   );
 }
 
-/** The whole book in a scrollable box, opened on the spread line. */
-function FullBookTable({
+/** The whole book in a scrollable box that starts at the spread. */
+function ScrollableBookTable({
   lines,
+  className,
+  tabIndex,
   ...rest
-}: Omit<Parameters<typeof BookTable>[0], 'asks' | 'bids'> & { lines: { asks: Line[]; bids: Line[] } }) {
+}: Omit<Parameters<typeof BookTable>[0], 'asks' | 'bids'> & {
+  lines: { asks: Line[]; bids: Line[] };
+  className?: string;
+  tabIndex?: number;
+}) {
   const box = useRef<HTMLDivElement | null>(null);
+  const { outcome } = rest;
   useEffect(() => {
     const el = box.current;
     const row = el?.querySelector<HTMLElement>('[aria-label="Spread and last price"]');
     if (el && row) el.scrollTop = row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2;
-  }, []);
+  }, [outcome]);
   return (
-    <div ref={box} className="relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]">
+    <div
+      ref={box}
+      className={cn('relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]', className)}
+      tabIndex={tabIndex}
+      role={tabIndex === undefined ? undefined : 'region'}
+      aria-label={tabIndex === undefined ? undefined : 'Order book levels'}
+    >
       <BookTable {...rest} asks={lines.asks} bids={lines.bids} />
     </div>
   );
@@ -222,6 +254,8 @@ function BookTable({
   last,
   outcome,
   onPick,
+  pickRow,
+  stickyHeader,
   label,
 }: {
   asks: Line[];
@@ -230,6 +264,8 @@ function BookTable({
   last: number | null;
   outcome: OutcomeLabel;
   onPick?: (side: 'buy' | 'sell', level: number) => void;
+  pickRow?: boolean;
+  stickyHeader?: boolean;
   label: string;
 }) {
   // Each level's bar against the largest single level shown.
@@ -242,11 +278,17 @@ function BookTable({
         </span>
       </div>
     ) : (
-      <Row key={l.r.row.key} r={l.r} max={max} tone={tone} outcome={outcome} onPick={onPick} />
+      <Row key={l.r.row.key} r={l.r} max={max} tone={tone} outcome={outcome} pickRow={pickRow} onPick={onPick} />
     );
   return (
     <div className="mt-2 text-xs tabular-nums" role="table" aria-label={label}>
-      <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
+      <div
+        role="row"
+        className={cn(
+          'grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase',
+          stickyHeader && 'sticky top-0 z-20 border-b border-rule bg-bg',
+        )}
+      >
         <span role="columnheader">Price</span>
         <span role="columnheader" className="text-right">
           Shares
@@ -265,9 +307,7 @@ function BookTable({
         <span>Last {last === null ? '–' : pct(last, true)}</span>
       </div>
       {bids.map((l) => line(l, 'bid'))}
-      {asks.length === 0 && bids.length === 0 && (
-        <p className="px-2 py-2 text-muted italic">No bids or asks.</p>
-      )}
+      {asks.length === 0 && bids.length === 0 && <p className="px-2 py-2 text-muted italic">No bids or asks.</p>}
     </div>
   );
 }
@@ -296,12 +336,14 @@ function Row({
   tone,
   outcome,
   onPick,
+  pickRow,
 }: {
   r: CumulativeRow;
   max: bigint;
   tone: 'ask' | 'bid';
   outcome: OutcomeLabel;
   onPick?: (side: 'buy' | 'sell', level: number) => void;
+  pickRow?: boolean;
 }) {
   const { row } = r;
   const bar = levelBar(r.row, max);
@@ -312,6 +354,8 @@ function Row({
   const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
+  // Stretch the price button to the row without adding a second keyboard stop.
+  const stretch = pickRow && !!onPick;
   return (
     <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2 max-sm:h-11">
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
@@ -320,16 +364,23 @@ function Row({
           <span className={cn('h-full opacity-50', PART.yours.swatch)} style={{ width: `${bar.yours}%` }} />
         </span>
       </span>
-      <span role="cell" className="relative flex items-center gap-1 max-sm:self-stretch">
+      <span role="cell" className={cn('flex items-center gap-1 max-sm:self-stretch', !stretch && 'relative')}>
         {onPick ? (
-          <button
+          <Button
             type="button"
-            className={cn('cursor-pointer hover:underline max-sm:h-full max-sm:min-w-16 max-sm:text-left', color)}
+            size="text"
+            variant="ghost"
+            className={cn(
+              'hover:underline max-sm:h-full max-sm:min-w-16 max-sm:text-left',
+              tone === 'ask' ? 'text-down hover:text-down' : 'text-up hover:text-up',
+              stretch &&
+                'after:absolute after:inset-0 after:z-10 after:content-[""] hover:after:bg-ink/5 focus-visible:outline-none focus-visible:after:outline-1 focus-visible:after:-outline-offset-1 focus-visible:after:outline-ink',
+            )}
             onClick={() => onPick(tone === 'ask' ? 'buy' : 'sell', level)}
             aria-label={`${tone === 'ask' ? 'Buy' : 'Sell'} ${outcome.toUpperCase()} at ${levelRangeLabel(level, level)}`}
           >
-            {label}
-          </button>
+            <span className="relative">{label}</span>
+          </Button>
         ) : (
           <span className={color}>{label}</span>
         )}

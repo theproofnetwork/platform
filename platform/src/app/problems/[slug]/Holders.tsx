@@ -1,12 +1,25 @@
 'use client';
 
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AccountTick } from '@/components/AccountHandle';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { BlockSkeleton } from '@/components/Skeleton';
-import { Badge, Button, EmptyState, Fine, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Fine,
+  ScrollArea,
+  SegmentedControl,
+  Table,
+  TableBody,
+  Td,
+  Th,
+} from '@/components/ui';
+import { forecastLabel } from '@/lib/forecast';
 import { shares, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 
@@ -28,25 +41,34 @@ export interface HoldersJson {
 }
 
 type Holder = HoldersJson['items'][number];
+type Side = 'yes' | 'no';
+type HolderFilter = 'all' | Side;
+type HolderSort = { by: 'total' | Side; direction: 'ascending' | 'descending' };
+
+const holderRequest = (market: MarketJson) => `${market.id}:${market.status}:${market.orderCount}`;
+
+async function fetchHolders(id: string, signal?: AbortSignal): Promise<HoldersJson> {
+  const response = await fetch(`/api/v1/markets/${id}/holders?limit=100`, { signal });
+  if (!response.ok) throw new Error(`Could not load holders (${response.status})`);
+  return response.json() as Promise<HoldersJson>;
+}
 
 /** Holders shown in each column to begin with, and how many more each press of "Load more" adds. */
 export const HOLDERS_SHOWN = 10;
 
 /**
  * Who holds the market, and once it is resolved what each account made in it (#217): the market's page's view of the
- * exact positions every profile shows already. The "Holders" tab beside Discussion and Activity. Read when the page
- * opens and again whenever the market gets a trade or changes phase (the page's poll tells), not on a timer of its
- * own.
+ * exact positions every profile shows already. The tab reads when it mounts and again whenever the market
+ * gets a trade or changes phase (the page's poll tells).
  */
 export function Holders({ market, several = false }: { market: MarketJson; several?: boolean }) {
   const [holders, setHolders] = useState<{ marketId: string; data: HoldersJson } | null>(null);
   const [failed, setFailed] = useState(false);
   // A trade or a verdict changes who holds what; nothing else on the market does.
-  const key = `${market.id}:${market.status}:${market.orderCount}`;
+  const key = holderRequest(market);
   useEffect(() => {
     let current = true;
-    fetch(`/api/v1/markets/${market.id}/holders?limit=100`)
-      .then((res) => (res.ok ? (res.json() as Promise<HoldersJson>) : Promise.reject(new Error(String(res.status)))))
+    fetchHolders(market.id)
       .then((data) => {
         if (!current) return;
         setHolders({ marketId: market.id, data });
@@ -71,6 +93,240 @@ export function Holders({ market, several = false }: { market: MarketJson; sever
         <BlockSkeleton className="h-24 w-full" />
       )}
     </div>
+  );
+}
+
+/** The pro layout shows one row per account and market, using the same public positions as the default tab. */
+export function ProblemHolders({
+  markets,
+  picked,
+  colorOf,
+  focusId,
+  onHover,
+  onClear,
+}: {
+  markets: MarketJson[];
+  picked: MarketJson | null;
+  colorOf: (id: string) => string;
+  focusId: string | null;
+  onHover: (id: string | null) => void;
+  onClear: () => void;
+}) {
+  const visible = picked ? [picked] : markets;
+  const request = visible.map(holderRequest).join(',');
+  const scope = picked?.id ?? 'all';
+  const [filter, setFilter] = useState<HolderFilter>('all');
+  const [sort, setSort] = useState<HolderSort>({ by: 'total', direction: 'descending' });
+  const [results, setResults] = useState<{
+    scope: string;
+    markets: Map<string, HoldersJson>;
+    failed: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const ids = request
+      .split(',')
+      .filter(Boolean)
+      .map((key) => key.split(':')[0]);
+    void Promise.allSettled(ids.map((id) => fetchHolders(id, controller.signal))).then((responses) => {
+      if (controller.signal.aborted) return;
+      const data = new Map<string, HoldersJson>();
+      responses.forEach((result, index) => {
+        if (result.status === 'fulfilled') data.set(ids[index], result.value);
+      });
+      setResults({ scope, markets: data, failed: data.size < ids.length });
+    });
+    return () => controller.abort();
+  }, [request, scope]);
+
+  const options = markets.map((market) => ({
+    id: market.id,
+    label: markets.some((other) => other.id !== market.id && other.label === market.label)
+      ? `${market.label} · ${forecastLabel(market, markets)}`
+      : market.label,
+  }));
+  const current = results?.scope === scope ? results : null;
+  return (
+    <>
+      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        {picked && markets.length > 1 && (
+          <p className="flex items-center gap-2 font-sans text-[13px] text-muted">
+            <MarketDot color={colorOf(picked.id)} />
+            Holders {options.find((market) => market.id === picked.id)?.label ?? picked.label}
+            <Button type="button" variant="link" onClick={onClear}>
+              show all
+            </Button>
+          </p>
+        )}
+        <SegmentedControl
+          aria-label="Filter holders by outcome"
+          className="ml-auto w-fit"
+          value={filter}
+          onValueChange={setFilter}
+          options={[
+            { value: 'all', label: 'All', selectedClassName: 'px-2.5' },
+            { value: 'yes', label: 'YES', selectedClassName: 'px-2.5' },
+            { value: 'no', label: 'NO', selectedClassName: 'px-2.5' },
+          ]}
+        />
+      </div>
+      {current ? (
+        <>
+          {current.failed && <Fine className="shrink-0">Some market holders could not be loaded.</Fine>}
+          {(current.markets.size > 0 || !current.failed) && (
+            <MarketHoldersTable
+              key={`${scope}:${filter}`}
+              filter={filter}
+              sort={sort}
+              onSort={setSort}
+              markets={options.flatMap((market) => {
+                const data = current.markets.get(market.id);
+                return data ? [{ ...market, data }] : [];
+              })}
+              colorOf={colorOf}
+              focusId={focusId}
+              onHover={onHover}
+            />
+          )}
+        </>
+      ) : (
+        <BlockSkeleton className="h-24 w-full" />
+      )}
+    </>
+  );
+}
+
+function MarketDot({ color }: { color?: string }) {
+  return (
+    color && (
+      <span aria-hidden="true" className="inline-block size-2 shrink-0 rounded-full" style={{ background: color }} />
+    )
+  );
+}
+
+export function MarketHoldersTable({
+  markets,
+  filter,
+  sort,
+  onSort,
+  colorOf,
+  focusId,
+  onHover,
+}: {
+  markets: { id: string; label: string; data: HoldersJson }[];
+  filter: HolderFilter;
+  sort: HolderSort;
+  onSort: (sort: HolderSort) => void;
+  colorOf?: (id: string) => string;
+  focusId?: string | null;
+  onHover?: (id: string | null) => void;
+}) {
+  const [shown, setShown] = useState(30);
+  const rows = markets.flatMap((market) =>
+    market.data.items.map((holder) => {
+      const yes = heldOf(holder, 'yes');
+      const no = heldOf(holder, 'no');
+      return { market, holder, yes, no, total: yes + no };
+    }),
+  );
+  if (rows.length === 0) {
+    const voided = markets.length === 1 && markets[0].data.status === 'voided';
+    return <EmptyState>{voided ? 'Voided: nobody holds it.' : 'Nobody holds it yet.'}</EmptyState>;
+  }
+  const visible = filter === 'all' ? rows : rows.filter((row) => row[filter] > 0n);
+  visible.sort((a, b) => {
+    const x = a[sort.by];
+    const y = b[sort.by];
+    if (x === y) return a.holder.handle.localeCompare(b.holder.handle);
+    const order = x < y ? -1 : 1;
+    return sort.direction === 'ascending' ? order : -order;
+  });
+  const hasResults = markets.some((market) => market.data.status === 'resolved');
+  const total = markets.reduce((count, market) => count + market.data.total, 0);
+  return (
+    <>
+      <ScrollArea
+        axis="y"
+        className={visible.length > 0 ? 'flex min-h-0 flex-1 flex-col' : undefined}
+        scrollClassName="min-h-0 flex-1 overflow-x-auto"
+      >
+        <Table aria-label="Market holders">
+          <thead className="sticky top-0 z-10 bg-bg">
+            <tr>
+              <Th>Account</Th>
+              <Th className="max-sm:hidden">Market</Th>
+              {(['yes', 'no'] as const).map((side) => {
+                const order = sort.by === side ? sort.direction : undefined;
+                const Arrow = order === 'descending' ? ArrowDown : order === 'ascending' ? ArrowUp : ArrowUpDown;
+                return (
+                  <Th key={side} numeric aria-sort={order}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="text"
+                      className={`inline-flex items-center gap-1 ${OUTCOME[side].text}`}
+                      aria-label={`Sort by ${side.toUpperCase()} shares`}
+                      onClick={() =>
+                        onSort({ by: side, direction: order === 'descending' ? 'ascending' : 'descending' })
+                      }
+                    >
+                      {side.toUpperCase()}
+                      <Arrow aria-hidden="true" className="size-3" />
+                    </Button>
+                  </Th>
+                );
+              })}
+              {hasResults && <Th numeric>Made</Th>}
+            </tr>
+          </thead>
+          <TableBody>
+            {visible.slice(0, shown).map(({ market, holder, yes, no }) => {
+              const marketName = (
+                <>
+                  <MarketDot color={colorOf?.(market.id)} /> {market.label}
+                </>
+              );
+              return (
+                <tr
+                  key={`${market.id}:${holder.handle}`}
+                  className={focusId === market.id ? 'bg-highlight' : undefined}
+                  onPointerEnter={onHover && (() => onHover(market.id))}
+                  onPointerLeave={onHover && (() => onHover(null))}
+                >
+                  <Td className="font-serif text-[15px]">
+                    <Who holder={holder} />
+                    <span className="block font-sans text-xs text-subtle sm:hidden">{marketName}</span>
+                  </Td>
+                  <Td className="whitespace-nowrap text-subtle max-sm:hidden">{marketName}</Td>
+                  <Td numeric>{yes > 0n ? shares(yes, 2) : '—'}</Td>
+                  <Td numeric>{no > 0n ? shares(no, 2) : '—'}</Td>
+                  {hasResults && (
+                    <Td numeric className={madeClass(holder.profitMicro)}>
+                      {holder.profitMicro === null ? '—' : signedCompactMoney(holder.profitMicro)}
+                    </Td>
+                  )}
+                </tr>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </ScrollArea>
+      {visible.length === 0 && filter !== 'all' && (
+        <EmptyState>No holders of {filter.toUpperCase()} shares in this view.</EmptyState>
+      )}
+      {shown < visible.length && (
+        <Button type="button" variant="link" className="mt-1 font-sans text-xs" onClick={() => setShown((n) => n + 30)}>
+          Load more
+        </Button>
+      )}
+      <Fine className="shrink-0">
+        {total > rows.length && `The first ${rows.length} of ${total} entries were loaded. `}
+        {hasResults
+          ? 'Resolved markets show shares held at resolution and what each account made.'
+          : 'Exact shares, as on each profile.'}
+      </Fine>
+    </>
   );
 }
 

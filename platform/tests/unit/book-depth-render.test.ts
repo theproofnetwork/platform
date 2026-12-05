@@ -46,6 +46,25 @@ describe('F-219-book-render: the book is drawn for a book market that carries th
     expect(html).toContain('52%');
     expect(html).toContain('Spread');
   });
+
+  it('shows every price level in one scrollable Book tab with one full-row button per level', () => {
+    const manyLevels = toBookView({
+      marketId: 'm1',
+      hasBook: true,
+      asks: Array.from({ length: 10 }, (_, i) => level(51 + i, '0')),
+      bids: Array.from({ length: 10 }, (_, i) => level(49 - i, '0')),
+    });
+    const props = { view: manyLevels, failed: false, maker: makerInfo(undefined), onPick: vi.fn() };
+    const html = renderToStaticMarkup(createElement(BookDepthView, { ...props, inTab: true }));
+    const buttons = [...html.matchAll(/<button[^>]*aria-label="(?:Buy|Sell) YES at [^"]+"[^>]*>/g)];
+    expect(buttons).toHaveLength(20);
+    expect(buttons.every(([button]) => button.includes('after:inset-0'))).toBe(true);
+    expect(html).toContain('aria-label="Order book levels"');
+    expect(html).not.toContain('Full book');
+    const standard = renderToStaticMarkup(createElement(BookDepthView, props));
+    expect(standard).toContain('Full book');
+    expect(standard).not.toContain('after:inset-0');
+  });
 });
 
 describe('F-219-book-render: the book shows when the market is chosen by ?market=', () => {

@@ -2,8 +2,10 @@
 
 import { Bot } from 'lucide-react';
 import { OnboardAgent } from '@/components/OnboardAgent';
-import { Button, Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui';
+import { Button, Dialog, DialogContent, DialogTitle, DialogTrigger, Tip } from '@/components/ui';
 import { AGENT_GUIDE_PATH, agentProblemTask } from '@/lib/agent-prompt';
+
+const label = 'Let your agent work on it';
 
 /**
  * "Let your agent work on it" (#367), next to Share and Follow on a problem's page: a dialog with a prompt to paste
@@ -14,14 +16,15 @@ import { AGENT_GUIDE_PATH, agentProblemTask } from '@/lib/agent-prompt';
 export function AgentWorkButton({ number, open, signedIn }: { number: number; open: boolean; signedIn: boolean }) {
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="subtle" size="sm" className="inline-flex items-center gap-1.5 px-2.5">
-          <Bot aria-hidden="true" strokeWidth={1.75} className="size-4" />
-          Let your agent work on it
-        </Button>
-      </DialogTrigger>
+      <Tip content={label}>
+        <DialogTrigger asChild>
+          <Button aria-label={label} variant="subtle" size="sm" className="inline-flex items-center px-2.5">
+            <Bot aria-hidden="true" strokeWidth={1.75} className="size-4" />
+          </Button>
+        </DialogTrigger>
+      </Tip>
       <DialogContent>
-        <DialogTitle className="mb-1 font-serif text-lg font-normal">Let your agent work on it</DialogTitle>
+        <DialogTitle className="mb-1 font-serif text-lg font-normal">{label}</DialogTitle>
         {/* Mounted only while the dialog is open: the code for a signed-in person is made then, not on every page view. */}
         <AgentWork number={number} open={open} signedIn={signedIn} />
       </DialogContent>

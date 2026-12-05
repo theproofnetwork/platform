@@ -40,6 +40,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
+  EmptyState,
   HoverPopover,
   PhoneSheet,
   SectionHeading,
@@ -66,7 +67,7 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement, VerifierRules } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
-import { Holders } from './Holders';
+import { Holders, ProblemHolders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
@@ -303,7 +304,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const pending = viewer.submissions.some((s) => isPending(s.status));
   // The pro layout (#211): the page as it was before #171, the trading widget inline.
   const pro = viewer.proLayout;
-  // Every trade: in Activity beside the discussion, in both layouts.
+  // The tape belongs with the pro charts, or beside the discussion in the default layout.
   const activity = (
     <Activity
       markets={markets}
@@ -313,8 +314,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       pickedId={picked?.id ?? null}
       onHover={setHoveredId}
       onPick={(id) => select(id === picked?.id && several ? null : id)}
+      inTab={pro}
     />
   );
+  const book =
+    markets.some(marketHasBook) &&
+    (tradeMarket && (!picked || picked.id === tradeMarket.id) && marketHasBook(tradeMarket) ? (
+      <BookDepth key={tradeMarket.id} market={tradeMarket} tick={problem} inTab />
+    ) : (
+      <EmptyState>This market has no open order book.</EmptyState>
+    ));
   // The viewer's own open orders on this problem's book markets: a section right under the charts, not a tab (#219).
   const openOrders =
     viewer.signedIn && markets.some(hasBook) ? (
@@ -340,6 +349,30 @@ export function ProblemLive({ initial }: { initial: Initial }) {
     />
   ) : null;
   const timelineMarkets = markets.filter((m) => forecastPair(m) === forecastPair(market));
+  const tradeBox = tradeMarket && (
+    <TradeBox
+      market={tradeMarket}
+      markets={openMarkets}
+      onPick={(id) => select(id)}
+      signedIn={viewer.signedIn}
+      positions={viewer.positions}
+      onFilled={onFilled}
+      onTimeline={
+        !pro && timelineMarkets.filter((m) => m.status === 'open').length > 1
+          ? (kind = 'market') => {
+              setTimelineKind(kind);
+              setTimeline(true);
+            }
+          : undefined
+      }
+      problemTitle={problem.title}
+      shareUrl={problem.shareUrl}
+      shareImage={{
+        path: `/problems/${problem.number}/image`,
+        fileName: `qedmarket-${shortId(problem.number)}`,
+      }}
+    />
+  );
   const tradingWidget = (
     <TradingWidget
       markets={timelineMarkets}
@@ -354,46 +387,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       range={ahead}
       carried={initial.stake}
       mode={timeline ? timelineKind : 'market'}
+      singleMarket={pro && tradeMarket ? { id: tradeMarket.id, ticket: tradeBox } : undefined}
     />
-  );
-  // Market and limit orders on one market (#171, #219): in the side column, in both layouts; a sheet on a phone (#333).
-  const tradeBox = tradeMarket && (
-    // On a phone the box is a sheet that a bar at the bottom of the screen opens (#333); elsewhere as it was.
-    <PhoneSheet
-      title="Trade"
-      action="Trade"
-      bar={
-        <>
-          {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
-          {/* A book market's price is its reference price (#219), as everywhere on the page. */}
-          Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
-        </>
-      }
-    >
-      <TradeBox
-        market={tradeMarket}
-        markets={openMarkets}
-        onPick={(id) => select(id)}
-        signedIn={viewer.signedIn}
-        positions={viewer.positions}
-        onFilled={onFilled}
-        // The pro layout has the timeline on the page, under the charts: no dialog for it.
-        onTimeline={
-          !pro && timelineMarkets.filter((m) => m.status === 'open').length > 1
-            ? (kind = 'market') => {
-                setTimelineKind(kind);
-                setTimeline(true);
-              }
-            : undefined
-        }
-        problemTitle={problem.title}
-        shareUrl={problem.shareUrl}
-        shareImage={{
-          path: `/problems/${problem.number}/image`,
-          fileName: `qedmarket-${shortId(problem.number)}`,
-        }}
-      />
-    </PhoneSheet>
   );
   const createHref = `${createPath}?problem=${problem.number}`;
 
@@ -557,7 +552,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <div className="border border-rule bg-card px-3.5 py-3 max-lg:min-w-60 max-lg:flex-1">
               <VerifierCard verifier={cardVerifier(market.verifier)} />
             </div>
-            {tradeBox && <div className="max-lg:w-full">{tradeBox}</div>}
           </aside>
         ) : (
           <aside className="max-lg:mt-8">
@@ -566,7 +560,20 @@ export function ProblemLive({ initial }: { initial: Initial }) {
               {prize && <Prize prize={prize} />}
               {/* On a phone it is drawn above the book, in the main column (#333). */}
               {solvedBy && <div className="max-sm:hidden">{solvedBy}</div>}
-              {tradeBox}
+              {tradeMarket && (
+                <PhoneSheet
+                  title="Trade"
+                  action="Trade"
+                  bar={
+                    <>
+                      {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
+                      Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
+                    </>
+                  }
+                >
+                  {tradeBox}
+                </PhoneSheet>
+              )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               {viewer.isAdmin && market && (
                 <BookAdmin key={(picked ?? market).id} market={picked ?? market} onDone={onFilled} />
@@ -611,6 +618,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             onPick={(id) => select(id === picked?.id && several ? null : id)}
             ahead={ahead}
             onAhead={setAhead}
+            trades={activity}
+            book={book}
+            holders={
+              <ProblemHolders
+                markets={markets}
+                picked={picked}
+                colorOf={colorOf}
+                focusId={focusId}
+                onHover={setHoveredId}
+                onClear={() => select(null)}
+              />
+            }
             aside={
               <>
                 <SolvedBy
@@ -639,11 +658,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             }
           />
           {openOrders}
-          {tradeMarket && marketHasBook(tradeMarket) && (
-            <div className="mt-8">
-              <BookDepth market={tradeMarket} tick={problem} />
-            </div>
-          )}
           <div className="mt-8">
             {tradingWidget}
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
@@ -689,6 +703,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       )}
 
       <Related cards={initial.related} />
+      <MentionedIn comments={initial.links.mentionedIn} />
 
       <Comments
         problemId={problemId}
@@ -696,21 +711,11 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         linked={initial.linked}
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle, isAdmin: viewer.isAdmin }}
         version={version}
-        activity={activity}
-        // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
-        holders={<Holders market={market} several={several} />}
-        // The other problems' comments that link here: a tab, not a block under Related.
-        mentioned={
-          initial.links.mentionedIn.length > 0
-            ? {
-                count: initial.links.mentionedIn.length,
-                list: <MentionedIn comments={initial.links.mentionedIn} />,
-              }
-            : undefined
-        }
+        activity={pro ? undefined : activity}
+        holders={pro ? undefined : <Holders market={market} several={several} />}
       />
       {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
-      {tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
+      {!pro && tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
     </>
   );
 }
@@ -773,14 +778,14 @@ function Meta({ problem, compact = false }: { problem: ProblemJson; compact?: bo
   );
 }
 
-type Tab = 'history' | 'prediction' | 'trades';
+type Tab = 'history' | 'prediction' | 'trades' | 'book' | 'holders';
 
 /**
  * The markets' data in two tabs (issue #77): the price history (by trade or by
  * time, with a zoom) and the prediction plot. Every trade is in Activity, beside
  * the discussion (#171). Hovering a market here or there brings it forward in both.
  *
- * In the pro layout (#211) it is as before #171: a third tab with every trade, and "Solved by" beside the tabs.
+ * Pro also keeps Trades, Book and Holders here, with "Solved by" alongside to change the market in view.
  */
 function DataSection({
   markets,
@@ -792,6 +797,8 @@ function DataSection({
   ahead,
   onAhead,
   trades,
+  book,
+  holders,
   aside,
 }: {
   markets: MarketJson[];
@@ -804,12 +811,18 @@ function DataSection({
   /** The zoom of the Prediction tab, from now on, shared with the trading widget (#77); `null` is all of it. */
   ahead: [number, number] | null;
   onAhead: (v: [number, number]) => void;
-  /** Every trade, as a third tab (the pro layout, #211). */
+  /** The extra data tabs in the pro layout. */
   trades?: React.ReactNode;
+  book?: React.ReactNode;
+  holders?: React.ReactNode;
   /** Beside the tabs, on a wide screen (the pro layout's "Solved by", #211). */
   aside?: React.ReactNode;
 }) {
-  const [tab, setTab] = useState<Tab>('history');
+  const [requestedTab, setTab] = useState<Tab>('history');
+  const panels = { trades, book, holders };
+  const extraTabs = (['trades', 'book', 'holders'] as const).filter((name) => panels[name]);
+  const tabs: Tab[] = ['history', 'prediction', ...extraTabs];
+  const tab = tabs.includes(requestedTab) ? requestedTab : 'history';
   const [linear, setLinear] = useState(false);
   const now = useMountedNow(markets);
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
@@ -849,6 +862,31 @@ function DataSection({
   const last = f?.curve.at(-1)?.at;
   const predictionRange = ahead && last !== undefined && ahead[1] > now && ahead[1] <= last ? ahead : undefined;
 
+  const panelClassName = cn('pt-4', aside && 'h-96 overflow-y-auto');
+  const historyScale = charted && (
+    <div className="flex items-center gap-2 font-sans text-xs text-muted">
+      scale
+      {/* Underline the active scale. */}
+      <ToggleGroup.Root
+        type="single"
+        value={linear ? 'time' : 'trades'}
+        onValueChange={(v) => v && setLinear(v === 'time')}
+        aria-label="Space the history by trade or by time"
+        className="flex gap-2"
+      >
+        {(['trades', 'time'] as const).map((v) => (
+          <ToggleGroup.Item
+            key={v}
+            value={v}
+            className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
+          >
+            {v}
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup.Root>
+    </div>
+  );
+
   return (
     <section
       aria-label="Markets"
@@ -863,40 +901,17 @@ function DataSection({
         className="min-w-0"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <TabsList aria-label="Market data" className="gap-5">
-            {(trades ? (['history', 'prediction', 'trades'] as const) : (['history', 'prediction'] as const)).map(
-              (t) => (
-                <TabsTrigger key={t} value={t} variant="underline" className="capitalize">
-                  {t}
-                </TabsTrigger>
-              ),
-            )}
+          <TabsList aria-label="Market data" className="flex-wrap gap-x-5">
+            {tabs.map((name) => (
+              <TabsTrigger key={name} value={name} variant="underline" className="capitalize">
+                {name}
+              </TabsTrigger>
+            ))}
           </TabsList>
-          {tab === 'history' && charted && (
-            <div className="flex items-center gap-2 font-sans text-xs text-muted">
-              scale
-              {/* Plain words, the chosen one underlined: a quiet switch beside the tabs. */}
-              <ToggleGroup.Root
-                type="single"
-                value={linear ? 'time' : 'trades'}
-                onValueChange={(v) => v && setLinear(v === 'time')}
-                aria-label="Space the history by trade or by time"
-                className="flex gap-2"
-              >
-                {(['trades', 'time'] as const).map((v) => (
-                  <ToggleGroup.Item
-                    key={v}
-                    value={v}
-                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
-                  >
-                    {v}
-                  </ToggleGroup.Item>
-                ))}
-              </ToggleGroup.Root>
-            </div>
-          )}
+          {!aside && tab === 'history' && historyScale}
         </div>
-        <TabsContent value="history" className="pt-4">
+        <TabsContent value="history" className={panelClassName}>
+          {aside && historyScale && <div className="mb-1 flex justify-end">{historyScale}</div>}
           {charted ? (
             <>
               <PriceChart
@@ -922,7 +937,7 @@ function DataSection({
             <p className="py-10 text-center text-muted">No trades yet.</p>
           )}
         </TabsContent>
-        <TabsContent value="prediction" className="pt-4">
+        <TabsContent value="prediction" className={panelClassName}>
           {groups.length > 1 && (
             <label className="mb-3 inline-flex flex-wrap items-baseline gap-2 font-sans text-sm text-muted">
               Forecast for
@@ -981,11 +996,15 @@ function DataSection({
             <p className="py-10 text-center text-muted">No open market to predict from.</p>
           )}
         </TabsContent>
-        {trades && (
-          <TabsContent value="trades" className="pt-4">
-            {trades}
+        {extraTabs.map((name) => (
+          <TabsContent
+            key={name}
+            value={name}
+            className={cn(panelClassName, aside && 'flex flex-col data-[state=inactive]:hidden')}
+          >
+            {panels[name]}
           </TabsContent>
-        )}
+        ))}
       </Tabs>
       {aside && <div>{aside}</div>}
     </section>
@@ -1005,7 +1024,7 @@ function Activity({
   pickedId,
   onHover,
   onPick,
-  scrollClassName = 'max-h-[32rem]',
+  inTab = false,
 }: {
   markets: MarketJson[];
   fills: Record<string, FillJson[]>;
@@ -1014,8 +1033,8 @@ function Activity({
   pickedId: string | null;
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
-  /** The scroll box's height. */
-  scrollClassName?: string;
+  /** Fills the space left by the controls in a pro market data tab. */
+  inTab?: boolean;
 }) {
   const [shown, setShown] = useState(TAPE_SHOWN);
   const several = markets.length > 1;
@@ -1028,7 +1047,7 @@ function Activity({
     <>
       {/* Picking a due date in "Solved by" shows its trades only (#78). */}
       {picked && several && (
-        <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
+        <p className="mb-2 flex shrink-0 items-center gap-2 font-sans text-[13px] text-muted">
           <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
           Trades {picked.label}
           <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
@@ -1037,7 +1056,11 @@ function Activity({
         </p>
       )}
       {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
-      <ScrollArea axis="y" scrollClassName={cn(scrollClassName, 'overflow-x-auto')}>
+      <ScrollArea
+        axis="y"
+        className={inTab && tape.length > 0 ? 'flex min-h-0 flex-1 flex-col' : undefined}
+        scrollClassName={cn('overflow-x-auto', inTab ? 'min-h-0 flex-1' : 'max-h-[32rem]')}
+      >
         <TapeTable
           fills={tape.slice(0, shown)}
           n={2}
@@ -1054,7 +1077,7 @@ function Activity({
         />
         {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
       </ScrollArea>
-      {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
+      {!inTab && tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
     </>
   );
 }
@@ -1266,23 +1289,29 @@ function Related({ cards }: { cards: CardJson[] }) {
   );
 }
 
-/** The comments of other problems that link here, in the "Mentioned in" tab: the boxes of Related (#18). */
+/** Previews of the comments from other problems that link here (#18). */
 function MentionedIn({ comments }: { comments: CommentEntryJson[] }) {
+  if (comments.length === 0) return null;
   return (
-    <PreviewLinks>
-      {comments.map((comment) => (
-        <PreviewLink key={comment.id} href={commentPath(comment.id)} title={comment.problem.title}>
-          <div className="border border-rule bg-card px-3 py-2">
-            <div className="text-[15px] wrap-break-word">
-              <TitleText title={comment.problem.title} />
+    <section aria-labelledby="mentioned" className="mt-6">
+      <h2 id="mentioned" className="mb-2 font-sans text-xs text-muted">
+        Mentioned in discussions of
+      </h2>
+      <PreviewLinks>
+        {comments.map((comment) => (
+          <PreviewLink key={comment.id} href={commentPath(comment.id)} title={comment.problem.title}>
+            <div className="border border-rule bg-card px-3 py-2">
+              <div className="text-[15px] wrap-break-word">
+                <TitleText title={comment.problem.title} />
+              </div>
+              <p className="mt-1 line-clamp-4 font-sans text-xs wrap-break-word text-muted">
+                <CommentEntryDetails comment={comment} />
+              </p>
             </div>
-            <p className="mt-1 line-clamp-4 font-sans text-xs wrap-break-word text-muted">
-              <CommentEntryDetails comment={comment} />
-            </p>
-          </div>
-        </PreviewLink>
-      ))}
-    </PreviewLinks>
+          </PreviewLink>
+        ))}
+      </PreviewLinks>
+    </section>
   );
 }
 
