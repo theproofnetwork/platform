@@ -65,8 +65,7 @@ export function OfficialVerifierTick({
 
 /**
  * What the verifier card says: its short name and tick, what it checks with, the folder and commit it is pinned to,
- * and who publishes it, with `action` at the right of the last line. Not a link itself: the hover card wraps it in
- * one, and the Open-market page's choice of verifier in a radio button (#78).
+ * and who publishes it, with `action` at the right of the last line. The hover card wraps it in a link.
  */
 export function VerifierCardBody({ verifier, action }: { verifier: CardVerifier; action?: React.ReactNode }) {
   return (
