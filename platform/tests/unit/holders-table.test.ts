@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { HOLDERS_SHOWN, HoldersTable, type HoldersJson } from '@/app/problems/[slug]/Holders';
+import { HOLDERS_SHOWN, HoldersTable, MarketHoldersTable, type HoldersJson } from '@/app/problems/[slug]/Holders';
 
 /** Issue #217: the problem page's Holders tab, in two columns. */
 
@@ -142,5 +142,45 @@ describe('the Holders tab (#217)', () => {
   it('F-217-AC14: an empty list says nobody holds it, a voided one says so', () => {
     expect(render({ items: [] })).toContain('Nobody holds it yet.');
     expect(render({ status: 'voided', items: [] })).toContain('Voided: nobody holds it.');
+  });
+});
+
+describe('the pro Holders table', () => {
+  it('keeps an account’s shares and realised profit on separate market rows', () => {
+    const html = renderToStaticMarkup(
+      createElement(MarketHoldersTable, {
+        markets: [
+          {
+            id: 'later',
+            label: 'by 1 Dec 2027',
+            data: {
+              status: 'open',
+              resolvedOutcome: null,
+              total: 1,
+              items: [holder('bob', { positions: [{ outcome: 'no', sharesMicro: '17000000' }] })],
+            },
+          },
+          {
+            id: 'earlier',
+            label: 'by 1 Jun 2027',
+            data: {
+              status: 'resolved',
+              resolvedOutcome: 'yes',
+              total: 1,
+              items: [holder('bob', { profitMicro: '14000000' })],
+            },
+          },
+        ],
+      }),
+    );
+    const rows = [...html.matchAll(/<tr[^>]*>.*?<\/tr>/g)].slice(1).map(([row]) => row);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('@bob');
+    expect(rows[0]).toContain('by 1 Dec 2027');
+    expect(rows[0]).toContain('>17<');
+    expect(rows[0]).not.toContain('+14');
+    expect(rows[1]).toContain('@bob');
+    expect(rows[1]).toContain('by 1 Jun 2027');
+    expect(rows[1]).toContain('+14');
   });
 });

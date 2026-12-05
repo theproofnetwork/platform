@@ -67,7 +67,7 @@ import { Comments, type CommentListJson, type CommentThreadJson } from './Commen
 import { challengeExplorerPath } from '@/lib/source-view';
 import { SourceNotStored, Statement, VerifierRules } from './Statement';
 import { TapeTable, type TapeFill } from './TapeTable';
-import { Holders } from './Holders';
+import { Holders, ProblemHolders } from './Holders';
 import { CONTRACTS_EMAIL } from './MarketContract';
 import { MarketDetails, marketDetails } from './MarketDetails';
 import { resubmitNote } from '@/lib/submission-summary';
@@ -317,7 +317,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       scrollClassName={pro ? 'max-h-[22rem]' : undefined}
     />
   );
-  const holders = <Holders market={market} several={several} />;
   const book =
     markets.some(marketHasBook) &&
     (tradeMarket && (!picked || picked.id === tradeMarket.id) && marketHasBook(tradeMarket) ? (
@@ -621,7 +620,16 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             onAhead={setAhead}
             trades={activity}
             book={book}
-            holders={holders}
+            holders={
+              <ProblemHolders
+                markets={markets}
+                picked={picked}
+                colorOf={colorOf}
+                focusId={focusId}
+                onHover={setHoveredId}
+                onClear={() => select(null)}
+              />
+            }
             aside={
               <>
                 <SolvedBy
@@ -704,7 +712,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         viewer={{ signedIn: viewer.signedIn, handle: viewer.handle, isAdmin: viewer.isAdmin }}
         version={version}
         activity={pro ? undefined : activity}
-        holders={pro ? undefined : holders}
+        holders={pro ? undefined : <Holders market={market} several={several} />}
       />
       {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
       {!pro && tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
