@@ -499,7 +499,8 @@ export const postLimitOrder = route(async (req, params) => {
   requireCanTrade(principal.account);
   const market = await marketOr404(ref(params));
   const body = await parseBody(req, S.LimitOrderRequest);
-  const placed = await limitOrders.placeLimitOrder({
+  // Through the market runner (#363), as a market order is.
+  const placed = await runForMarket(market.id, limitOrders.placeLimitOrder, {
     accountId: principal.account.id,
     marketId: market.id,
     outcome: body.outcome,
@@ -526,7 +527,12 @@ export const postLimitOrder = route(async (req, params) => {
 /** Takes back an open limit order of the caller's: a buy gets its escrow back. Allowed while the market is paused. */
 export const deleteLimitOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
-  const order = await limitOrders.cancelLimitOrder(principal.account.id, parseParam(params.id, S.Id, 'id'));
+  const orderId = parseParam(params.id, S.Id, 'id');
+  // The order's market is what the runner queues on (#363); an order that is not there is the engine's not_found as before.
+  const marketId = await limitOrders.limitOrderMarketId(principal.account.id, orderId);
+  const order = marketId
+    ? await runForMarket(marketId, limitOrders.cancelLimitOrder, principal.account.id, orderId)
+    : await limitOrders.cancelLimitOrder(principal.account.id, orderId);
   return respond(S.LimitOrder, order, { principal });
 });
 
@@ -542,7 +548,11 @@ export const deleteMyLimitOrders = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
   const q = parseQuery(req, S.CancelLimitOrdersQuery);
   const market = q.market ? await marketOr404(q.market) : null;
-  const ids = await limitOrders.cancelAllLimitOrders(principal.account.id, market?.id ?? null);
+  // One turn and one transaction for each market (#363).
+  const ids: string[] = [];
+  for (const id of await limitOrders.openLimitOrderMarkets(principal.account.id, market?.id ?? null)) {
+    ids.push(...(await runForMarket(id, limitOrders.cancelAllInMarket, principal.account.id, id)));
+  }
   return respond(S.CancelledLimitOrders, { cancelled: ids }, { principal });
 });
 
@@ -1371,7 +1381,7 @@ export const patchAdminBookFadeMarket = route(async (req, params) => {
   if (rule && !acceptableRule(rule, (await getFadeSettings()).rule)) {
     throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
   }
-  await setMarketFade(market.id, { mode: body.mode, rule }, principal.account);
+  await runForMarket(market.id, setMarketFade, market.id, { mode: body.mode, rule }, principal.account);
   return respond(S.AdminBookFadeMarket, await readBookFade(market.id), { principal });
 });
 

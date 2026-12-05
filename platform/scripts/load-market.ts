@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '@/db/schema';
 import { getPool } from '@/db';
 import { trade } from '@/server/engine';
+import { cancelLimitOrder, placeLimitOrder } from '@/server/limit-orders';
 import { LocalQueue, type MarketQueueClient } from '@/server/market-queue';
 import { inlineRunner, isolatedRunner, type MarketRunner, type RunnerStats } from '@/server/market-runner';
 import { checkMoney } from '@/server/money-check';
@@ -21,6 +22,7 @@ import { makeMarket, makeTrader } from '../tests/integration/helpers';
  *   npm run load:market                                   # 1, 4, 16 and 64 clients, 4 s each, no network delay
  *   npm run load:market -- --rtt-ms 5 --hop-ms 3          # a database 5 ms away (a round trip per statement), a queue 3 ms away
  *   npm run load:market -- --clients 64,256 --statement-timeout-ms 2000
+ *   npm run load:market -- --book                         # a book market; of each four calls of a client one places a limit order, one cancels it, two are market orders
  *   npm run load:market -- --repeat 3                     # each cell three times, interleaved; the table shows the median
  *
  * A **scratch database only**: it makes accounts, markets and orders and keeps them. It refuses a database that is not
@@ -40,6 +42,7 @@ const { values } = parseArgs({
     'max-orders': { type: 'string', default: '1500' },
     repeat: { type: 'string', default: '1' },
     modes: { type: 'string', default: 'inline,queue' },
+    book: { type: 'boolean' },
     json: { type: 'boolean' },
     'allow-remote': { type: 'boolean' },
   },
@@ -55,6 +58,7 @@ const REPEAT = Number(values.repeat);
 const MODES = values.modes!.split(',') as ('inline' | 'queue')[];
 const MAX_COST = 10n ** 15n;
 const APP = 'load-market';
+const BOOK = Boolean(values.book);
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -145,7 +149,12 @@ async function runCell(
   admin: pg.Pool,
 ): Promise<Cell> {
   const creator = await makeTrader(`load-creator-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
-  const market = await makeMarket(creator.id, `load-${Date.now()}-${clients}-${mode}`);
+  const market = await makeMarket(
+    creator.id,
+    `load-${Date.now()}-${clients}-${mode}`,
+    undefined,
+    BOOK ? 'book' : undefined,
+  );
   const marketId = market.marketId as string;
 
   const stats: RunnerStats = { inline: 0, isolated: 0, fellBack: 0 };
@@ -197,12 +206,41 @@ async function runCell(
   await Promise.all(
     dbs.map(async (db, i) => {
       const side = i % 2 === 0 ? market.yes : market.no;
+      const label: 'yes' | 'no' = i % 2 === 0 ? 'yes' : 'no';
+      let resting: string | null = null;
       while (performance.now() < deadline && started < MAX_ORDERS) {
         started++;
         const shares = BigInt(1_000_000 + ((i * 7919 + started * 104729) % 2_000_000));
         const begun = performance.now();
         try {
-          await runner.run(marketId, trade, traders[i].id, marketId, side, shares, MAX_COST, null, db, 'api');
+          const turn = started % 4;
+          if (BOOK && turn === 0) {
+            // A limit order a little below the market: it rests (or crosses a little when the market has moved).
+            const placed = await runner.run(
+              marketId,
+              placeLimitOrder,
+              {
+                accountId: traders[i].id,
+                marketId,
+                outcome: label,
+                side: 'buy',
+                sharesMicro: shares,
+                limitLevel: 20 + ((i * 13 + started) % 30),
+                timeInForce: 'GTC',
+                postOnly: false,
+                idempotencyKey: null,
+                via: 'api',
+              },
+              db,
+            );
+            resting = placed.order.status === 'open' ? placed.order.id : null;
+          } else if (BOOK && turn === 1 && resting) {
+            const id = resting;
+            resting = null;
+            await runner.run(marketId, cancelLimitOrder, traders[i].id, id, db);
+          } else {
+            await runner.run(marketId, trade, traders[i].id, marketId, side, shares, MAX_COST, null, db, 'api');
+          }
           const done = performance.now();
           latencies.push(done - begun);
           lastDone = Math.max(lastDone, done);

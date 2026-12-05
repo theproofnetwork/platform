@@ -451,11 +451,19 @@ Migrations run as their own step, and `src/db/grants.ts` sets what each role may
 database connection. The market runner (`server/market-runner.ts`) can put the orders of one market in a line before
 they reach the database. It is **ready and off**: nothing needs it, and nothing depends on it.
 
-- **One call.** The order handler runs `runForMarket(marketId, engine.trade, ...args)`. Inline (the default) that is
+- **One call.** The order handler runs `runForMarket(marketId, engine.trade, ...args)`; so does every other call that writes
+  one market's state (next bullet). Inline (the default) that is
   `engine.trade(...args)` and nothing more: no read, no wait. Isolated, it first asks the market's queue for a turn, runs the
   same call in the same Worker, and gives the turn back (in the background). The queue is a Durable Object per market,
   `MarketQueue` (`market-queue-do.ts`, named by the market's id, nothing stored), whose logic is `MarketLock`
   (`market-queue.ts`): one holder, the rest first in first out, a turn is a lease of 5 s.
+- **What goes through it (#219, the book).** A market order, `placeLimitOrder` (every `timeInForce`, `postOnly`), `cancelLimitOrder`
+  (the order's market is read first, with no lock; an unknown order is the engine's 404 with no turn), cancel-all (`cancelAllInMarket`, one
+  turn and one transaction per market that has an open order), `setMarketFade`, `restoreFadedMarkets` and the migration to the book
+  (`migrateMarketToBook`, one turn per market in the batch). A turn is **never nested**: `fadeMarket` and `runFade` run inside the
+  engine's and the limit orders' transactions, under the turn their caller already holds, and are not wrapped (a second ask for the
+  same market would wait for the turn it sits in, until the lease ends). Only the top-level caller asks. The rate that `auto`
+  reads counts market orders and limit orders placed in the last minute.
 - **Why the queue and not the work.** The Durable Object could run the command itself, with its own connection. It does not:
   a closure needs no serialising, errors come out as the engine's own, the same pool and code run as before, and the
   object is 30 lines instead of a second copy of the engine and database layer. The price is two calls to it (ask,

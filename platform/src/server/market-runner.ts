@@ -1,6 +1,6 @@
 import { and, count, eq, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
-import { orders } from '@/db/schema';
+import { orders, restingOrders } from '@/db/schema';
 import { DEFAULT_LEASE_MS, DEFAULT_MAX_WAIT_MS, type MarketQueueClient } from './market-queue';
 import { getRunnerAutoThreshold, getRunnerOverrides, type RunnerChoice, type RunnerOverrides } from './runner-settings';
 import { background } from './runtime';
@@ -178,13 +178,20 @@ function kept<T>(ttlMs: number, load: () => Promise<T>, now: () => number) {
   return get;
 }
 
-/** The orders a market took in the last minute: the one query the selection makes, on `orders_market_created_idx`. */
+/**
+ * The orders a market took in the last minute: its market orders (`orders`, which holds a limit order's fills too) and
+ * the limit orders that came to rest (`resting_orders`, one row each). Two cheap counts, each on its market's index.
+ */
 export async function ordersInLastMinute(marketId: string, database = getDb()): Promise<number> {
-  const [row] = await database
+  const [market] = await database
     .select({ n: count() })
     .from(orders)
     .where(and(eq(orders.marketId, marketId), sql`${orders.createdAt} > now() - interval '60 seconds'`));
-  return Number(row?.n ?? 0);
+  const [resting] = await database
+    .select({ n: count() })
+    .from(restingOrders)
+    .where(and(eq(restingOrders.marketId, marketId), sql`${restingOrders.createdAt} > now() - interval '60 seconds'`));
+  return Number(market?.n ?? 0) + Number(resting?.n ?? 0);
 }
 
 let queueOfWorker: MarketQueueClient | null = null;

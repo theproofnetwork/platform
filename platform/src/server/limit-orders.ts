@@ -879,13 +879,21 @@ export async function getLimitOrder(
   return presentLimitOrder(row);
 }
 
-/**
- * Cancels every open limit order of the account's, in one market or in all of them (issue #219). One transaction for
- * each market, in the lock order of every write to a book: the market, then the owner and the maker's account, then
- * the orders; each buy gets its escrow back in one pair of ledger rows. A market that fails does not undo the ones
- * already done: those stay cancelled. Returns the cancelled ids.
- */
-export async function cancelAllLimitOrders(
+/** The market of an open or closed limit order of the account's (read without a lock), or null: what the market runner queues a cancel on. */
+export async function limitOrderMarketId(
+  accountId: string,
+  orderId: string,
+  database: Db = getDb(),
+): Promise<string | null> {
+  const [found] = await database
+    .select({ marketId: restingOrders.marketId })
+    .from(restingOrders)
+    .where(and(eq(restingOrders.id, orderId), eq(restingOrders.accountId, accountId)));
+  return found?.marketId ?? null;
+}
+
+/** The markets, in id order, where the account has an open limit order (all of them or just one). */
+export async function openLimitOrderMarkets(
   accountId: string,
   marketId: string | null,
   database: Db = getDb(),
@@ -900,45 +908,58 @@ export async function cancelAllLimitOrders(
         marketId ? eq(restingOrders.marketId, marketId) : undefined,
       ),
     );
-  const cancelled: string[] = [];
   // Markets in id order, so two of these never wait on each other.
-  for (const { marketId: id } of found.toSorted((a, b) => (a.marketId < b.marketId ? -1 : 1))) {
-    cancelled.push(
-      ...(await database.transaction(async (tx) => {
-        const market = await lockMarket(tx, id);
-        await lockAccounts(tx, [accountId, market.makerAccountId]);
-        const open = await tx
-          .select()
-          .from(restingOrders)
-          .where(
-            and(
-              eq(restingOrders.marketId, id),
-              eq(restingOrders.accountId, accountId),
-              eq(restingOrders.status, 'open'),
-            ),
-          )
-          .orderBy(asc(restingOrders.createdAt), asc(restingOrders.id))
-          .for('update');
-        if (open.length === 0) return [];
-        const owed = open.reduce((sum, row) => sum + row.escrowMicro, 0n);
-        if (owed > 0n) {
-          await credit(tx, market.makerAccountId, -owed, 'escrow', { marketId: market.id });
-          await credit(tx, accountId, owed, 'escrow', { marketId: market.id });
-        }
-        await tx
-          .update(restingOrders)
-          .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
-          .where(
-            inArray(
-              restingOrders.id,
-              open.map((row) => row.id),
-            ),
-          );
-        await fadeMarket(market.id, {}, tx);
-        await storeCurrentReference(tx, market.id);
-        return open.map((row) => row.id);
-      })),
-    );
+  return found.map((row) => row.marketId).toSorted((a, b) => (a < b ? -1 : 1));
+}
+
+/** The cancel of {@link cancelAllLimitOrders} in one market: one transaction under its lock. Returns the cancelled ids. */
+export async function cancelAllInMarket(accountId: string, id: string, database: Db = getDb()): Promise<string[]> {
+  return database.transaction(async (tx) => {
+    const market = await lockMarket(tx, id);
+    await lockAccounts(tx, [accountId, market.makerAccountId]);
+    const open = await tx
+      .select()
+      .from(restingOrders)
+      .where(
+        and(eq(restingOrders.marketId, id), eq(restingOrders.accountId, accountId), eq(restingOrders.status, 'open')),
+      )
+      .orderBy(asc(restingOrders.createdAt), asc(restingOrders.id))
+      .for('update');
+    if (open.length === 0) return [];
+    const owed = open.reduce((sum, row) => sum + row.escrowMicro, 0n);
+    if (owed > 0n) {
+      await credit(tx, market.makerAccountId, -owed, 'escrow', { marketId: market.id });
+      await credit(tx, accountId, owed, 'escrow', { marketId: market.id });
+    }
+    await tx
+      .update(restingOrders)
+      .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
+      .where(
+        inArray(
+          restingOrders.id,
+          open.map((row) => row.id),
+        ),
+      );
+    await fadeMarket(market.id, {}, tx);
+    await storeCurrentReference(tx, market.id);
+    return open.map((row) => row.id);
+  });
+}
+
+/**
+ * Cancels every open limit order of the account's, in one market or in all of them (issue #219). One transaction for
+ * each market, in the lock order of every write to a book: the market, then the owner and the maker's account, then
+ * the orders; each buy gets its escrow back in one pair of ledger rows. A market that fails does not undo the ones
+ * already done: those stay cancelled. Returns the cancelled ids.
+ */
+export async function cancelAllLimitOrders(
+  accountId: string,
+  marketId: string | null,
+  database: Db = getDb(),
+): Promise<string[]> {
+  const cancelled: string[] = [];
+  for (const id of await openLimitOrderMarkets(accountId, marketId, database)) {
+    cancelled.push(...(await cancelAllInMarket(accountId, id, database)));
   }
   return cancelled;
 }

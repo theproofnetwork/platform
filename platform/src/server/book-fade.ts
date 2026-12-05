@@ -24,6 +24,7 @@ import { budgetOf, layerReserve, worstLoss, type Layer, type Side } from '@/lib/
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
+import { runForMarket } from './market-runner';
 import { getMaker, type MakerState } from './makers';
 import { storeReference } from './reference';
 
@@ -389,7 +390,8 @@ export async function fadedMarketIds(database: Executor = getDb()): Promise<stri
 export async function restoreFadedMarkets(database: Db = getDb()): Promise<number> {
   let changed = 0;
   for (const id of await fadedMarketIds(database)) {
-    if (await fadeMarket(id, {}, database)) changed += 1;
+    // Through the market runner (#363), one market at a time; never inside a market's own turn.
+    if (await runForMarket(id, fadeMarket, id, {}, database)) changed += 1;
   }
   return changed;
 }

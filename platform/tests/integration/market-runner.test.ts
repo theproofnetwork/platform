@@ -1,8 +1,11 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ledgerEntries, orders, outcomes, positions, settings } from '@/db/schema';
+import { ledgerEntries, markets, orders, outcomes, positions, restingOrders, settings } from '@/db/schema';
+import { setMarketFade } from '@/server/book-fade';
 import { trade } from '@/server/engine';
+import { EngineError } from '@/server/errors';
+import { cancelAllInMarket, cancelLimitOrder, openLimitOrderMarkets, placeLimitOrder } from '@/server/limit-orders';
 import type { MarketQueueClient } from '@/server/market-queue';
 import { LocalQueue } from '@/server/market-queue';
 import {
@@ -463,4 +466,207 @@ describe('the same orders give the same balances, inline or in the queue (issue 
       { numRuns: Number(process.env.MONEY_RUNS ?? 6) },
     );
   }, 240_000);
+});
+
+describe('the book market’s entry points go through the runner too (issue #363, with #219)', () => {
+  it('F-363-runner-book-api: limit orders, a cancel, cancel-all (one turn for each market), the fade and the migration each take a turn, and the money adds up', async () => {
+    const root = await admin();
+    const creator = await makeTrader('book-creator');
+    const first = await makeMarket(creator.id, 'book-one', 'book-one', 'book');
+    const second = await makeMarket(creator.id, 'book-two', 'book-two', 'book');
+    const lmsr = await makeMarket(creator.id, 'to-move', 'to-move');
+    const trader = await personWithToken('book-trader');
+    const granted = await totalBalance();
+    const { queue, seen } = counting();
+    setMarketQueue(queue);
+    vi.stubEnv('MARKET_RUNNER', 'isolated');
+    const limit = (marketId: string, level: number) =>
+      api('POST', `/markets/${marketId}/limit-orders`, {
+        token: trader.token,
+        body: { outcome: 'yes', side: 'buy', sharesMicro: '3000000', limitLevel: level, timeInForce: 'GTC' },
+      });
+    // Two orders rest in the first market, one in the second: three turns.
+    const a = await limit(first.marketId, 20);
+    expect(a.status).toBe(201);
+    expect((await limit(first.marketId, 21)).status).toBe(201);
+    expect((await limit(second.marketId, 20)).status).toBe(201);
+    expect(seen.acquires).toBe(3);
+    // A cancel takes a turn on the order's market; an order that is not there is the engine's 404, no turn needed.
+    expect((await api('DELETE', `/limit-orders/${a.body.order.id}`, { token: trader.token })).status).toBe(200);
+    expect(seen.acquires).toBe(4);
+    expect((await api('DELETE', `/limit-orders/${crypto.randomUUID()}`, { token: trader.token })).status).toBe(404);
+    expect(seen.acquires).toBe(4);
+    // Cancel-all: one turn for each market that has an open order (here both), and the money is back.
+    const all = await api('DELETE', '/me/limit-orders', { token: trader.token });
+    expect(all.status).toBe(200);
+    expect(all.body.cancelled).toHaveLength(2);
+    expect(seen.acquires).toBe(6);
+    // The fade of a market, and the move of an LMSR market to the book, one turn each.
+    expect(
+      (await api('PATCH', `/admin/book-fade/${first.marketId}`, { token: root.token, body: { mode: 'off' } })).status,
+    ).toBe(200);
+    expect(seen.acquires).toBe(7);
+    const moved = await api('POST', '/admin/markets/migrate-to-book', {
+      token: root.token,
+      body: { marketIds: [lmsr.marketId] },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body.results[0]).toMatchObject({ status: 'migrated' });
+    expect(seen.acquires).toBe(8);
+    await vi.waitFor(() => expect(seen).toMatchObject({ releases: 8, held: 0, mostHeld: 1 }));
+    await expectMoneyHolds(granted);
+  });
+
+  it('F-363-runner-book-off: with the runner off the same calls never touch the queue', async () => {
+    const creator = await makeTrader('book-creator');
+    const market = await makeMarket(creator.id, 'book-off', 'book-off', 'book');
+    const trader = await personWithToken('book-trader');
+    const { queue, seen } = counting();
+    setMarketQueue(queue);
+    const res = await api('POST', `/markets/${market.marketId}/limit-orders`, {
+      token: trader.token,
+      body: { outcome: 'yes', side: 'buy', sharesMicro: '3000000', limitLevel: 20 },
+    });
+    expect(res.status).toBe(201);
+    expect((await api('DELETE', '/me/limit-orders', { token: trader.token })).status).toBe(200);
+    expect(seen.acquires).toBe(0);
+  });
+
+  const M = 1_000_000n;
+  const bookOp = fc.record({
+    who: fc.integer({ min: 0, max: 3 }),
+    kind: fc.constantFrom('market', 'limit', 'limit', 'cancel', 'cancel-all', 'fade'),
+    side: fc.constantFrom('yes', 'no'),
+    action: fc.constantFrom('buy', 'sell'),
+    tif: fc.constantFrom('GTC', 'GTC', 'IOC', 'FOK'),
+    postOnly: fc.boolean(),
+    shares: fc.integer({ min: 1, max: 30 }),
+    level: fc.integer({ min: 1, max: 99 }),
+    fadeOff: fc.boolean(),
+  });
+
+  /** Runs the operations on a fresh book market and returns what happened and where it ended, with no ids in it. */
+  async function playBook(
+    ops: {
+      who: number;
+      kind: string;
+      side: string;
+      action: string;
+      tif: string;
+      postOnly: boolean;
+      shares: number;
+      level: number;
+      fadeOff: boolean;
+    }[],
+    via: MarketRunner,
+  ) {
+    await resetDatabase();
+    const creator = await makeTrader('creator', 5_000n * M);
+    const market = await makeMarket(creator.id, 'book-prop', 'book-prop', 'book');
+    // No hold on the fade, so that the run does not depend on the clock.
+    await setMarketFade(market.marketId, { rule: { holdMs: 0 } }, creator, db);
+    const people = [];
+    for (let i = 0; i < 4; i++) people.push(await makeTrader(`p${i}`));
+    const granted = await totalBalance();
+    const log: string[] = [];
+    const run = <A extends unknown[], T>(fn: (...args: A) => Promise<T>, ...args: A) =>
+      via.run(market.marketId, fn, ...args);
+    for (const o of ops) {
+      const person = people[o.who];
+      const outcome = o.side === 'yes' ? market.yes : market.no;
+      try {
+        if (o.kind === 'market') {
+          const size = BigInt(o.shares) * M;
+          const fill = await run(
+            trade,
+            person.id,
+            market.marketId,
+            outcome,
+            o.action === 'buy' ? size : -size,
+            MAX,
+            null,
+            db,
+          );
+          log.push(`market ${fill.costMicro} ${fill.sharesMicro} ${fill.balanceAfterMicro} ${fill.priceAfter}`);
+        } else if (o.kind === 'limit') {
+          const placed = await run(
+            placeLimitOrder,
+            {
+              accountId: person.id,
+              marketId: market.marketId,
+              outcome: o.side as 'yes' | 'no',
+              side: o.action as 'buy' | 'sell',
+              sharesMicro: BigInt(o.shares) * M,
+              limitLevel: o.level,
+              timeInForce: o.tif as 'GTC' | 'IOC' | 'FOK',
+              postOnly: o.postOnly,
+              idempotencyKey: null,
+              via: null,
+            },
+            db,
+          );
+          const f = placed.fill;
+          log.push(
+            `limit ${placed.order.status} ${placed.order.remainingMicro} ${placed.order.escrowMicro} ${f ? `${f.costMicro} ${f.sharesMicro}` : '-'}`,
+          );
+        } else if (o.kind === 'cancel') {
+          const [mine] = await db
+            .select()
+            .from(restingOrders)
+            .where(and(eq(restingOrders.accountId, person.id), eq(restingOrders.status, 'open')))
+            .orderBy(restingOrders.createdAt, restingOrders.id);
+          if (mine) {
+            const done = await run(cancelLimitOrder, person.id, mine.id, db);
+            log.push(`cancel ${done.status} ${done.remainingMicro}`);
+          } else log.push('cancel none');
+        } else if (o.kind === 'cancel-all') {
+          let n = 0;
+          for (const id of await openLimitOrderMarkets(person.id, null, db)) {
+            n += (await run(cancelAllInMarket, person.id, id, db)).length;
+          }
+          log.push(`cancel-all ${n}`);
+        } else {
+          await run(setMarketFade, market.marketId, { mode: o.fadeOff ? 'off' : 'auto' }, creator, db);
+          log.push(`fade ${o.fadeOff ? 'off' : 'auto'}`);
+        }
+      } catch (err) {
+        expect(err).toBeInstanceOf(EngineError);
+        log.push(`refused ${(err as EngineError).code}`);
+      }
+      expect(await totalBalance()).toBe(granted);
+      expect((await checkMoney(db)).problems).toEqual([]);
+    }
+    const balances = (await db.execute(sql`select handle, balance_micro::text as b from accounts order by handle`))
+      .rows;
+    const resting = (
+      await db.execute(
+        sql`select a.handle, r.outcome, r.side, r.limit_ticks, r.status, r.remaining_micro::text as rem, r.escrow_micro::text as esc
+            from resting_orders r join accounts a on a.id = r.account_id order by r.created_at, r.id`,
+      )
+    ).rows;
+    const [maker] = await db.select({ params: markets.makerParams, orders: markets.orderCount }).from(markets);
+    return { log, balances, resting, params: maker.params, orderCount: maker.orders };
+  }
+
+  it('F-363-runner-property-book: limit orders, cancels, cancel-all and the fade end in the same books through the queue as inline', async () => {
+    let queued = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.array(bookOp, { minLength: 4, maxLength: 40 }), async (ops) => {
+        const inline = await playBook(ops, inlineRunner);
+        const queue = new LocalQueue();
+        const runner = createMarketRunner({
+          mode: () => 'isolated',
+          settings: async () => ({ threshold: 0, overrides: {} }),
+          ordersPerMinute: async () => 0,
+          queue: () => queue,
+        });
+        const through = await playBook(ops, runner);
+        expect(through).toEqual(inline);
+        expect(runner.stats.fellBack).toBe(0);
+        queued += runner.stats.isolated;
+      }),
+      { numRuns: Number(process.env.MONEY_RUNS ?? 6) },
+    );
+    expect(queued).toBeGreaterThan(0);
+  }, 280_000);
 });
