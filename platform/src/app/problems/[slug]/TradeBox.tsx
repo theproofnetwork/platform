@@ -186,8 +186,11 @@ export function TradeBox({
   signedIn: boolean;
   positions: PositionJson[];
   onFilled: () => void;
-  /** Opens the timeline estimator; left out when there is only one market to estimate. */
-  onTimeline?: () => void;
+  /**
+   * Opens the timeline estimator; left out when there is only one market to estimate. From the Limit tab it opens it
+   * for limit orders (#219).
+   */
+  onTimeline?: (kind?: 'market' | 'limit') => void;
   /** Its picture, for "Include image" there (#383): a path on this site, and its file's name without `.png`. */
   shareImage?: { path: string; fileName: string };
 }) {
@@ -460,7 +463,7 @@ export function TradeBox({
             <Button
               type="button"
               variant="quiet"
-              onClick={onTimeline}
+              onClick={() => onTimeline('market')}
               className="mt-3 block w-full font-sans text-[13px]"
             >
               Estimate the timeline across due dates
@@ -482,6 +485,19 @@ export function TradeBox({
               quickAdd={QUICK_ADD}
               onPlaced={onFilled}
             />
+            {/* The same estimator from the Limit tab: the beliefs become limit orders at their prices (#219). */}
+            {onTimeline && (
+              <div className="px-5 pb-5">
+                <Button
+                  type="button"
+                  variant="quiet"
+                  onClick={() => onTimeline('limit')}
+                  className="block w-full font-sans text-[13px]"
+                >
+                  Estimate the timeline across due dates
+                </Button>
+              </div>
+            )}
           </TabsContent>
         )}
       </Tabs>
