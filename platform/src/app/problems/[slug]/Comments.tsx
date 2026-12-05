@@ -143,7 +143,7 @@ async function errorText(res: Response, fallback: string): Promise<string> {
  * first page, shown first in a "Linked comment" block with the comments it
  * answers and its replies.
  */
-type View = 'discussion' | 'activity' | 'holders' | 'mentioned';
+type View = 'discussion' | 'activity' | 'holders';
 
 export function Comments({
   problemId,
@@ -153,14 +153,11 @@ export function Comments({
   version,
   activity,
   holders,
-  mentioned,
 }: {
   /** Every trade, shown in the Activity tab beside Discussion (#171). */
   activity?: React.ReactNode;
   /** Who holds the market in focus, in the Holders tab after Activity (#217). */
   holders?: React.ReactNode;
-  /** The other problems' comments that link here, in the last tab, with their number. */
-  mentioned?: { count: number; list: React.ReactNode };
   problemId: string;
   initial: CommentListJson;
   linked?: CommentThreadJson | null;
@@ -383,7 +380,7 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion, activity, holders or mentions" className="flex-wrap gap-x-5">
+          <TabsList aria-label="Discussion, activity or holders" className="flex-wrap gap-x-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
@@ -395,11 +392,6 @@ export function Comments({
             {holders && (
               <TabsTrigger value="holders" className={HEADING_TAB}>
                 Holders
-              </TabsTrigger>
-            )}
-            {mentioned && (
-              <TabsTrigger value="mentioned" className={HEADING_TAB}>
-                Mentioned in ({mentioned.count})
               </TabsTrigger>
             )}
           </TabsList>
@@ -515,11 +507,6 @@ export function Comments({
         {holders && (
           <TabsContent value="holders" forceMount className="data-[state=inactive]:hidden">
             {holders}
-          </TabsContent>
-        )}
-        {mentioned && (
-          <TabsContent value="mentioned" forceMount className="data-[state=inactive]:hidden">
-            {mentioned.list}
           </TabsContent>
         )}
       </section>

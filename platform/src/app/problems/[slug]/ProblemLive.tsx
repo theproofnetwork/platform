@@ -695,6 +695,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       )}
 
       <Related cards={initial.related} />
+      <MentionedIn comments={initial.links.mentionedIn} />
 
       <Comments
         problemId={problemId}
@@ -704,15 +705,6 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         version={version}
         activity={pro ? undefined : activity}
         holders={pro ? undefined : holders}
-        // The other problems' comments that link here: a tab, not a block under Related.
-        mentioned={
-          initial.links.mentionedIn.length > 0
-            ? {
-                count: initial.links.mentionedIn.length,
-                list: <MentionedIn comments={initial.links.mentionedIn} />,
-              }
-            : undefined
-        }
       />
       {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
       {!pro && tradeMarket && <div aria-hidden="true" className="h-16 sm:hidden" />}
@@ -1277,23 +1269,29 @@ function Related({ cards }: { cards: CardJson[] }) {
   );
 }
 
-/** The comments of other problems that link here, in the "Mentioned in" tab: the boxes of Related (#18). */
+/** Previews of the comments from other problems that link here (#18). */
 function MentionedIn({ comments }: { comments: CommentEntryJson[] }) {
+  if (comments.length === 0) return null;
   return (
-    <PreviewLinks>
-      {comments.map((comment) => (
-        <PreviewLink key={comment.id} href={commentPath(comment.id)} title={comment.problem.title}>
-          <div className="border border-rule bg-card px-3 py-2">
-            <div className="text-[15px] wrap-break-word">
-              <TitleText title={comment.problem.title} />
+    <section aria-labelledby="mentioned" className="mt-6">
+      <h2 id="mentioned" className="mb-2 font-sans text-xs text-muted">
+        Mentioned in discussions of
+      </h2>
+      <PreviewLinks>
+        {comments.map((comment) => (
+          <PreviewLink key={comment.id} href={commentPath(comment.id)} title={comment.problem.title}>
+            <div className="border border-rule bg-card px-3 py-2">
+              <div className="text-[15px] wrap-break-word">
+                <TitleText title={comment.problem.title} />
+              </div>
+              <p className="mt-1 line-clamp-4 font-sans text-xs wrap-break-word text-muted">
+                <CommentEntryDetails comment={comment} />
+              </p>
             </div>
-            <p className="mt-1 line-clamp-4 font-sans text-xs wrap-break-word text-muted">
-              <CommentEntryDetails comment={comment} />
-            </p>
-          </div>
-        </PreviewLink>
-      ))}
-    </PreviewLinks>
+          </PreviewLink>
+        ))}
+      </PreviewLinks>
+    </section>
   );
 }
 
