@@ -726,15 +726,21 @@ async function seedMarkets(
       closedDaysAgo === undefined
         ? undefined
         : `${slug}-${new Date(now - closedDaysAgo * DAY).toISOString().slice(0, 10)}`;
+    const creator = pick(creators);
+    const deeperCollatz = slug === 'collatz' && days === 3 * 365;
+    // The sample void on this market must be independent of the platform treasury's gifts.
+    if (slug === 'collatz' && days === 5 * 365) {
+      await db.update(accounts).set({ freeMarketCreations: 0 }).where(eq(accounts.id, creator.id));
+    }
     const created = await createMarket(
       {
         challengeId: challenge.id,
         verifierId: verifier.id,
-        creatorId: pick(creators).id,
+        creatorId: creator.id,
         dueAt: new Date(now + days * DAY),
         slug: closedSlug,
         // One deeper market, for the Depth line and the forecast's weights to differ (issue #386).
-        collateralMicro: slug === 'collatz' && days === 3 * 365 ? unitsToMicro(300) : undefined,
+        collateralMicro: deeperCollatz ? unitsToMicro(300) : undefined,
         // A market already past its due date was opened before it.
         now: due ? new Date(now + (days - 60) * DAY) : undefined,
       },
