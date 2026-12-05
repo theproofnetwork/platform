@@ -33,10 +33,6 @@ function startOf(market: MarketJson): number {
   return shownYes(market.outcomes.find((outcome) => outcome.label === 'yes')?.price ?? 0.5, market.reference);
 }
 
-function cash(value: bigint): string {
-  return `${CURRENCY}${ticketMoney(value)}`;
-}
-
 function totalOf(quote: TimelinePreview): bigint {
   return BigInt(quote.costMicro) + BigInt(quote.feeMicro);
 }
@@ -44,12 +40,14 @@ function totalOf(quote: TimelinePreview): bigint {
 function orderText(quote: TimelinePreview): string {
   const size = `${shares(quote.sharesMicro)} ${quote.outcome.toUpperCase()}`;
   return quote.side === 'buy'
-    ? `Buy ${size} for at most ${cash(totalOf(quote))}`
-    : `Sell ${size} for at least ${cash(-totalOf(quote))}`;
+    ? `Buy ${size} for at most ${ticketMoney(totalOf(quote))}`
+    : `Sell ${size} for at least ${ticketMoney(-totalOf(quote))}`;
 }
 
 function orderError(result: Exclude<ApiResult<unknown>, { ok: true }>): string {
-  return result.message ?? 'The quote is unavailable. Try again.';
+  const message = result.message?.trim();
+  if (!message) return 'The quote is unavailable. Try again.';
+  return message[0].toUpperCase() + message.slice(1) + (/[.!?]$/.test(message) ? '' : '.');
 }
 
 function uncertain(result: Exclude<ApiResult<unknown>, { ok: true }>): boolean {
@@ -71,8 +69,8 @@ function QuoteDetails({ quote }: { quote: TimelinePreview }) {
   return (
     <div className="space-y-1 font-sans text-xs text-muted">
       <p>
-        {total < 0n ? 'Proceeds' : 'Total'} {cash(total < 0n ? -total : total)} including {cash(BigInt(quote.feeMicro))}{' '}
-        in fees.
+        {total < 0n ? 'Proceeds' : 'Total'} {ticketMoney(total < 0n ? -total : total)} including{' '}
+        {ticketMoney(BigInt(quote.feeMicro))} in fees.
       </p>
       {quote.positionAfter && (
         <p>
@@ -521,7 +519,7 @@ export function TimelineTicketWidget({
                         would rest.
                         {side === 'buy' &&
                           BigInt(liveLimit.value.escrowMicro) > 0n &&
-                          ` ${cash(BigInt(liveLimit.value.escrowMicro))} would be held.`}
+                          ` ${ticketMoney(BigInt(liveLimit.value.escrowMicro))} would be held.`}
                       </p>
                       {BigInt(liveLimit.value.filledMicro) > 0n && <QuoteDetails quote={liveLimit.value} />}
                       {blockedText(liveLimit.value) && (
