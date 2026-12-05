@@ -561,11 +561,32 @@ export function buildRegistry(): OpenAPIRegistry {
   r.registerPath(
     op({
       method: 'post',
+      path: '/markets/{id}/order-preview',
+      tags: ['trading'],
+      summary: 'Preview a timeline trade or limit order',
+      description:
+        'Read-only. A belief prices the shares that can trade up to that probability, subject to balance and any spending cap. A deliberate limit order shows how much would cross and how much would rest. Results apply to the book at the time of the preview.',
+      request: { params: idParam, ...body(S.TimelinePreviewRequest) },
+      ok: {
+        status: 200,
+        schema: S.TimelinePreview,
+        description: 'The exact shares, cash, fee and resulting position.',
+      },
+      errors: {
+        400: 'validation_error or invalid_size',
+        404: 'not_found',
+        409: 'market_not_open, market_closed, market_paused, limit_orders_unsupported or self_cross',
+      },
+    }),
+  );
+  r.registerPath(
+    op({
+      method: 'post',
       path: '/markets/{id}/orders',
       tags: ['trading'],
       summary: 'Place an order',
       description:
-        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
+        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance. `maxTotalMicro` adds an optional bound on the signed total with fees, before pair redemption.',
       scope: 'trade',
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },

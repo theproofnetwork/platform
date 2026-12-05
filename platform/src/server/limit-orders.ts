@@ -40,6 +40,7 @@ import {
   readBoard,
   requireBalance,
   requireHeld,
+  requireTotalBound,
   requireTradable,
   requireTradingAccount,
   requireUndecided,
@@ -278,7 +279,7 @@ interface Walk {
  * maker's part priced once, for all its steps together (the maker's cost depends on its position alone, and rounds
  * once, in its favour, as a trade's does), and the resting orders' cash exact. Writes nothing.
  */
-function walkBook(board: Board, open: readonly RestingRow[], accountId: string, order: BookOrder): Walk {
+export function walkBook(board: Board, open: readonly RestingRow[], accountId: string, order: BookOrder): Walk {
   const walk = walkOnce(board, open, accountId, order);
   if (walk.plan.stopped !== 'cap') return walk;
   // Past the guard, orders below the resting minimum are passed over (none rest since it exists; older dust may).
@@ -351,12 +352,25 @@ function walkOnce(board: Board, open: readonly RestingRow[], accountId: string, 
   };
 }
 
+/** A good-till-cancelled order never crosses for zero cash. */
+export function restZeroCostCross(walk: Walk, sizeMicro: bigint): Walk {
+  if (walk.plan.filledMicro === 0n || walk.costMicro !== 0n) return walk;
+  return {
+    ...walk,
+    plan: { ...walk.plan, steps: [], filledMicro: 0n, remainingMicro: sizeMicro, fills: 0, stopped: 'limit' },
+    makerSharesMicro: 0n,
+    makerCostMicro: 0n,
+    sharesMicro: 0n,
+    priceAfter: walk.priceBefore,
+  };
+}
+
 type OrderStep = Extract<Plan['steps'][number], { kind: 'order' }>;
 
 const ordersOnly = (plan: Plan): OrderStep[] => plan.steps.filter((s): s is OrderStep => s.kind === 'order');
 
 /** What a market order must have met when it is done: all of it, within the fill cap. */
-function requireWhole(board: Board, walk: Walk, order: BookOrder): void {
+export function requireWhole(board: Board, walk: Walk, order: BookOrder): void {
   if (walk.plan.stopped === 'cap') {
     throw new EngineError(
       'too_many_fills',
@@ -463,6 +477,7 @@ export interface BookTradeInput {
   rest: { idempotencyKey: string | null; timeInForce?: TimeInForce; postOnly?: boolean } | null;
   /** A market order's slippage limit, signed as `Quote.costMicro`. */
   maxCostMicro: bigint | null;
+  maxTotalMicro?: bigint;
   /** A market order's key, on its `orders` row. */
   idempotencyKey: string | null;
   via: OrderVia;
@@ -499,24 +514,8 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   }
   const open = await openOrdersOf(tx, market.id);
   let walk = walkBook(board, open, accountId, order);
-  // A limit order whose crossing part would cost 0 (a few micro-shares) does not cross: it rests whole (#219 review).
-  if (
-    rest !== null &&
-    rest.timeInForce !== 'IOC' &&
-    rest.timeInForce !== 'FOK' &&
-    !rest.postOnly &&
-    walk.plan.filledMicro > 0n &&
-    walk.costMicro === 0n
-  ) {
-    walk = {
-      ...walk,
-      plan: { ...walk.plan, steps: [], filledMicro: 0n, remainingMicro: order.sizeMicro, fills: 0, stopped: 'limit' },
-      makerSharesMicro: 0n,
-      makerCostMicro: 0n,
-      costMicro: 0n,
-      sharesMicro: 0n,
-      priceAfter: walk.priceBefore,
-    };
+  if (rest !== null && rest.timeInForce !== 'IOC' && rest.timeInForce !== 'FOK' && !rest.postOnly) {
+    walk = restZeroCostCross(walk, order.sizeMicro);
   }
   const { plan } = walk;
   if (rest === null) requireWhole(board, walk, order);
@@ -626,6 +625,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   }
   const takerPairs = pairs.get(accountId) ?? 0n;
   const feeMicro = crossed ? tradeFeeMicro(walk.sharesMicro, walk.costMicro, await getTradeFeeBps(tx)) : 0n;
+  requireTotalBound(walk.costMicro, feeMicro, input.maxTotalMicro);
   // A buy that rests keeps its cash in the maker's account, at its limit price for what is left of it.
   const escrowMicro =
     rest !== null && order.action === 'buy' && restMicro > 0n ? cashAt(order.limitTicks!, restMicro) : 0n;

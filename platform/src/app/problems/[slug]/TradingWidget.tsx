@@ -2,23 +2,12 @@
 
 import { TriangleAlert, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { shortDate, useWidth } from '@/components/cards/useWidth';
 import type { MarketJson, PositionJson } from '@/components/market-types';
 import { refusal } from '@/components/orders';
 import { SignInLink } from '@/components/SignInLink';
-import {
-  Button,
-  cn,
-  Input,
-  Note,
-  SegmentedControl,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  Tip,
-} from '@/components/ui';
+import { Button, cn, Input, Note, SegmentedControl, Tip } from '@/components/ui';
 import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
@@ -46,7 +35,6 @@ import {
   type PlacedLeg,
   type Stage,
 } from '@/lib/staging';
-import { listen } from '@/lib/ticket-link';
 import { track } from '@/lib/track';
 import { MarketContract } from './MarketContract';
 import { TimelineLimitOrders, type LimitBelief } from './TimelineLimitOrders';
@@ -100,10 +88,10 @@ export function TradingWidget({
   signedIn,
   positions,
   onFilled,
+  now,
   range,
   carried = null,
   mode = 'market',
-  singleMarket,
 }: {
   markets: MarketJson[];
   colorOf: (id: string) => string;
@@ -116,6 +104,7 @@ export function TradingWidget({
   onFilled: () => void;
   /** The part of the timeline shown, as zoomed on the Prediction tab (#77); all of it when left out. */
   range?: [number, number] | null;
+  now: number;
   /** `?stake=` as the address had it, untrusted: the stages kept through sign-in (#92). */
   carried?: string | null;
   /**
@@ -123,24 +112,11 @@ export function TradingWidget({
    * (`TimelineLimitOrders`), not a market order; LMSR markets are left out.
    */
   mode?: 'market' | 'limit';
-  /** The pro layout places the single-market ticket beside the timeline plot. */
-  singleMarket?: { id: string; ticket: React.ReactNode };
 }) {
   const router = useRouter();
   // A market an admin paused (issue #16) trades no more until it is resumed.
   const open = markets.filter((m) => m.status === 'open' && !m.pause);
   const [stages, setStages] = useState<Stage[]>(() => carriedStakes(carried, markets, positions));
-  const [panel, setPanel] = useState(stages.length > 0 ? 'timeline' : 'single');
-  const ticketTab = useRef<HTMLButtonElement>(null);
-  const singleMarketId = singleMarket?.id;
-  useEffect(() => {
-    if (!singleMarketId) return;
-    return listen(singleMarketId, (message) => {
-      if (message.kind !== 'pick') return;
-      setPanel('single');
-      ticketTab.current?.focus();
-    });
-  }, [singleMarketId]);
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -204,7 +180,7 @@ export function TradingWidget({
   // What is listed, totalled and placed: stages with an amount, on a market still open, and "?" stages
   // even on a market that has closed since, until Bet resolves them (#98's review).
   const staged = placeable(stages, openIds, [...unresolved]);
-  if (open.length === 0 && staged.length === 0 && !singleMarket) return null;
+  if (open.length === 0 && staged.length === 0) return null;
   const blocked = signedIn && !busy ? betBlocked(stages, openIds, [...unresolved]) : null;
   // What sign-in and sign-up add to this page's address on the way back: the market, what is staged (#92).
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
@@ -597,11 +573,7 @@ export function TradingWidget({
 
   return (
     <section aria-label="Trading widget" className="border border-rule bg-card">
-      <Tabs
-        value={singleMarket ? panel : 'timeline'}
-        onValueChange={setPanel}
-        className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"
-      >
+      <div className="grid lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <div className="border-rule p-4 max-lg:border-b lg:border-r">
           {open.length === 0 ? (
             // A market that closed can still have an unanswered stage for Bet to resolve.
@@ -615,10 +587,10 @@ export function TradingWidget({
               pickedId={selected?.id ?? null}
               focusId={focusId}
               onHover={onHover}
+              now={now}
               range={range}
               staged={new Set(limitMode ? limitBeliefs.keys() : stages.map((s) => s.marketId))}
               onDrag={(m, q) => {
-                if (singleMarket) setPanel('timeline');
                 if (m.id !== pickedId) onPick(m.id);
                 if (limitMode) {
                   // A limit order needs a book: an LMSR market is picked, never moved (#219).
@@ -641,31 +613,8 @@ export function TradingWidget({
             </p>
           )}
         </div>
-        <div className="flex min-w-0 flex-col">
-          {singleMarket && (
-            <>
-              <TabsList aria-label="Trading method" className="gap-x-5 border-b border-rule px-4 py-1">
-                <TabsTrigger ref={ticketTab} value="single" variant="underline">
-                  Single market
-                </TabsTrigger>
-                <TabsTrigger value="timeline" variant="underline">
-                  Timeline
-                </TabsTrigger>
-              </TabsList>
-              <TabsContent value="single" forceMount className="p-4 data-[state=inactive]:hidden">
-                {singleMarket.ticket}
-              </TabsContent>
-            </>
-          )}
-          {singleMarket ? (
-            <TabsContent value="timeline" forceMount className="flex flex-1 flex-col data-[state=inactive]:hidden">
-              {timelineControls}
-            </TabsContent>
-          ) : (
-            timelineControls
-          )}
-        </div>
-      </Tabs>
+        <div className="flex min-w-0 flex-col">{timelineControls}</div>
+      </div>
     </section>
   );
 }
@@ -677,7 +626,7 @@ export function TradingWidget({
  * and a bar from where each belief starts (the market price) to where it is
  * shows each staged move (green up, red down).
  */
-function BeliefPlot({
+export function BeliefPlot({
   markets,
   beliefs,
   starts,
@@ -686,6 +635,13 @@ function BeliefPlot({
   focusId,
   onHover,
   onDrag,
+  onRelease,
+  onCancel,
+  onBeliefKey,
+  limitMarker,
+  onLimitDrag,
+  activeBelief,
+  now,
   range,
   staged,
 }: {
@@ -698,15 +654,21 @@ function BeliefPlot({
   focusId: string | null;
   onHover: (id: string | null) => void;
   onDrag: (m: MarketJson, q: number) => void;
+  onRelease?: (m: MarketJson, q: number) => void;
+  onCancel?: () => void;
+  onBeliefKey?: (m: MarketJson, q: number) => void;
+  limitMarker?: { marketId: string; probability: number };
+  onLimitDrag?: (q: number) => void;
+  activeBelief?: { marketId: string; label: string };
   /** The part of the timeline shown (zoomed on the Prediction tab); all of it when left out. */
   range?: [number, number] | null;
+  now: number;
   /** Markets with a stage, to point at those zoomed out of view. */
   staged: Set<string>;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>(520);
   const height = 260;
   const pad = { l: 38, r: 14, t: 34, b: 24 };
-  const [now] = useState(() => Date.now());
   const dues = markets.map((m) => Date.parse(m.dueAt));
   const t1 = Math.max(...dues);
   const span = Math.max(t1 - now, 1);
@@ -719,7 +681,8 @@ function BeliefPlot({
   const outRight = markets.filter((m, i) => dues[i] > b && staged.has(m.id)).length;
   const y = (p: number) => pad.t + (1 - p) * (height - pad.t - pad.b);
   const pOf = (py: number) => Math.min(0.99, Math.max(0.01, 1 - (py - pad.t) / (height - pad.t - pad.b)));
-  const dragging = useRef<MarketJson | null>(null);
+  const drag = useRef<{ market: MarketJson; kind: 'belief' | 'limit'; pointer: number } | null>(null);
+  const clipId = useId();
 
   const toSvg = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -746,29 +709,62 @@ function BeliefPlot({
         <span className="flex items-center gap-1.5">
           <span className="inline-block w-5 border-t-2 border-dashed border-faint" /> market
         </span>
+        {limitMarker && (
+          <span className="flex items-center gap-1.5">
+            <span className="size-2 rotate-45 border border-ink bg-card" /> limit price
+          </span>
+        )}
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         width="100%"
         height={height}
         role="img"
-        aria-label="Your belief against the market: drag to set the probability of a proof by each due date"
+        aria-label={`Your belief against the market: drag to set the probability of a proof by each due date.${
+          onBeliefKey ? ' Use Up and Down to change the selected date’s belief.' : ''
+        }`}
+        tabIndex={onBeliefKey ? 0 : undefined}
         className="block cursor-ns-resize touch-none select-none"
+        onKeyDown={(e) => {
+          if (!onBeliefKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          const i = markets.findIndex((market) => market.id === pickedId);
+          if (i < 0 || !inView(i)) return;
+          e.preventDefault();
+          const delta = e.key === 'ArrowUp' ? 0.01 : -0.01;
+          onBeliefKey(markets[i], Math.min(0.99, Math.max(0.01, Math.round((beliefs[i] + delta) * 100) / 100)));
+        }}
         onPointerDown={(e) => {
+          if (e.button !== 0 || drag.current) return;
           const { px, py } = toSvg(e);
-          const m = nearest(px);
+          const isLimit = e.target instanceof Element && Boolean(e.target.closest('[data-limit-marker]'));
+          const m = isLimit ? markets.find((row) => row.id === limitMarker?.marketId) : nearest(px);
           if (!m) return;
-          dragging.current = m;
+          drag.current = { market: m, kind: isLimit ? 'limit' : 'belief', pointer: e.pointerId };
           e.currentTarget.setPointerCapture(e.pointerId);
-          onDrag(m, pOf(py));
+          // A marker can be grabbed off-center without changing the order until it moves.
+          if (!isLimit) onDrag(m, pOf(py));
         }}
         onPointerMove={(e) => {
           const { px, py } = toSvg(e);
-          if (dragging.current) onDrag(dragging.current, pOf(py));
-          else onHover(nearest(px)?.id ?? null);
+          const active = drag.current;
+          if (!active) onHover(nearest(px)?.id ?? null);
+          else if (active.pointer === e.pointerId) {
+            if (active.kind === 'limit') onLimitDrag?.(pOf(py));
+            else onDrag(active.market, pOf(py));
+          }
         }}
-        onPointerUp={() => (dragging.current = null)}
-        onPointerLeave={() => !dragging.current && onHover(null)}
+        onPointerUp={(e) => {
+          const active = drag.current;
+          if (!active || active.pointer !== e.pointerId) return;
+          drag.current = null;
+          if (active.kind === 'belief') onRelease?.(active.market, pOf(toSvg(e).py));
+        }}
+        onLostPointerCapture={(e) => {
+          if (drag.current?.pointer !== e.pointerId) return;
+          drag.current = null;
+          onCancel?.();
+        }}
+        onPointerLeave={() => !drag.current && onHover(null)}
       >
         {[0, 0.5, 1].map((v) => (
           <g key={v}>
@@ -797,7 +793,7 @@ function BeliefPlot({
           {range && range[0] > now + 60_000 ? shortDate(a).slice(0, 5) : 'now'}
         </text>
         <defs>
-          <clipPath id="belief-plot-view">
+          <clipPath id={clipId}>
             <rect x={pad.l - 8} y={0} width={width - pad.l - pad.r + 16} height={height} />
           </clipPath>
         </defs>
@@ -817,7 +813,7 @@ function BeliefPlot({
             {outRight} staged ▶
           </text>
         )}
-        <g clipPath="url(#belief-plot-view)">
+        <g clipPath={`url(#${clipId})`}>
           {markets.map((m, i) => {
             const strong = m.id === pickedId || m.id === focusId;
             return (
@@ -875,7 +871,52 @@ function BeliefPlot({
               />
             </g>
           ))}
+          {limitMarker &&
+            markets.map((m, i) => {
+              if (m.id !== limitMarker.marketId || !inView(i)) return null;
+              const cx = x(dues[i]) + (x(dues[i]) > width / 2 ? -13 : 13);
+              const cy = y(limitMarker.probability);
+              return (
+                <g key={m.id} data-limit-marker>
+                  <rect
+                    x={cx - 6}
+                    y={cy - 6}
+                    width={12}
+                    height={12}
+                    transform={`rotate(45 ${cx} ${cy})`}
+                    strokeWidth={2}
+                    className="fill-card stroke-ink"
+                  />
+                  <rect
+                    x={cx - 8}
+                    y={cy - 8}
+                    width={16}
+                    height={16}
+                    transform={`rotate(45 ${cx} ${cy})`}
+                    fill="transparent"
+                  />
+                </g>
+              );
+            })}
         </g>
+        {activeBelief &&
+          markets.map((m, i) => {
+            if (m.id !== activeBelief.marketId || !inView(i)) return null;
+            const onLeft = x(dues[i]) > width / 2;
+            return (
+              <text
+                key={m.id}
+                x={x(dues[i]) + (onLeft ? -12 : 12)}
+                y={y(beliefs[i]) - 9}
+                textAnchor={onLeft ? 'end' : 'start'}
+                paintOrder="stroke"
+                strokeWidth={4}
+                className="pointer-events-none stroke-card fill-ink font-mono text-[11px]"
+              >
+                {activeBelief.label}
+              </text>
+            );
+          })}
       </svg>
     </div>
   );

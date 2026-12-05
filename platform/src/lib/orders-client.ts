@@ -1,3 +1,4 @@
+import type { TimelinePreview, TimelineRequest } from './timeline-ticket';
 import type { OutcomeLabel } from '@/components/market-types';
 
 /**
@@ -174,6 +175,23 @@ async function call<T>(
 export function placeLimitOrder(marketId: string, order: LimitOrderRequest, idempotencyKey: string) {
   return call<LimitOrderResultJson>('POST', `/api/v1/markets/${marketId}/limit-orders`, {
     body: { ...order, idempotencyKey },
+  });
+}
+
+export function previewTimeline(marketId: string, order: TimelineRequest, signal?: AbortSignal) {
+  return call<TimelinePreview>('POST', `/api/v1/markets/${marketId}/order-preview`, { body: order, signal });
+}
+
+export function confirmTimeline(marketId: string, quote: TimelinePreview, idempotencyKey: string) {
+  const maxTotalMicro = (BigInt(quote.costMicro) + BigInt(quote.feeMicro)).toString();
+  return call<FillJson>('POST', `/api/v1/markets/${marketId}/orders`, {
+    body: {
+      outcome: quote.outcome,
+      sharesMicro: quote.side === 'buy' ? quote.sharesMicro : `-${quote.sharesMicro}`,
+      maxCostMicro: maxTotalMicro,
+      maxTotalMicro,
+      idempotencyKey,
+    },
   });
 }
 

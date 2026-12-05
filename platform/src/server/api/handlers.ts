@@ -14,6 +14,7 @@ import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHand
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import * as limitOrders from '../limit-orders';
+import { previewTimelineOrder } from '../timeline-preview';
 import { heldEscrowMicro } from '../resting-orders';
 import {
   FADE_ALLOWED,
@@ -457,6 +458,15 @@ export const postQuote = route(async (req, params) => {
   return respond(S.Quote, { ...q, outcome: q.outcomeLabel }, { principal });
 });
 
+export const postTimelinePreview = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const market = await marketOr404(ref(params));
+  const body = await parseBody(req, S.TimelinePreviewRequest);
+  return respond(S.TimelinePreview, await previewTimelineOrder(market.id, principal?.account.id ?? null, body), {
+    principal,
+  });
+});
+
 export const listMarketOrders = route(async (req, params) => {
   const principal = await authenticate(req);
   const market = await marketOr404(ref(params));
@@ -479,6 +489,7 @@ export const postOrder = route(async (req, params) => {
     idempotencyKey,
     undefined,
     principal.method === 'token' ? 'api' : 'web',
+    body.maxTotalMicro,
   );
   return respond(
     S.Fill,
