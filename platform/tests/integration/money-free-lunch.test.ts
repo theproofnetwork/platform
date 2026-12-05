@@ -104,9 +104,10 @@ describe('no free money (issue #363)', () => {
           }
           expect(await sharesOf(m)).toEqual(dust);
           const loss = start - (await balanceOf(trader.id));
-          // Never a gain, and the loss is rounding: less than a micro-unit for each order.
+          // Never a gain, and the loss is rounding (less than a micro-unit for each order) plus what the dust that stays
+          // held cost: at most a micro-unit a micro-share (seed -1464766408: 10000 YES and 10003 NO leave 3 NO held).
           expect(loss).toBeGreaterThanOrEqual(0n);
-          expect(loss).toBeLessThanOrEqual(BigInt(orders));
+          expect(loss).toBeLessThanOrEqual(BigInt(orders) + dust[0] + dust[1]);
           // And the market holds exactly what the trader lost, on top of the collateral.
           expect((await makerBalance(m)) - m.collateralMicro).toBe(loss);
         },
