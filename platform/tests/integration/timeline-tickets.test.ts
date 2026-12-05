@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { orders, restingOrders, settings } from '@/db/schema';
+import { yesTicks } from '@/lib/matching';
+import { timelineOrderFor } from '@/lib/timeline-ticket';
 import { TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { previewTimelineOrder } from '@/server/timeline-preview';
 import { api, personWithToken } from './api-client';
@@ -93,6 +95,16 @@ describe('timeline order tickets', () => {
     expect(placed.status).toBe(201);
     expect(placed.body.fill).toBeNull();
     expect(placed.body.order).toMatchObject({ remainingMicro: quantity, escrowMicro: '5000000', status: 'open' });
+
+    const ask = timelineOrderFor('ask', BigInt(quantity), snapshot.body.free);
+    const placedAsk = await api('POST', `${path}/limit-orders`, {
+      token,
+      body: { ...ask, sharesMicro: quantity, limitLevel: yesTicks(ask.outcome, 62) },
+    });
+    expect(placedAsk.status).toBe(201);
+    expect(placedAsk.body.order).toMatchObject({ outcome: 'no', side: 'buy', limitLevel: 38, escrowMicro: '3800000' });
+    const depth = await api('GET', `${path}/book`, { token });
+    expect(depth.body.asks).toContainEqual(expect.objectContaining({ level: 62, ownMicro: quantity }));
   });
 
   it('sizes a belief quote within a cap including its fees', async () => {

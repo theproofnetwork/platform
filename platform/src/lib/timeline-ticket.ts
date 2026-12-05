@@ -1,6 +1,7 @@
 import { money } from './format';
+import type { Lean } from './matching';
 import type { BookJson } from './orders-client';
-import type { Side } from './redeem';
+import { otherSide, type Side } from './redeem';
 
 export type TimelineRequest =
   | { kind: 'belief'; belief: number; capMicro?: string }
@@ -23,6 +24,19 @@ export interface TimelinePreview {
 }
 
 type Shares = { yes: string; no: string };
+
+/**
+ * A YES-space bid increases YES exposure and an ask increases NO exposure. Sell available opposite
+ * shares when they cover the whole order. Otherwise buy the exposure the trader chose.
+ */
+export function timelineOrderFor(lean: Lean, size: bigint | null, free?: Shares | null) {
+  const bidOutcome: Side = lean === 'bid' ? 'yes' : 'no';
+  const saleOutcome = otherSide(bidOutcome);
+  if (size !== null && free && BigInt(free[saleOutcome]) >= size) {
+    return { side: 'sell' as const, outcome: saleOutcome };
+  }
+  return { side: 'buy' as const, outcome: bidOutcome };
+}
 
 export interface TimelineSnapshot {
   marketPrice: number;

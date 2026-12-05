@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { estimateTimeline } from '@/lib/timeline-estimate';
-import type { TimelineSnapshot } from '@/lib/timeline-ticket';
+import { leanOf, yesTicks } from '@/lib/matching';
+import { timelineOrderFor, type TimelineSnapshot } from '@/lib/timeline-ticket';
 
 const snapshot: TimelineSnapshot = {
   marketPrice: 0.65,
@@ -59,4 +60,21 @@ describe('local timeline estimates', () => {
     });
     expect(quote).toMatchObject({ filledMicro: '10000000', restingMicro: '0', costMicro: '4000000' });
   });
+});
+
+describe('YES-price order entry', () => {
+  it.each([
+    { direction: 'bid', free: null, outcome: 'yes', side: 'buy', expectedTicks: 62 },
+    { direction: 'ask', free: { yes: '9000000', no: '0' }, outcome: 'no', side: 'buy', expectedTicks: 38 },
+    { direction: 'ask', free: { yes: '10000000', no: '0' }, outcome: 'yes', side: 'sell', expectedTicks: 62 },
+    { direction: 'bid', free: { yes: '0', no: '10000000' }, outcome: 'no', side: 'sell', expectedTicks: 38 },
+  ] as const)(
+    'keeps $direction at 62¢ YES when funding uses $side $outcome',
+    ({ direction, free, outcome, side, expectedTicks }) => {
+      const order = timelineOrderFor(direction, 10_000_000n, free);
+      expect(order).toEqual({ outcome, side });
+      expect(leanOf(order.outcome, order.side)).toBe(direction);
+      expect(yesTicks(order.outcome, 62)).toBe(expectedTicks);
+    },
+  );
 });

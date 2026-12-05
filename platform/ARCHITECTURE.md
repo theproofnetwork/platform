@@ -55,8 +55,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   fee-inclusive cash bound for one date, and each date has its own confirmation. The market-order path checks the
   bound inside the same transaction that fills the entire quantity, so changes in price or fees require a fresh
   confirmation. Limit orders use a separate price marker and an explicit quantity, which stay fixed as the preview
-  updates the immediate fill, the resting remainder and escrow. A click on a book row sets the limit marker. The
-  default layout keeps its trade sheet on a phone.
+  updates the immediate fill, the resting remainder and escrow. Bid and Ask use the YES price throughout, so a click
+  on a book row puts its YES price on the timeline. A direction sells the opposite outcome when free shares cover
+  the whole size, and buys the desired exposure otherwise. The ticket states the resulting order and keeps its
+  funding while the book preview refreshes. The market selector above the timeline also sets the ticket date, and
+  each confirmation uses that date's chart color. The default layout keeps its trade sheet on a phone.
 - **Everyone is on the ranking, with no opt-out** (#262, replacing #239's `showInstitution` choice at the users'
   request): every account but the house's and the platform's own (@qedmarket, #299: it runs the site, it doesn't
   compete), with its institution and board, ranked by net worth (as the navbar counts it; everyone is given the same)

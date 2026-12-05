@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { shortDate } from '@/components/cards/useWidth';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { Button, Input, SegmentedControl } from '@/components/ui';
 import { CURRENCY, pct, shares } from '@/lib/format';
+import { leanOf, yesTicks, type Lean } from '@/lib/matching';
 import {
   confirmTimeline,
   fetchTimelineSnapshot,
@@ -20,6 +22,7 @@ import { estimateTimeline } from '@/lib/timeline-estimate';
 import {
   parseTicketUnits,
   ticketMoney,
+  timelineOrderFor,
   type TimelinePreview,
   type TimelineRequest,
   type TimelineSnapshot,
@@ -28,13 +31,18 @@ import { BeliefPlot } from './TradingWidget';
 
 type Immediate = Exclude<TimelineRequest, { kind: 'limit' }>;
 type Limit = Extract<TimelineRequest, { kind: 'limit' }>;
-type Action = 'buy:yes' | 'buy:no' | 'sell:yes' | 'sell:no';
-type Entry = { action: Action; quantity: string; level: string; cap: string };
+type Entry = {
+  direction: Lean;
+  order: ReturnType<typeof timelineOrderFor>;
+  quantity: string;
+  level: string;
+  cap: string;
+};
 type Ticket = { request: Immediate; preview: TimelinePreview; key: string };
 type Review = { status: 'loading' | 'ready' | 'sending' | 'unknown' | 'closed'; ticket?: Ticket; message?: string };
 type LimitAttempt = { request: Limit; key: string; status: 'sending' | 'unknown' };
 
-const emptyEntry: Entry = { action: 'buy:yes', quantity: '', level: '', cap: '' };
+const emptyEntry: Entry = { direction: 'bid', order: timelineOrderFor('bid', null), quantity: '', level: '', cap: '' };
 const SNAPSHOT_INTERVAL = 15_000;
 
 function startOf(market: MarketJson): number {
@@ -70,6 +78,15 @@ function blockedText(quote: TimelinePreview): string | null {
     return quote.limitedBy.length ? 'No shares fit these limits.' : 'No trade is available at this belief.';
   }
   return null;
+}
+
+function TicketDate({ date, color }: { date?: string; color: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono text-xs font-semibold">
+      <span className="size-2 shrink-0 rounded-full" aria-hidden="true" style={{ backgroundColor: color }} />
+      {date ? shortDate(date) : 'Market date'}
+    </span>
+  );
 }
 
 function QuoteDetails({ quote }: { quote: TimelinePreview }) {
@@ -138,11 +155,14 @@ export function TimelineTicketWidget({
   const quantityInput = useRef<HTMLInputElement>(null);
 
   const entry = (id && entries[id]) || emptyEntry;
-  const [side, outcome] = entry.action.split(':') as ['buy' | 'sell', 'yes' | 'no'];
+  const { side, outcome } = entry.order;
+  const direction = entry.direction;
+  const directionColor = direction === 'bid' ? OUTCOME.yes : OUTCOME.no;
   const quantity = parseTicketUnits(entry.quantity);
   const cap = parseTicketUnits(entry.cap);
   const limitLevel =
     /^\d{1,2}$/.test(entry.level) && Number(entry.level) >= 1 && Number(entry.level) <= 99 ? Number(entry.level) : null;
+  const executionLimit = limitLevel === null ? null : yesTicks(outcome, limitLevel);
   const currentLimit = id ? limitAttempts[id] : undefined;
   const review = id ? reviews[id] : undefined;
   const locked = Boolean(currentLimit || review?.status === 'sending' || review?.status === 'unknown');
@@ -152,24 +172,37 @@ export function TimelineTicketWidget({
   const gestureCap = gesture ? entries[gesture.marketId]?.cap.trim() : undefined;
   const spendingCap = gestureCap ? parseTicketUnits(gestureCap) : undefined;
   const liveLimit =
-    limitMode && currentSnapshot?.ok && limitLevel && quantity
-      ? estimateTimeline(currentSnapshot.value, { kind: 'limit', outcome, side, size: quantity, limit: limitLevel })
+    limitMode && currentSnapshot?.ok && executionLimit && quantity
+      ? estimateTimeline(currentSnapshot.value, { kind: 'limit', outcome, side, size: quantity, limit: executionLimit })
       : null;
   const liveDrag =
     gesture && gestureSnapshot?.ok && spendingCap !== null
       ? estimateTimeline(gestureSnapshot.value, { kind: 'belief', belief: gesture.belief, cap: spendingCap })
       : null;
 
-  function edit(marketId: string, patch: Partial<Entry>) {
-    setEntries((previous) => ({
-      ...previous,
-      [marketId]: { ...emptyEntry, ...previous[marketId], ...patch },
-    }));
-  }
+  const edit = useCallback(
+    (marketId: string, patch: Partial<Omit<Entry, 'order'>>) => {
+      const snapshot = snapshots[marketId];
+      setEntries((previous) => {
+        const current = previous[marketId] ?? emptyEntry;
+        const next = { ...current, ...patch };
+        // The order's funding stays fixed while its book preview refreshes.
+        if (patch.direction !== undefined || patch.quantity !== undefined) {
+          next.order = timelineOrderFor(
+            next.direction,
+            parseTicketUnits(next.quantity),
+            snapshot?.ok ? snapshot.value.free : null,
+          );
+        }
+        return { ...previous, [marketId]: next };
+      });
+    },
+    [snapshots],
+  );
 
   useEffect(() => {
-    if (id) say({ kind: 'outcome', marketId: id, outcome });
-  }, [id, outcome]);
+    if (id) say({ kind: 'outcome', marketId: id, outcome: 'yes' });
+  }, [id]);
 
   useEffect(() => {
     if (!bookMarketId) return;
@@ -183,10 +216,13 @@ export function TimelineTicketWidget({
         return;
       onPick(bookMarketId);
       setModes((previous) => ({ ...previous, [bookMarketId]: 'limit' }));
-      edit(bookMarketId, { action: `${message.side}:${message.outcome}`, level: String(message.level) });
+      edit(bookMarketId, {
+        direction: leanOf(message.outcome, message.side),
+        level: String(yesTicks(message.outcome, message.level)),
+      });
       requestAnimationFrame(() => quantityInput.current?.focus());
     });
-  }, [bookMarketId, onPick, limitAttempts, reviews]);
+  }, [bookMarketId, onPick, limitAttempts, reviews, edit]);
 
   useEffect(() => {
     if (!id) return;
@@ -328,7 +364,7 @@ export function TimelineTicketWidget({
     setModes((previous) => ({ ...previous, [id]: next }));
     if (next === 'limit' && !limitLevel) {
       const shown = startOf(selected);
-      edit(id, { level: String(Math.max(1, Math.min(99, Math.round((outcome === 'yes' ? shown : 1 - shown) * 100)))) });
+      edit(id, { level: String(Math.max(1, Math.min(99, Math.round(shown * 100)))) });
     }
   }
 
@@ -380,13 +416,13 @@ export function TimelineTicketWidget({
               limitMode && id && limitLevel
                 ? {
                     marketId: id,
-                    probability: (outcome === 'yes' ? limitLevel : 100 - limitLevel) / 100,
+                    probability: limitLevel / 100,
                   }
                 : undefined
             }
             onLimitDrag={(probability) => {
               if (id && !locked) {
-                edit(id, { level: String(Math.round((outcome === 'yes' ? probability : 1 - probability) * 100)) });
+                edit(id, { level: String(Math.round(probability * 100)) });
               }
             }}
           />
@@ -417,70 +453,33 @@ export function TimelineTicketWidget({
           )}
         </div>
       </div>
-      <div className="min-w-0 space-y-3 p-4">
+      <div className="min-w-0 space-y-2.5 p-3">
         {selected && id && (
           <>
-            <SegmentedControl<'trade' | 'limit'>
-              aria-label="Order type"
-              value={limitMode ? 'limit' : 'trade'}
-              onValueChange={(value) => {
-                if (value === 'trade' || book) chooseMode(value);
-              }}
-              options={[
-                { value: 'trade', label: 'Trade now' },
-                ...(book ? [{ value: 'limit' as const, label: 'Limit order' }] : []),
-              ]}
-            />
-            {open.length > 1 && (
-              <SegmentedControl
-                aria-label="Market date"
-                value={id}
-                onValueChange={onPick}
-                className="overflow-x-auto pb-1"
-                options={open.map((m) => ({
-                  value: m.id,
-                  label: (
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap px-1 font-mono text-xs">
-                      <span className="size-2 rounded-full" style={{ backgroundColor: colorOf(m.id) }} />
-                      {shortDate(m.dueAt)}
-                    </span>
-                  ),
-                }))}
-              />
-            )}
-            <SegmentedControl<'buy' | 'sell'>
-              aria-label="Buy or sell"
-              value={side}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TicketDate date={selected.dueAt} color={colorOf(id)} />
+              {book && (
+                <SegmentedControl<'trade' | 'limit'>
+                  aria-label="Order type"
+                  className="min-w-48"
+                  value={mode}
+                  onValueChange={chooseMode}
+                  options={[
+                    { value: 'trade', label: 'Trade now' },
+                    { value: 'limit', label: 'Limit order' },
+                  ]}
+                />
+              )}
+            </div>
+            <SegmentedControl<Lean>
+              aria-label="Order direction"
+              value={direction}
               disabled={locked}
-              onValueChange={(value) => edit(id, { action: `${value}:${outcome}` })}
+              onValueChange={(value) => edit(id, { direction: value })}
               options={[
-                { value: 'buy', label: 'Buy' },
-                { value: 'sell', label: 'Sell' },
+                { value: 'bid', label: 'Bid', selectedClassName: OUTCOME.yes.selected },
+                { value: 'ask', label: 'Ask', selectedClassName: OUTCOME.no.selected },
               ]}
-            />
-            <SegmentedControl<'yes' | 'no'>
-              aria-label="Yes or No"
-              size="lg"
-              value={outcome}
-              disabled={locked}
-              onValueChange={(value) =>
-                edit(id, {
-                  action: `${side}:${value}`,
-                  ...(limitLevel ? { level: String(100 - limitLevel) } : {}),
-                })
-              }
-              options={(['yes', 'no'] as const).map((value) => ({
-                value,
-                label: (
-                  <>
-                    {value === 'yes' ? 'Yes' : 'No'}{' '}
-                    <span className="font-mono font-medium">
-                      {pct(value === 'yes' ? startOf(selected) : 1 - startOf(selected))}
-                    </span>
-                  </>
-                ),
-                selectedClassName: `${OUTCOME[value].selected} data-[state=off]:bg-highlight data-[state=off]:text-subtle`,
-              }))}
             />
             <div className="flex flex-wrap items-end gap-x-3 gap-y-2 font-sans text-xs">
               <label className="grid gap-1">
@@ -497,7 +496,7 @@ export function TimelineTicketWidget({
               </label>
               {limitMode ? (
                 <label className="grid gap-1">
-                  Limit price (¢)
+                  YES limit (¢)
                   <Input
                     className="w-24"
                     inputMode="numeric"
@@ -521,53 +520,62 @@ export function TimelineTicketWidget({
                 </label>
               )}
             </div>
+            {quantity && (
+              <p className="font-sans text-xs text-muted">
+                {side === 'buy' ? 'Buy' : 'Sell'} {shares(quantity)} {outcome.toUpperCase()}
+                {limitMode && executionLimit && ` at ${executionLimit}¢ or better`}
+              </p>
+            )}
             {limitMode ? (
               <>
-                <div className="min-h-16 font-sans text-sm" aria-live="polite">
+                <div className="font-sans text-xs text-muted" aria-live="polite">
                   {liveLimit ? (
                     <>
-                      <p className="mb-1 font-semibold">
-                        {side === 'buy' ? 'Bid for' : 'Offer'} {shares(liveLimit.sharesMicro)} {outcome.toUpperCase()}{' '}
-                        at {limitLevel}¢.
+                      <p>
+                        Est. {shares(liveLimit.filledMicro)} to fill · {shares(liveLimit.restingMicro)} to rest
+                        {BigInt(liveLimit.escrowMicro) > 0n && ` · ${ticketMoney(BigInt(liveLimit.escrowMicro))} held`}
                       </p>
-                      <p className="text-xs text-muted">
-                        {shares(liveLimit.filledMicro)} would fill now · {shares(liveLimit.restingMicro)} would rest at
-                        the latest snapshot.
-                        {side === 'buy' &&
-                          BigInt(liveLimit.escrowMicro) > 0n &&
-                          ` ${ticketMoney(BigInt(liveLimit.escrowMicro))} would be held.`}
-                      </p>
-                      {BigInt(liveLimit.filledMicro) > 0n && <QuoteDetails quote={liveLimit} />}
-                      {blockedText(liveLimit) && <p className="text-xs text-down">{blockedText(liveLimit)}</p>}
+                      {BigInt(liveLimit.filledMicro) > 0n && (
+                        <details className="mt-1">
+                          <summary className="cursor-pointer">Estimated total and position</summary>
+                          <QuoteDetails quote={liveLimit} />
+                        </details>
+                      )}
+                      {blockedText(liveLimit) && <p className="text-down">{blockedText(liveLimit)}</p>}
                       {liveLimit.crossesOwn && (
-                        <p className="text-xs text-down">This price may cross one of your open orders.</p>
+                        <p className="text-down">This price may cross one of your open orders.</p>
                       )}
                     </>
-                  ) : (
-                    <p className="text-xs text-muted">
-                      {!quantity || !limitLevel
-                        ? 'Set a price from 1¢ to 99¢ and enter the number of shares.'
-                        : currentSnapshot && !currentSnapshot.ok
-                          ? orderError(currentSnapshot)
-                          : 'Loading the market snapshot…'}
+                  ) : quantity && limitLevel ? (
+                    <p>
+                      {currentSnapshot && !currentSnapshot.ok
+                        ? orderError(currentSnapshot)
+                        : 'Loading the market snapshot…'}
                     </p>
-                  )}
+                  ) : null}
                 </div>
                 <Button
                   type="button"
+                  size="md"
                   disabled={
                     !signedIn ||
                     currentLimit?.status === 'sending' ||
-                    (!currentLimit && (!quantity || !limitLevel || locked))
+                    (!currentLimit && (!quantity || !executionLimit || locked))
                   }
-                  className={OUTCOME[outcome].strong}
+                  className={directionColor.strong}
                   onClick={() => {
                     if (currentLimit) void submitLimit(id, currentLimit);
-                    else if (quantity && limitLevel)
+                    else if (quantity && executionLimit)
                       void submitLimit(id, {
                         key: crypto.randomUUID(),
                         status: 'sending',
-                        request: { kind: 'limit', side, outcome, sharesMicro: quantity.toString(), limitLevel },
+                        request: {
+                          kind: 'limit',
+                          side,
+                          outcome,
+                          sharesMicro: quantity.toString(),
+                          limitLevel: executionLimit,
+                        },
                       });
                   }}
                 >
@@ -575,7 +583,9 @@ export function TimelineTicketWidget({
                     ? 'Placing order…'
                     : currentLimit
                       ? 'Retry limit order'
-                      : 'Place limit order'}
+                      : direction === 'bid'
+                        ? 'Place bid'
+                        : 'Place ask'}
                 </Button>
               </>
             ) : (
@@ -585,6 +595,7 @@ export function TimelineTicketWidget({
                 )}
                 <Button
                   type="button"
+                  size="md"
                   variant="secondary"
                   disabled={!quantity || locked || review?.status === 'loading'}
                   onClick={() =>
@@ -608,25 +619,46 @@ export function TimelineTicketWidget({
           </>
         )}
         {activeTickets.length > 0 && (
-          <div className="space-y-3 border-t border-rule pt-3">
+          <div className="space-y-2 border-t border-rule pt-2">
             {activeTickets
               .filter(([marketId]) => marketId !== gesture?.marketId)
               .map(([marketId, value]) => {
                 const market = markets.find((m) => m.id === marketId);
                 const quote = value.ticket?.preview;
                 const blocked = quote ? blockedText(quote) : null;
+                const color = colorOf(marketId);
+                const status = value.status === 'loading' ? 'Quoting trade…' : blocked;
+                const actionColor = quote && leanOf(quote.outcome, quote.side) === 'bid' ? OUTCOME.yes : OUTCOME.no;
                 return (
-                  <div
+                  <section
                     key={marketId}
-                    className="space-y-2"
+                    className="space-y-1.5 border border-rule border-s-[3px] px-2 py-1.5"
+                    style={{ borderInlineStartColor: color }}
                     aria-label={market ? `Trade ticket for ${shortDate(market.dueAt)}` : 'Trade ticket'}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      {market && <p className="font-mono text-xs font-semibold">{shortDate(market.dueAt)}</p>}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <TicketDate date={market?.dueAt} color={color} />
+                      {value.ticket && !blocked && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          className={`min-w-0 ${actionColor.strong}`}
+                          disabled={!signedIn || value.status === 'sending' || Boolean(limitAttempts[marketId])}
+                          onClick={() => value.ticket && void submitTrade(marketId, value.ticket)}
+                        >
+                          {value.status === 'sending'
+                            ? 'Confirming trade…'
+                            : value.status === 'unknown'
+                              ? `Retry: ${orderText(value.ticket.preview)}`
+                              : orderText(value.ticket.preview)}
+                        </Button>
+                      )}
                       {value.status === 'ready' && (
                         <button
                           type="button"
-                          className="cursor-pointer font-sans text-xs text-muted underline"
+                          className="ml-auto grid size-6 shrink-0 cursor-pointer place-items-center text-muted hover:text-ink max-sm:size-8"
+                          aria-label="Dismiss ticket"
+                          title="Dismiss ticket"
                           onClick={() =>
                             setReviews((previous) => {
                               const next = { ...previous };
@@ -635,56 +667,44 @@ export function TimelineTicketWidget({
                             })
                           }
                         >
-                          Dismiss ticket
+                          <X size={14} aria-hidden="true" />
                         </button>
                       )}
                     </div>
-                    {value.message && (
+                    {(value.message || status) && (
                       <p role="status" className="font-sans text-xs text-muted">
-                        {value.message}
+                        {[value.message, status].filter(Boolean).join(' ')}
                       </p>
                     )}
-                    {value.status === 'loading' && (
-                      <p role="status" className="font-sans text-xs text-muted">
-                        Quoting trade…
-                      </p>
+                    {quote && (
+                      <details className="font-sans text-xs text-muted">
+                        <summary className="cursor-pointer">Fees and position</summary>
+                        <QuoteDetails quote={quote} />
+                      </details>
                     )}
-                    {quote && <QuoteDetails quote={quote} />}
-                    {blocked && (
-                      <p role="status" className="font-sans text-xs text-muted">
-                        {blocked}
-                      </p>
-                    )}
-                    {value.ticket && !blocked && (
-                      <Button
-                        type="button"
-                        disabled={!signedIn || value.status === 'sending' || Boolean(limitAttempts[marketId])}
-                        className={OUTCOME[value.ticket.preview.outcome].strong}
-                        onClick={() => value.ticket && void submitTrade(marketId, value.ticket)}
-                      >
-                        {value.status === 'sending'
-                          ? 'Confirming trade…'
-                          : value.status === 'unknown'
-                            ? `Retry: ${orderText(value.ticket.preview)}`
-                            : orderText(value.ticket.preview)}
-                      </Button>
-                    )}
-                  </div>
+                  </section>
                 );
               })}
           </div>
         )}
         {otherAttempts.map(([marketId, attempt]) => {
           const market = markets.find((m) => m.id === marketId);
+          const color = colorOf(marketId);
           return (
             attempt && (
-              <div key={marketId} className="space-y-2 border-t border-rule pt-3 font-sans text-xs">
+              <div
+                key={marketId}
+                className="flex flex-wrap items-center gap-2 border border-rule border-s-[3px] px-2 py-1.5 font-sans text-xs"
+                style={{ borderInlineStartColor: color }}
+              >
+                <TicketDate date={market?.dueAt} color={color} />
                 <p>
-                  {market && shortDate(market.dueAt)} · {shares(attempt.request.sharesMicro)}{' '}
-                  {attempt.request.outcome.toUpperCase()} at {attempt.request.limitLevel}¢
+                  {shares(attempt.request.sharesMicro)} shares at{' '}
+                  {yesTicks(attempt.request.outcome, attempt.request.limitLevel)}¢ YES
                 </p>
                 <Button
                   type="button"
+                  size="sm"
                   disabled={attempt.status === 'sending'}
                   onClick={() => void submitLimit(marketId, attempt)}
                 >
