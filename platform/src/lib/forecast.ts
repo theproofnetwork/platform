@@ -144,18 +144,22 @@ export function forecastGroups<M extends Parameters<typeof forecastPair>[0]>(mar
   return [...groups.values()];
 }
 
+type ForecastContract = {
+  challenge: { title: string; slug: string };
+  verifier: { name: string; slug: string };
+};
+
 /** Distinguish forecast and trading choices when a problem has more than one contract. */
-export function forecastLabel(
-  market: {
-    challenge: { title: string };
-    verifier: { name: string; slug: string };
-  },
-  alternatives: Array<{ challenge: { title: string }; verifier: { name: string; slug: string } }>,
-): string {
+export function forecastLabel(market: ForecastContract, alternatives: ForecastContract[]): string {
   const { challenge, verifier } = market;
-  const hasSameName = alternatives.some(
-    (m) =>
-      m.challenge.title === challenge.title && m.verifier.name === verifier.name && m.verifier.slug !== verifier.slug,
+  const matching = alternatives.filter(
+    (m) => m.challenge.title === challenge.title && m.verifier.name === verifier.name,
   );
-  return `${challenge.title} · ${verifier.name}${hasSameName ? ` (${verifier.slug})` : ''}`;
+  const title = matching.some((m) => m.challenge.slug !== challenge.slug)
+    ? `${challenge.title} (${challenge.slug})`
+    : challenge.title;
+  const release = matching.some((m) => m.verifier.slug !== verifier.slug)
+    ? `${verifier.name} (${verifier.slug})`
+    : verifier.name;
+  return `${title} · ${release}`;
 }

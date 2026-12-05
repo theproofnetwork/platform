@@ -971,7 +971,7 @@ export const ProblemForecast = ForecastSeries.extend({
   series: z
     .array(
       ForecastSeries.extend({
-        challenge: z.object({ id: Id, title: z.string() }),
+        challenge: z.object({ id: Id, slug: z.string(), title: z.string() }),
         verifier: z.object({ id: Id, name: z.string(), slug: z.string() }),
       }),
     )

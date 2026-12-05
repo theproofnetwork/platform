@@ -79,7 +79,7 @@ export async function problemForecast(problemId: string, now = new Date()) {
       now.getTime() - CHANGE_WINDOW_MS,
     );
     return {
-      challenge: { id: challenge.id, title: challenge.title },
+      challenge: { id: challenge.id, slug: challenge.slug, title: challenge.title },
       verifier: { id: verifier.id, name: verifier.name, slug: verifier.slug },
       markets: group.map((m, i) => ({
         id: m.id,
