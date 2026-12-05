@@ -26,7 +26,7 @@ import { indexSearchDocuments } from '@/server/search-index';
  */
 import 'dotenv/config';
 import { createHash } from 'node:crypto';
-import { asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import {
   accounts,
@@ -67,7 +67,7 @@ import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
 import { setMarketFade } from '@/server/book-fade';
-import { createMarket, marketCollateralMicro, trade, treasuryAccount } from '@/server/engine';
+import { createMarket, trade, treasuryAccount, TREASURY_HANDLE } from '@/server/engine';
 import { placeLimitOrder } from '@/server/limit-orders';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
@@ -1191,13 +1191,13 @@ async function seedVotes(traders: Account[]) {
  * Winnings to send (issue #70): only earned money can be sent, and every seeded
  * trader still has most of their money in open positions. So the two test
  * accounts each buy YES in a market that one of `seedSubmissions`' passing
- * proofs then resolves YES: `dev` in `sqrt-two-irrational`, `admin` in
+ * proofs then resolves YES: `dev` in `sqrt-two-irrational`, a sample trader in
  * `sum-of-odds`, at the opening price, before anyone else trades; no random draws.
  */
-async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) {
+async function seedWinnings(open: SeededMarket[], dev: Account, trader: Account) {
   for (const [who, slug] of [
     [dev, 'sqrt-two-irrational'],
-    [admin, 'sum-of-odds'],
+    [trader, 'sum-of-odds'],
   ] as const) {
     const market = open.find((m) => m.challengeSlug === slug);
     if (market) await trade(who.id, market.id, market.yesId, unitsToMicro(150), unitsToMicro(1000), null, db, 'web');
@@ -1206,7 +1206,7 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
 
 /**
  * Money sent between traders (issue #70), through `sendTransfer` as the API
- * sends it, after the markets have settled: out of `seedWinnings`, the admin
+ * sends it, after the markets have settled: out of `seedWinnings`, a sample trader
  * pays the dev account back and lends a trader some, and the dev account pools
  * with two traders, so its portfolio lists transfers both ways. Never more
  * than the sender earned. No random draws. While transfers are paused (issue
@@ -1214,11 +1214,11 @@ async function seedWinnings(open: SeededMarket[], dev: Account, admin: Account) 
  * before the pause, standing for transfers made then: the portfolio still
  * lists past transfers.
  */
-async function seedTransfers(dev: Account, admin: Account, people: Account[]) {
+async function seedTransfers(dev: Account, lender: Account, people: Account[]) {
   const [emmy, sophie, kurt] = people;
   const sends: [Account, Account, number, string | null][] = [
-    [admin, dev, 15, 'Paying you back for the Collatz pool'],
-    [admin, emmy, 20, 'Loan until the Goldbach markets resolve'],
+    [lender, dev, 15, 'Paying you back for the Collatz pool'],
+    [lender, emmy, 20, 'Loan until the Goldbach markets resolve'],
     [dev, sophie, 25, 'Pooling with you on the open problems'],
     [dev, kurt, 10, null],
   ];
@@ -2076,8 +2076,12 @@ async function main() {
     throw new Error('NODE_ENV is production: pass --allow-production to seed this database anyway');
   }
   if (has('reset')) await reset();
-  const [existing] = await db.select({ n: sql<number>`count(*)::int` }).from(accounts);
+  const [existing] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(accounts)
+    .where(ne(accounts.handle, TREASURY_HANDLE));
   if (existing.n > 0) throw new Error('the database already has accounts: run with --reset to wipe it first');
+  await treasuryAccount(db);
 
   // Fake data: made-up snapshots, nothing is fetched (the fake runner decides every run). The
   // made-up challenges' Lean files are kept by the snapshot, so their statements are searchable.
@@ -2111,7 +2115,8 @@ async function main() {
   const open = all.filter((m) => !m.due);
   const closed = all.filter((m) => m.closedDaysAgo !== undefined && !m.expired);
   const expired = all.filter((m) => m.expired);
-  await seedWinnings(open, dev.dev, dev.admin);
+  const lender = await createAccount({ handle: 'sample-lender', displayName: 'Sample Lender' }, db);
+  await seedWinnings(open, dev.dev, lender);
   const trades = await seedTrades(open, traders);
   await seedSettlements(open, dev.dev);
   const crowdTrades = await seedRankingCrowd(open, dev.dev);
@@ -2136,18 +2141,13 @@ async function main() {
   await spreadHistory();
   const closedCount = await closeMarkets(closed, people);
   await expireMarkets(expired);
-  const transferCount = await seedTransfers(dev.dev, dev.admin, people);
+  const transferCount = await seedTransfers(dev.dev, lender, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
   const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
   const bookOrders = await seedBook(challenges, verifier, dev.admin, traders, dev.dev);
   await db.delete(settingRows).where(eq(settingRows.key, DEFAULT_MARKET_MAKER_KEY));
-  // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
-  const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
-  const giftCollateral = marketCollateralMicro();
-  if (giftFunder.balanceMicro >= giftCollateral) {
-    await pastTransfer(giftFunder, await treasuryAccount(db), giftCollateral, 'Demo gift market collateral');
-  }
+  // Leave the dev login a gift to try on /create.
   await db.update(accounts).set({ freeMarketCreations: 1 }).where(eq(accounts.id, dev.dev.id));
   // Last, after everything that sends to a handle: one person has changed theirs (#360).
   await seedRename(open, people);

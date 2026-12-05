@@ -13,6 +13,7 @@ import { refuseDeletedAddress } from './deletion';
 import { assertHandleAvailable, isHandleUnavailable } from './handles';
 import { institutionFor, markInviteUsed } from './invites';
 import { credit, type Db, type Tx } from './ledger';
+import { cancelOrdersOfBarred } from './resting-orders';
 
 /**
  * The credits a new trader is granted, in micro-units. A grant is a mint: the one
@@ -95,6 +96,7 @@ export async function setPlatformAccount(account: Account, database: Db = getDb(
     if (account.userId) await tx.update(authUser).set({ name: PLATFORM_HANDLE }).where(eq(authUser.id, account.userId));
     return row;
   });
+  await cancelOrdersOfBarred(account.id, database);
   events.log('account.platform', { accountId: account.id });
   return updated;
 }

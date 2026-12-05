@@ -20,6 +20,7 @@ Tests check it (`tests/integration/money-*.test.ts`) and so does `npm run money:
 **Sources**, the only ledger rows with no other half:
 
 - The starting grant, one `grant` row for each new account (`STARTING_BALANCE_MICRO`, 1,000 credits by default).
+- A treasury top-up, one market-linked `grant` row when its balance falls short of a gift's collateral at opening.
 
 **Sinks**: none. No ledger row takes money out. Shares that end worthless are not a sink: what was paid for them
 stays in the market's pool and pays the winners, and the rest goes to the market's funders (below).
@@ -32,7 +33,7 @@ stays in the market's pool and pays the winners, and the rest goes to the market
 | Market pool (the maker)   | One house account for each market. The funders' total collateral `K` plus the cost of every trade, and the fee pot beside them. The maker's value for its state (`C(q)` for the LMSR) plus rounding, plus the pot, plus the escrow, while open; 0 once it has ended. |
 | Collateral                | Inside the pool. The `collateral` rows record each contribution. The funders share the remainder on resolution.                                                                                                                                                 |
 | Fee pot                   | Inside the maker's account, counted apart by `markets.fee_pot_micro`: every fee the market's orders paid (#408). Paid out at the end, 0 after.                                                                                                                 |
-| Treasury `house:treasury` | Made empty the first time it is needed. Receives its share of a gift market's remainder and any unallocated fees. Pays the standard collateral for a gift and covers void shortfalls.                                       |
+| Treasury `house:treasury` | Created by migration and starts empty. Receives its share of a gift market's remainder and any unallocated fees. Pays the standard collateral for a gift and covers void shortfalls.                                       |
 | Dust                      | The rounding of each trade, at most 1 micro-unit an order plus 1 for the collateral. It stays in the pool (see below).                                                                                                                                         |
 | Positions                 | Not money: claims on the pool, 1 per winning share. The pool always covers the larger side.                                                                                                                                                                    |
 | Escrow                    | The cash held for open buy limit orders (#219): inside the maker's account, counted apart by `resting_orders.escrow_micro`. Back to its owner when the order fills, is cancelled, or the market ends.                                                          |
@@ -219,9 +220,6 @@ Named here so that the rule has a place for them (#363):
 
 ## Where the code differs from other documents
 
-- `AGENTS.md` invariant 11 says grants come from the treasury and fees return to it. Today every grant is minted
-  (a `grant` row with no other half). The treasury receives fees left after the funders are paid and its share of a
-  gift market's remainder. It covers void shortfalls and the standard collateral for gifts.
 - Invariant 3 names crowdfunders. The creator and any treasury gift fund the collateral.
 - `engine.ts` says the maker's balance is always `C(q)`. It is the maker's value plus dust plus the fee pot plus the
   escrow of the open buy orders.

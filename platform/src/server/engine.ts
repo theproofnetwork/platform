@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
@@ -86,9 +86,10 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  *     funders' collateral, takes back realised gains, and the treasury covers
  *     what can't be taken back. No fee survives.
  *
- * `b` is fixed at creation and never changes. Every movement is a balanced
- * pair of ledger rows, so the sum of all balances is exactly what was granted
- * and never moves, and the maker never goes negative.
+ * `b` is fixed at creation and never changes. Before paying for a gift, the
+ * treasury mints any missing collateral as a grant. All movements are balanced
+ * pairs of ledger rows, so total balances equal total grants and the maker
+ * never goes negative.
  *
  * ## Lock order
  *
@@ -121,24 +122,18 @@ export function marketCollateralMicro(): bigint {
   return raw ? BigInt(raw) : unitsToMicro(100);
 }
 
-function giftEligible(account: schema.Account): boolean {
+/** Whether the account has a usable gift. Opening checks again under the locks. */
+export function marketGiftAvailable(account: schema.Account): boolean {
   return (
-    account.freeMarketCreations > 0 && !account.isHouse && !account.isPlatform && !account.isAdmin && !account.bannedAt
+    marketCollateralMicro() > 0n &&
+    account.freeMarketCreations > 0 &&
+    !account.isHouse &&
+    !account.isPlatform &&
+    !account.isAdmin &&
+    !account.bannedAt &&
+    !account.deletionRequestedAt &&
+    !account.deletedAt
   );
-}
-
-async function fundedGiftTreasury(database: Executor, collateralMicro: bigint) {
-  const [treasury] = await database
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(and(eq(accounts.handle, TREASURY_HANDLE), gte(accounts.balanceMicro, collateralMicro)));
-  return treasury;
-}
-
-/** Whether the treasury can cover the standard collateral for this account. Opening checks again under the locks. */
-export async function marketGiftAvailable(account: schema.Account, database: Executor = getDb()): Promise<boolean> {
-  const giftMicro = marketCollateralMicro();
-  return giftMicro > 0n && giftEligible(account) && (await fundedGiftTreasury(database, giftMicro)) !== undefined;
 }
 
 /** Older sponsored markets were funded in full. */
@@ -306,15 +301,14 @@ async function insertMarket(
 ) {
   return database.transaction(async (tx) => {
     const giftMicro = marketCollateralMicro();
-    const treasury = giftMicro > 0n ? await fundedGiftTreasury(tx, giftMicro) : undefined;
+    const treasury = giftMicro > 0n ? await treasuryAccount(tx) : undefined;
     const locked = await lockAccounts(tx, treasury ? [input.creatorId, treasury.id] : [input.creatorId]);
     const creator = requireTradingAccount(
       locked.find((account) => account.id === input.creatorId),
       input.creatorId,
+      'open_market',
     );
-    const sponsor = giftEligible(creator)
-      ? locked.find((account) => account.id === treasury?.id && account.balanceMicro >= giftMicro)
-      : undefined;
+    const sponsor = marketGiftAvailable(creator) ? locked.find((account) => account.id === treasury?.id) : undefined;
     if (input.requireGift) requireMarketGift(sponsor !== undefined);
     const creatorCollateralMicro = input.collateralMicro - (sponsor ? giftMicro : 0n);
     requireBalance(creator, creatorCollateralMicro);
@@ -357,6 +351,9 @@ async function insertMarket(
         .update(accounts)
         .set({ freeMarketCreations: creator.freeMarketCreations - 1 })
         .where(eq(accounts.id, creator.id));
+      if (sponsor.balanceMicro < giftMicro) {
+        await credit(tx, sponsor.id, giftMicro - sponsor.balanceMicro, 'grant', { marketId: market.id });
+      }
       await credit(tx, sponsor.id, -giftMicro, 'collateral', { marketId: market.id });
     }
     if (creatorCollateralMicro > 0n) {

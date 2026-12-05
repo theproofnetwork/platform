@@ -75,7 +75,7 @@ export const accounts = pgTable(
      * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
      * the API, so making someone an admin needs no deploy. Only an account with a confirmed address at
      * qedmarket.com can be made one (`setAdmin`), and an admin's account doesn't trade, open markets or appear on the
-     * ranking (#335); the platform account's own trading is the exception.
+     * ranking (#335). The platform account can open markets and post collateral.
      */
     isAdmin: boolean('is_admin').notNull().default(false),
     /**

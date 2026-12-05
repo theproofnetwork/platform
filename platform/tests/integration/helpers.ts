@@ -85,8 +85,15 @@ export async function closePool(): Promise<void> {
     .catch(() => {});
 }
 
-export async function makeTrader(handle: string, grantMicro = STARTING_MICRO) {
-  return createAccount({ handle, displayName: handle, grantMicro }, db);
+/** Synthetic traders open paid markets by default. Give gift tests credits explicitly. */
+export async function makeTrader(handle: string, grantMicro = STARTING_MICRO, freeMarketCreations = 0) {
+  const account = await createAccount({ handle, displayName: handle, grantMicro }, db);
+  await db.update(accounts).set({ freeMarketCreations }).where(eq(accounts.id, account.id));
+  return { ...account, freeMarketCreations };
+}
+
+export async function clearMarketGift(accountId: string): Promise<void> {
+  await db.update(accounts).set({ freeMarketCreations: 0 }).where(eq(accounts.id, accountId));
 }
 
 export async function givenGiftTreasury(credits: bigint) {
