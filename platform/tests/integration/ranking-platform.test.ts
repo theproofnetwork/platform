@@ -28,13 +28,13 @@ async function buy(token: string, marketId: string) {
 const handles = async (path: string) => (await api('GET', path)).body.items.map((i: { handle: string }) => i.handle);
 
 describe('the platform account on the ranking (#299)', () => {
-  it('F-299-AC1: the platform’s own account is on no ranking and no board, though it trades', async () => {
+  it('F-299-AC1: the platform’s own account is on no ranking and no board, even with a historical trade', async () => {
     const alice = await personWithToken('alice');
     const house = await personWithToken('site');
-    const platform = await setPlatformAccount(house.account, db);
-    await db.update(accounts).set({ institution: 'Site Institute' }).where(eq(accounts.id, platform.id));
     const m = await makeMarket(alice.account.id, 'open', 'Still open');
     await buy(house.token, m.marketId);
+    const platform = await setPlatformAccount(house.account, db);
+    await db.update(accounts).set({ institution: 'Site Institute' }).where(eq(accounts.id, platform.id));
 
     expect(await handles('/ranking')).not.toContain(platform.handle);
     expect(await handles('/ranking?institution=Site%20Institute')).toEqual([]);
