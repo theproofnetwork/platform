@@ -136,7 +136,7 @@ export function TradeLines({ market, ui }: { market: Pick<MarketJson, 'collatera
   return ui.tradeLines(market).map((line) => (
     <p key={line.label} className="mt-1 flex justify-between" data-testid="trade-line">
       <Tip content={line.tip}>
-        <span tabIndex={0} className="underline decoration-dotted underline-offset-2">
+        <span tabIndex={0} className="underline decoration-dotted underline-offset-2 max-sm:-my-2.5 max-sm:py-2.5">
           {line.label}
         </span>
       </Tip>
@@ -284,7 +284,7 @@ export function TradeBox({
             <select
               value={market.id}
               onChange={(e) => onPick(e.target.value)}
-              className="-ml-0.5 w-full cursor-pointer bg-transparent font-serif text-[19px] text-ink focus:outline-none"
+              className="-ml-0.5 w-full cursor-pointer bg-transparent font-serif text-[19px] text-ink focus:outline-none max-sm:py-3"
             >
               {markets.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -310,7 +310,7 @@ export function TradeBox({
             <TabsTrigger
               key={m}
               value={m}
-              className="border-0 border-b-2 px-0 pt-0 pb-2 data-[state=active]:border-ink data-[state=active]:bg-transparent data-[state=active]:font-medium"
+              className="border-0 border-b-2 px-0 pt-0 pb-2 max-sm:-mx-3 max-sm:px-3 data-[state=active]:border-ink data-[state=active]:bg-transparent data-[state=active]:font-medium"
             >
               {m === 'buy' ? 'Buy' : 'Sell'}
             </TabsTrigger>
@@ -333,7 +333,7 @@ export function TradeBox({
                   {s === 'yes' ? 'Yes' : 'No'} <span className="font-mono font-medium">{pct(priceOf(market, s))}</span>
                 </>
               ),
-              selectedClassName: `${OUTCOME[s].selected} data-[state=off]:bg-highlight data-[state=off]:text-subtle data-[state=off]:hover:border-rule-strong`,
+              selectedClassName: `max-sm:min-h-11 ${OUTCOME[s].selected} data-[state=off]:bg-highlight data-[state=off]:text-subtle data-[state=off]:hover:border-rule-strong`,
             }))}
           />
 
@@ -352,7 +352,7 @@ export function TradeBox({
                   setAmount(next.text);
                 }}
                 style={{ width: `${Math.max(1, amount.length || 1)}ch` }}
-                className="min-w-0 bg-transparent text-right placeholder:text-faint focus:outline-none"
+                className="min-w-0 max-sm:min-h-11 bg-transparent text-right placeholder:text-faint focus:outline-none"
               />
               {mode === 'buy' && <span className="ml-2 text-[22px] text-faint">{CURRENCY}</span>}
             </span>
@@ -368,7 +368,7 @@ export function TradeBox({
                     size="sm"
                     disabled={!open || busy}
                     onClick={() => add(n)}
-                    className="font-mono text-[13px]"
+                    className="font-mono text-[13px] max-sm:min-h-11"
                   >
                     +{n}
                   </Button>
@@ -387,7 +387,7 @@ export function TradeBox({
                     size="sm"
                     disabled={!open || busy || held === 0n}
                     onClick={() => setAmount(sharesText(held / d, 2))}
-                    className="font-mono text-[13px]"
+                    className="font-mono text-[13px] max-sm:min-h-11"
                   >
                     {label}
                   </Button>
@@ -464,7 +464,7 @@ export function TradeBox({
               type="button"
               variant="quiet"
               onClick={() => onTimeline('market')}
-              className="mt-3 block w-full font-sans text-[13px]"
+              className="mt-3 block w-full font-sans text-[13px] max-sm:py-3"
             >
               Estimate the timeline across due dates
             </Button>

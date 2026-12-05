@@ -39,6 +39,7 @@ import {
   DialogContent,
   DialogTitle,
   HoverPopover,
+  PhoneSheet,
   SectionHeading,
   Tabs,
   TabsContent,
@@ -201,7 +202,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
   const [timeline, setTimeline] = useState(false);
   // Which tab opened it: the Limit tab's turns beliefs into limit orders (#219).
   const [timelineKind, setTimelineKind] = useState<'market' | 'limit'>('market');
-  const [now] = useState(() => Date.now());
+  const now = useMountedNow(initial.problem.markets);
   const filled = useCallback(() => setVersion((v) => v + 1), []);
   // Markets whose final tape is loaded: resolved ones never trade again.
   const final = useRef(new Set(initial.problem.markets.filter((m) => ended(m)).map((m) => m.id)));
@@ -326,6 +327,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         />
       </div>
     ) : null;
+  const solvedBy = several ? (
+    <SolvedBy
+      markets={markets}
+      fills={fills}
+      now={now}
+      colorOf={colorOf}
+      focusId={focusId}
+      pickedId={picked?.id ?? null}
+      onHover={setHoveredId}
+      onPick={(id) => select(id === picked?.id ? null : id)}
+    />
+  ) : null;
   const tradingWidget = (
     <TradingWidget
       markets={markets}
@@ -482,6 +495,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 onAhead={setAhead}
               />
               {openOrders}
+              {/* A phone reads: charts, open orders, who solved it, then the book (#333). From 640 px it is in the side column. */}
+              {solvedBy && <div className="mt-8 sm:hidden">{solvedBy}</div>}
               {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
             </>
           )}
@@ -502,42 +517,45 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             {/* The trade box stays in view beside the description, charts and statement (#171). */}
             <div className="flex flex-col gap-5 lg:sticky lg:top-4">
               {prize && <Prize prize={prize} />}
-              {several && (
-                <SolvedBy
-                  markets={markets}
-                  fills={fills}
-                  now={now}
-                  colorOf={colorOf}
-                  focusId={focusId}
-                  pickedId={picked?.id ?? null}
-                  onHover={setHoveredId}
-                  onPick={(id) => select(id === picked?.id ? null : id)}
-                />
-              )}
+              {/* On a phone it is drawn above the book, in the main column (#333). */}
+              {solvedBy && <div className="max-sm:hidden">{solvedBy}</div>}
               {tradeMarket && (
-                <TradeBox
-                  market={tradeMarket}
-                  markets={openMarkets}
-                  onPick={(id) => select(id)}
-                  signedIn={viewer.signedIn}
-                  positions={viewer.positions}
-                  onFilled={onFilled}
-                  onTimeline={(kind = 'market') => {
-                    setTimelineKind(kind);
-                    setTimeline(true);
-                  }}
-                  problemTitle={problem.title}
-                  shareUrl={problem.shareUrl}
-                  shareImage={{
-                    path: `/problems/${problem.number}/image`,
-                    fileName: `qedmarket-${shortId(problem.number)}`,
-                  }}
-                />
+                // On a phone the box is a sheet that a bar at the bottom of the screen opens (#333); elsewhere as it was.
+                <PhoneSheet
+                  title="Trade"
+                  action="Trade"
+                  bar={
+                    <>
+                      {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
+                      {/* A book market's price is its reference price (#219), as everywhere on the page. */}
+                      Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
+                    </>
+                  }
+                >
+                  <TradeBox
+                    market={tradeMarket}
+                    markets={openMarkets}
+                    onPick={(id) => select(id)}
+                    signedIn={viewer.signedIn}
+                    positions={viewer.positions}
+                    onFilled={onFilled}
+                    onTimeline={(kind = 'market') => {
+                      setTimelineKind(kind);
+                      setTimeline(true);
+                    }}
+                    problemTitle={problem.title}
+                    shareUrl={problem.shareUrl}
+                    shareImage={{
+                      path: `/problems/${problem.number}/image`,
+                      fileName: `qedmarket-${shortId(problem.number)}`,
+                    }}
+                  />
+                </PhoneSheet>
               )}
               {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
               {viewer.isAdmin && <BookAdmin market={picked ?? market} onDone={onFilled} />}
               <div className="flex justify-end">
-                <Button asChild variant="quiet" size="text" className="font-sans text-[13px]">
+                <Button asChild variant="quiet" size="text" className="font-sans text-[13px] max-sm:py-3">
                   <Link href={createHref} title="Open a new market on this problem, with a new due date">
                     + Open a market with another due date
                   </Link>
@@ -665,6 +683,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         // Who holds the market in focus, and once resolved what each made (#217): the tab after Activity.
         holders={<Holders market={market} several={several} />}
       />
+      {/* Room for the trade bar fixed at the bottom of a phone's screen (#333), so it never covers the last line. */}
+      {tradeMarket && !pro && <div aria-hidden="true" className="h-16 sm:hidden" />}
     </>
   );
 }
@@ -765,7 +785,7 @@ function DataSection({
 }) {
   const [tab, setTab] = useState<Tab>('history');
   const [linear, setLinear] = useState(false);
-  const [now] = useState(() => Date.now());
+  const now = useMountedNow(markets);
   const series = markets.map((m) => ({ market: m, fills: fills[m.id] ?? [] }));
   const points = useMemo(() => dueDateHistory(series), [fills, markets]); // eslint-disable-line react-hooks/exhaustive-deps
   const times = points.map((p) => Date.parse(p.at));
@@ -831,7 +851,7 @@ function DataSection({
                   <ToggleGroup.Item
                     key={v}
                     value={v}
-                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline"
+                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
                   >
                     {v}
                   </ToggleGroup.Item>
@@ -984,6 +1004,20 @@ function Activity({
   );
 }
 
+/**
+ * "Now" for the charts and the markets list. The server and the first client render must agree, or React reports a
+ * hydration mismatch (the chart's end differs by the milliseconds between the two) and the dev overlay covers the page
+ * (#333). So the first value comes from the data (the latest market creation) and the clock is read once mounted.
+ */
+function useMountedNow(markets: readonly { createdAt: string }[]): number {
+  const [now, setNow] = useState(() =>
+    markets.reduce((latest, m) => Math.max(latest, Date.parse(m.createdAt) || 0), 0),
+  );
+  // The clock is read after the first render on purpose: the server cannot know it.
+  useEffect(() => setNow(Date.now()), []); // eslint-disable-line react-hooks/set-state-in-effect
+  return now;
+}
+
 /** Calls `onVisible` when it scrolls into view: put it after a list that loads more at its end. */
 function LoadMore({ onVisible }: { onVisible: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1070,7 +1104,7 @@ function SolvedBy({
                     onClick={() => onPick(m.id)}
                     aria-pressed={pickedId === m.id}
                     className={cn(
-                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px]',
+                      'grid w-full cursor-pointer grid-cols-[auto_1fr_auto_auto] items-baseline gap-x-3 px-2 py-2 text-left font-mono text-[13px] max-sm:py-3',
                       focusId === m.id && 'bg-highlight',
                       pickedId === m.id && 'outline outline-1 outline-rule-strong',
                     )}

@@ -8,7 +8,7 @@ import { Button, cn, ScrollArea, Table, TableBody, Td, Tip } from '@/components/
 import { compactMoney, pct, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
 import { institutionPath } from '@/lib/institutions';
-import { INSTITUTION_HIDDEN_TEXT } from '@/lib/ranking';
+import { INSTITUTION_HIDDEN_TEXT, type RankingSort } from '@/lib/ranking';
 
 /** A ranking row as the page hands it over: amounts as strings of micro-units. */
 export interface RankRow {
@@ -65,6 +65,25 @@ export function shownRows(
   return out;
 }
 
+/**
+ * On a phone a row is a block (#333): the rank and the trader, the institution under it, then the six figures, three to
+ * a line, each under its name. The same cells as the table, placed by a grid, so the table on a wider screen is as it
+ * was and no figure sits off screen. The figure the rows are ordered by is bold.
+ */
+const ROW =
+  'max-sm:grid max-sm:grid-cols-[1.75rem_repeat(3,minmax(0,1fr))] max-sm:gap-x-2 max-sm:gap-y-1 max-sm:border-b max-sm:border-rule max-sm:px-2 max-sm:py-3';
+const CELL = 'max-sm:min-w-0 max-sm:p-0 max-sm:text-left';
+/** A figure with its name above it (`label`, which `Td` writes before it). */
+const FIGURE = `${CELL} max-sm:text-xs max-sm:before:mb-0.5 max-sm:before:block max-sm:before:font-sans max-sm:before:text-[11px] max-sm:before:font-normal max-sm:before:text-muted`;
+const PLACE = {
+  netWorth: 'max-sm:col-start-2 max-sm:row-start-3',
+  realised: 'max-sm:col-start-3 max-sm:row-start-3',
+  winRate: 'max-sm:col-start-4 max-sm:row-start-3',
+  volume: 'max-sm:col-start-2 max-sm:row-start-4',
+  opened: 'max-sm:col-start-3 max-sm:row-start-4',
+  proofs: 'max-sm:col-start-4 max-sm:row-start-4',
+} as const;
+
 /** Green for a gain, red for a loss. */
 /** Green above 0, red below; a win rate is toned against 50% (#356). */
 function tone(v: number): string {
@@ -84,6 +103,7 @@ export function RankingTable({
   all = false,
   columns,
   head,
+  sorted,
 }: {
   rows: RankRow[];
   me: string | null;
@@ -94,18 +114,21 @@ export function RankingTable({
   all?: boolean;
   columns: number;
   head: React.ReactNode;
+  /** The column the rows are ordered by: bold on a phone, where the headings that name it are hidden (#333). */
+  sorted?: RankingSort;
 }) {
   const [opened, setOpened] = useState<Set<number>>(new Set());
   const logoSet = useMemo(() => new Set(logos), [logos]);
   const mine = all ? -1 : rows.findIndex((r) => r.handle === me);
   const parts = all ? rows.map((_, i) => ({ i })) : shownRows(rows.length, mine, opened);
+  const bold = (column: RankingSort) => (sorted === column ? 'max-sm:font-semibold' : '');
 
   return (
     <>
       <ScrollArea>
-        <Table>
+        <Table className="max-sm:block">
           {head}
-          <TableBody>
+          <TableBody className="max-sm:block">
             {parts.map((p) => {
               if ('from' in p)
                 return (
@@ -114,7 +137,7 @@ export function RankingTable({
                       <Button
                         type="button"
                         variant="link"
-                        className="font-sans text-xs"
+                        className="font-sans text-xs max-sm:py-3 max-sm:text-sm"
                         onClick={() => setOpened((s) => new Set(s).add(p.from))}
                       >
                         show {p.to - p.from} more (#{rows[p.from].rank}–{rows[p.to - 1].rank})
@@ -127,14 +150,20 @@ export function RankingTable({
               return (
                 <tr
                   key={r.handle}
-                  className={cn('group', you && 'bg-highlight font-semibold')}
+                  className={cn('group', ROW, you && 'bg-highlight font-semibold')}
                   aria-current={you ? 'true' : undefined}
                 >
-                  <Td numeric className={cn(!r.listed && 'text-muted')}>
+                  <Td numeric className={cn(CELL, 'max-sm:col-start-1 max-sm:row-start-1', !r.listed && 'text-muted')}>
                     {r.rank}
                   </Td>
-                  <Td className="pl-4 font-serif text-[15px]">
-                    <Link href={userPath(r.handle)} className="hover:underline">
+                  <Td
+                    className={cn(
+                      'pl-4 font-serif text-[15px]',
+                      CELL,
+                      'max-sm:col-[2/5] max-sm:row-start-1 max-sm:truncate max-sm:text-base',
+                    )}
+                  >
+                    <Link href={userPath(r.handle)} className="hover:underline max-sm:-my-2.5 max-sm:py-2.5">
                       @{r.handle}
                     </Link>
                     <AccountTick official={r.official} className="ml-1" />
@@ -153,7 +182,13 @@ export function RankingTable({
                     )}
                   </Td>
                   {withInstitution && (
-                    <Td className="pl-4 font-sans text-[13px] text-muted">
+                    <Td
+                      className={cn(
+                        'pl-4 font-sans text-[13px] text-muted',
+                        CELL,
+                        'max-sm:col-[2/5] max-sm:row-start-2 max-sm:truncate',
+                      )}
+                    >
                       {r.institution ? (
                         <>
                           <InstitutionMark name={r.institution} logos={logoSet} className="mr-1.5" />
@@ -176,7 +211,7 @@ export function RankingTable({
                       )}
                     </Td>
                   )}
-                  <Td numeric className="pl-5">
+                  <Td numeric label="Net worth" className={cn('pl-5', FIGURE, PLACE.netWorth, bold('netWorth'))}>
                     <Tip content={`Earned ${signedCompactMoney(r.profitMicro)} (net worth minus the grant)`}>
                       <span tabIndex={0} data-earned={r.profitMicro} className="cursor-help">
                         {compactMoney(r.netWorthMicro)}
@@ -185,20 +220,41 @@ export function RankingTable({
                   </Td>
                   <Td
                     numeric
-                    className={`pl-5 ${r.realisedMicro === null ? 'text-faint' : showsAsZero(r.realisedMicro) ? '' : tone(Number(r.realisedMicro))}`}
+                    label="Realised"
+                    className={cn(
+                      'pl-5',
+                      FIGURE,
+                      PLACE.realised,
+                      bold('realised'),
+                      r.realisedMicro === null
+                        ? 'text-faint'
+                        : showsAsZero(r.realisedMicro)
+                          ? ''
+                          : tone(Number(r.realisedMicro)),
+                    )}
                   >
                     {r.realisedMicro === null ? '—' : signedCompactMoney(r.realisedMicro)}
                   </Td>
-                  <Td numeric className={`pl-5 ${r.winRate === null ? 'text-faint' : tone(r.winRate - 0.5)}`}>
+                  <Td
+                    numeric
+                    label="Win rate"
+                    className={cn(
+                      'pl-5',
+                      FIGURE,
+                      PLACE.winRate,
+                      bold('winRate'),
+                      r.winRate === null ? 'text-faint' : tone(r.winRate - 0.5),
+                    )}
+                  >
                     {r.winRate === null ? '—' : pct(r.winRate)}
                   </Td>
-                  <Td numeric className="pl-5">
+                  <Td numeric label="Volume" className={cn('pl-5', FIGURE, PLACE.volume, bold('volume'))}>
                     {compactMoney(r.volumeMicro)}
                   </Td>
-                  <Td numeric className="pl-5">
+                  <Td numeric label="Opened" className={cn('pl-5', FIGURE, PLACE.opened, bold('opened'))}>
                     {r.openedMarkets}
                   </Td>
-                  <Td numeric className="pl-5">
+                  <Td numeric label="Proofs" className={cn('pl-5', FIGURE, PLACE.proofs, bold('proofs'))}>
                     {r.proofs}
                   </Td>
                 </tr>

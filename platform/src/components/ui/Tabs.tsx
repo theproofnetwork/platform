@@ -29,8 +29,8 @@ export function TabsTrigger({
         'cursor-pointer text-[15px] text-muted hover:text-ink',
         'focus-visible:outline-1 focus-visible:outline-ink',
         variant === 'folder'
-          ? '-mb-px border border-transparent px-4 py-2 data-[state=active]:border-rule data-[state=active]:border-b-bg data-[state=active]:bg-bg data-[state=active]:text-ink'
-          : 'py-1 underline-offset-[6px] data-[state=active]:text-ink data-[state=active]:underline',
+          ? '-mb-px border border-transparent px-4 py-2 max-sm:py-3 data-[state=active]:border-rule data-[state=active]:border-b-bg data-[state=active]:bg-bg data-[state=active]:text-ink'
+          : 'py-1 max-sm:py-2.5 underline-offset-[6px] data-[state=active]:text-ink data-[state=active]:underline',
         className,
       )}
       {...props}

@@ -28,7 +28,7 @@ export function MakerState({ state, className }: { state: MakerStateInfo; classN
           aria-controls={reasonId}
           aria-label={open ? 'Hide the reason' : 'Why is the market maker like this?'}
           // 44 px tall on a phone, though it reads as a small mark.
-          className="inline-flex size-4 items-center justify-center rounded-full border border-rule text-[10px] text-muted hover:text-ink max-sm:min-h-11 max-sm:w-8 max-sm:border-0"
+          className="inline-flex size-4 items-center justify-center rounded-full border border-rule text-[10px] text-muted hover:text-ink max-sm:min-h-11 max-sm:min-w-11 max-sm:border-0"
           onClick={() => setOpen((v) => !v)}
         >
           ?

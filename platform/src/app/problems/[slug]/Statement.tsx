@@ -115,13 +115,13 @@ export function Statement({
           <span className="flex flex-wrap items-baseline gap-x-3">
             {/* The module file in the copy's file explorer, at the theorem (#158); the tree is one level up. The
                 count is the repository's text files (#78), which the link's file is one of: said so (#385). */}
-            <Link href={at} className="text-ink hover:underline">
+            <Link href={at} className="text-ink hover:underline max-sm:py-2">
               → view full source
               {statement.totalLines
                 ? ` (${linesLabel(statement.totalLines)}${statement.linesOf === 'repository' ? ' in the repository' : ''})`
                 : ''}
             </Link>
-            {statement.url && <OriginalLink href={statement.url} />}
+            {statement.url && <OriginalLink href={statement.url} className="max-sm:py-2" />}
           </span>
         </div>
       </figcaption>
