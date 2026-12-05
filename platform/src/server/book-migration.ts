@@ -10,6 +10,7 @@ import type { Db, Executor } from './ledger';
 import { runForMarket } from './market-runner';
 import { getMaker, isMakerType } from './makers';
 import { BOOK_TYPE } from './makers/book';
+import { storeReference } from './reference';
 
 /**
  * An admin moves a running LMSR market to the book (issue #219): the maker that prices it changes, nothing that holds
@@ -131,6 +132,8 @@ export async function migrateMarketToBook(
     if (refused) throw refused;
     const move = plan(market, await stateOf(tx, market));
     await tx.update(markets).set({ maker: BOOK_TYPE, makerParams: move.params }).where(eq(markets.id, market.id));
+    // The book may snap the price to its grid: the stored reference price is read again from the book (#219).
+    await storeReference(tx, market.id);
     return { status: 'migrated' as const, plan: move };
   });
   if (done.status === 'migrated') {

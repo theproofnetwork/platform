@@ -13,7 +13,7 @@ import type { MarketJson, OutcomeLabel, QuoteJson } from './market-types';
  * quote, not the stake, as the order's bound.
  */
 export function sharesForStake(market: MarketJson, idx: number, stakeMicro: bigint, resting?: DepthInput): bigint {
-  return makerUi(market.maker).sharesForStake(market.outcomes, idx, stakeMicro, market.b, resting);
+  return makerUi(market.maker).sharesForStake(market.outcomes, idx, stakeMicro, market.b, resting, market.makerParams);
 }
 
 /**

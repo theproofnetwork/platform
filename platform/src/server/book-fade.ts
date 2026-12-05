@@ -6,10 +6,12 @@ import {
   FADE_RULE_LIMITS,
   NO_DEPTH,
   effectiveRule,
+  NO_STEPS,
   fadeNumbers,
-  levelKey,
   levelTicks,
   publicLevels,
+  pulledAt,
+  stepRank,
   stepFade,
   validRule,
   type FadeMode,
@@ -18,9 +20,10 @@ import {
   type FadeState,
   type PublicLevel,
   type RealDepth,
+  type SideSteps,
 } from '@/lib/book-fade';
 import { FADE_PREFIX, decodeFade, isFadeForm, encodeFade, positionLayerZero } from '@/lib/book-fade-params';
-import { budgetOf, layerReserve, worstLoss, type Layer, type Side } from '@/lib/book-layers';
+import { budgetOf, filledCount, layerReserve, worstLoss, type Layer, type Side } from '@/lib/book-layers';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
@@ -48,7 +51,8 @@ import { storeReference } from './reference';
  * ## Settings
  *
  * `book_fade`, `off` or `auto` (the default): `off` is the kill switch, nothing fades and everything that has faded
- * comes back at the old state. `book_fade_rule`: the band, the two thresholds and the hold of the rule. Both can be
+ * comes back at the old state. `book_fade_rule`: the band (99, the whole side, unless an admin keeps the tails), the two
+ * thresholds of the gradual steps and the hold of the rule. Both can be
  * overridden for one market (`setMarketFade`), which is kept with the market's state.
  */
 
@@ -117,6 +121,16 @@ export function acceptableRule(patch: RulePatch, base: RulePatch = {}): boolean 
   return validRule(effectiveRule(base, patch));
 }
 
+/**
+ * The rule in force for a market: the defaults, the setting, then the market's own. A market's own rule that the
+ * setting has since made invalid (an `outPct` set below the market's `inPct`: no hysteresis, so the quotes would flap)
+ * is set aside, and the setting holds (#219 money review).
+ */
+export function marketRule(setting: RulePatch, own: RulePatch | null | undefined): FadeRule {
+  const merged = effectiveRule(setting, own);
+  return validRule(merged) ? merged : effectiveRule(setting);
+}
+
 /** The rule as the API gives it (the hold in seconds) as the rule's patch (the hold in milliseconds). */
 export const ruleFromApi = (value: Partial<RuleSetting>): RulePatch => ruleOf(value);
 
@@ -168,6 +182,8 @@ const sameRested = (a: Readonly<Record<string, number>>, b: Readonly<Record<stri
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 };
 
+const sameSteps = (a: SideSteps, b: SideSteps): boolean => a.up === b.up && a.down === b.down;
+
 const hasShelf = (state: FadeState): boolean =>
   state.layers.some((l) => l.shelf.up.length > 0 || l.shelf.down.length > 0);
 
@@ -193,55 +209,62 @@ export async function runFade(
   options: FadeOptions = {},
 ): Promise<string | null> {
   if (market.maker !== 'book' || market.status !== 'open' || !state.params) return null;
+  const params = state.params;
   try {
-    const fade = decodeFade(state.params, market.b);
-    const setting = await getFadeSettings(tx);
-    const mode = fade.mode ?? setting.mode;
-    const shelved = hasShelf(fade);
-    if (mode === 'off' && !shelved) return null;
-    const real = options.depth ?? (await realDepth(tx, market.id));
-    if (isEmpty(real) && !shelved && Object.keys(fade.rested).length === 0) return null;
-    const q = shares(state);
-    const layers = positionLayerZero(fade.layers, q);
-    const step = stepFade({
-      b: market.b,
-      layers,
-      real,
-      rule: effectiveRule(setting.rule, fade.rule),
-      mode,
-      now: options.now ?? Date.now(),
-      rested: fade.rested,
-      lastTicks: options.lastTicks ?? lastTicksOf(market),
-    });
-    if (step.events.length === 0 && sameRested(step.rested, fade.rested)) return null;
-    const rows = step.events.map((e, i) => ({
-      marketId: market.id,
-      seq: fade.seq + i + 1,
-      kind: e.kind,
-      orderCount,
-      referenceTicks: e.referenceTicks,
-      levels: e.levels.map((l) => ({
-        layer: l.layer,
-        side: l.side,
-        sizeMicro: l.sizeMicro.toString(),
-        costMicro: l.costMicro.toString(),
-        lo: l.lo,
-        hi: l.hi,
-      })),
-      layer: e.layer ? { ...e.layer, reserveMicro: e.layer.reserveMicro.toString() } : null,
-      staleCostMicro: e.staleCostMicro === undefined ? null : BigInt(Math.ceil(e.staleCostMicro)),
-      reserveBeforeMicro: e.reserveBeforeMicro,
-      reserveAfterMicro: e.reserveAfterMicro,
-    }));
-    // A savepoint: a database error in the audit rows rolls back those rows, and the state is then not changed either.
-    if (rows.length > 0)
-      await tx.transaction(async (savepoint) => void (await savepoint.insert(bookFadeEvents).values(rows)));
-    return encodeFade({
-      ...fade,
-      layers: step.layers,
-      rested: step.rested,
-      seq: fade.seq + step.events.length,
-      at: step.events.length > 0 ? (options.now ?? Date.now()) : (fade.at ?? null),
+    // All of it in a savepoint (#219 money review): a database error in the fade (a read of the depth or the settings,
+    // the audit rows) rolls back to here, and the order's own transaction goes on with the state as it was.
+    return await tx.transaction(async (sp) => {
+      const fade = decodeFade(params, market.b);
+      const setting = await getFadeSettings(sp);
+      const mode = fade.mode ?? setting.mode;
+      const shelved = hasShelf(fade);
+      const steps = fade.steps ?? NO_STEPS;
+      // A step left over is cleared too: else turning the fade back on would pull at that step with no hold.
+      if (mode === 'off' && !shelved && sameSteps(steps, NO_STEPS)) return null;
+      const real = options.depth ?? (await realDepth(sp, market.id));
+      if (isEmpty(real) && !shelved && Object.keys(fade.rested).length === 0 && sameSteps(steps, NO_STEPS)) return null;
+      const q = shares(state);
+      const layers = positionLayerZero(fade.layers, q);
+      const step = stepFade({
+        b: market.b,
+        layers,
+        real,
+        rule: marketRule(setting.rule, fade.rule),
+        mode,
+        now: options.now ?? Date.now(),
+        rested: fade.rested,
+        steps,
+        lastTicks: options.lastTicks ?? lastTicksOf(market),
+      });
+      if (step.events.length === 0 && sameRested(step.rested, fade.rested) && sameSteps(step.steps, steps)) return null;
+      const rows = step.events.map((e, i) => ({
+        marketId: market.id,
+        seq: fade.seq + i + 1,
+        kind: e.kind,
+        orderCount,
+        referenceTicks: e.referenceTicks,
+        levels: e.levels.map((l) => ({
+          layer: l.layer,
+          side: l.side,
+          sizeMicro: l.sizeMicro.toString(),
+          costMicro: l.costMicro.toString(),
+          lo: l.lo,
+          hi: l.hi,
+        })),
+        layer: e.layer ? { ...e.layer, reserveMicro: e.layer.reserveMicro.toString() } : null,
+        staleCostMicro: e.staleCostMicro === undefined ? null : BigInt(Math.ceil(e.staleCostMicro)),
+        reserveBeforeMicro: e.reserveBeforeMicro,
+        reserveAfterMicro: e.reserveAfterMicro,
+      }));
+      if (rows.length > 0) await sp.insert(bookFadeEvents).values(rows);
+      return encodeFade({
+        ...fade,
+        layers: step.layers,
+        rested: step.rested,
+        steps: step.steps,
+        seq: fade.seq + step.events.length,
+        at: step.events.length > 0 ? (options.now ?? Date.now()) : (fade.at ?? null),
+      });
     });
   } catch (err) {
     failures += 1;
@@ -321,7 +344,8 @@ export async function setMarketFade(
     const state = await stateOfMarket(tx, market);
     const fade = decodeFade(market.makerParams, market.b);
     const rule = patch.rule === undefined ? fade.rule : patch.rule;
-    if (rule && !acceptableRule(rule, (await getFadeSettings(tx)).rule)) {
+    // Only a new rule is checked: a change of the mode alone keeps the stored rule as it is, whatever the setting is now.
+    if (patch.rule && !acceptableRule(patch.rule, (await getFadeSettings(tx)).rule)) {
       throw new EngineError('invalid_market', 'the rule is out of range: inPct must be below outPct');
     }
     const next: FadeState = { ...fade, mode: patch.mode === undefined ? fade.mode : patch.mode, rule };
@@ -349,6 +373,8 @@ export async function setFadeSettings(
   if (patch.rule !== undefined) {
     const asRule = ruleOf({ ...toApi(effectiveRule(current.rule)), ...patch.rule });
     if (!acceptableRule(asRule)) throw new EngineError('invalid_market', 'the rule is out of range');
+    const inverted = await settingInverts(patch.rule, database);
+    if (inverted) throw new EngineError('invalid_market', inverted);
     changes.push([
       BOOK_FADE_RULE_KEY,
       {
@@ -373,6 +399,42 @@ export async function setFadeSettings(
     if (patch.mode === 'off') await restoreFadedMarkets(database);
   }
   return getFadeSettings(database);
+}
+
+/**
+ * Why a change of the setting's rule would make a market's own rule invalid (its inPct at or above the new outPct),
+ * naming the markets, or `null` when it would not: such a change is refused, their own rule has to change first (#219
+ * money review). The route says it as a validation error; `setFadeSettings` refuses it too.
+ */
+export async function settingInverts(
+  patch: Partial<RuleSetting>,
+  database: Db | Executor = getDb(),
+): Promise<string | null> {
+  const current = await getFadeSettings(database);
+  const asRule = ruleOf({ ...toApi(effectiveRule(current.rule)), ...patch });
+  const inverted = await invertedOverrides(asRule, database);
+  if (inverted.length === 0) return null;
+  return `the rule is out of range for ${inverted.length} market${inverted.length === 1 ? '' : 's'} with a rule of their own (${inverted.slice(0, 5).join(', ')}): change theirs first`;
+}
+
+/** The slugs of the open book markets whose own rule would be invalid on top of the setting `rule`. */
+async function invertedOverrides(rule: RulePatch, database: Executor): Promise<string[]> {
+  const rows = await database
+    .select({ slug: markets.slug, b: markets.b, params: markets.makerParams })
+    .from(markets)
+    .where(
+      sql`${markets.maker} = 'book' and ${markets.status} = 'open' and ${like(markets.makerParams, `${FADE_PREFIX}%`)}`,
+    );
+  const out: string[] = [];
+  for (const row of rows) {
+    try {
+      const own = decodeFade(row.params!, row.b).rule;
+      if (own && !validRule(effectiveRule(rule, own))) out.push(row.slug);
+    } catch {
+      // An unreadable state has no rule to keep.
+    }
+  }
+  return out;
 }
 
 /** Every open book market with a faded state: the ones the kill switch has to restore. */
@@ -531,16 +593,22 @@ export async function readBookFade(
   const fade = decodeFade(market.makerParams, market.b);
   const q = shares(state);
   const layers = positionLayerZero(fade.layers, q);
-  const rule = effectiveRule(setting.rule, fade.rule);
+  const rule = marketRule(setting.rule, fade.rule);
   const real = options.depth ?? (await realDepth(database, marketId));
   const numbers = fadeNumbers({ b: market.b, layers, real, lastTicks: lastTicksOf(market) }, rule);
+  // The steps waiting out their hold (`side:k`), as the levels each would pull: the unfilled ones of its rank.
   const pending: FadePending[] = [];
-  for (const layer of layers) {
-    for (const side of ['up', 'down'] as const satisfies readonly Side[]) {
-      for (const level of layer[side]) {
-        const since = fade.rested[levelKey(layer.id, side, level)];
-        if (since === undefined) continue;
+  const reference = numbers.referenceTicks;
+  for (const [key, since] of Object.entries(fade.rested)) {
+    const [side, k] = key.split(':') as [Side, string];
+    const step = Number(k);
+    if ((side !== 'up' && side !== 'down') || !Number.isInteger(step) || reference === null) continue;
+    for (const layer of layers) {
+      const levels = layer[side];
+      const filled = filledCount(levels, side === 'up' ? layer.d : -layer.d);
+      for (const level of levels.slice(filled)) {
         const { lo, hi } = levelTicks(level, side);
+        if (stepRank(lo) !== step - 1 || !pulledAt(level, side, step, reference, rule)) continue;
         pending.push({
           layer: layer.id,
           side: side === 'up' ? 'ask' : 'bid',

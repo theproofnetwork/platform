@@ -8,21 +8,21 @@ describe('F-219-maker-state: the maker’s state in plain words', () => {
   it('says the maker quotes the whole book, and why it does with fading off and on', () => {
     const off = describeMaker({ mode: 'off', phase: 'quoting', withdrawn: 0 });
     const auto = describeMaker({ mode: 'auto', phase: 'quoting', withdrawn: 0 });
-    expect(off.text).toBe('Quoting the whole book');
+    expect(off.text).toBe('Quoting all levels');
     expect(off.tone).toBe('ok');
-    expect(off.reason).toMatch(/fading is off/i);
+    expect(off.reason).toMatch(/pulling quotes is off/i);
     expect(auto.text).toBe(off.text);
     expect(auto.reason).not.toBe(off.reason);
   });
 
   it('says it has stepped back, with how many levels, and that it is coming back', () => {
     const out = describeMaker({ phase: 'stepped_back', withdrawn: 7 });
-    expect(out.text).toBe('Stepped back (7 levels)');
+    expect(out.text).toBe('Quotes pulled (7 levels)');
     expect(out.tone).toBe('quiet');
-    expect(describeMaker({ phase: 'stepped_back', withdrawn: 1 }).text).toBe('Stepped back (1 level)');
-    expect(describeMaker({ phase: 'stepped_back', withdrawn: 0 }).text).toBe('Stepped back');
+    expect(describeMaker({ phase: 'stepped_back', withdrawn: 1 }).text).toBe('Quotes pulled (1 level)');
+    expect(describeMaker({ phase: 'stepped_back', withdrawn: 0 }).text).toBe('Quotes pulled');
     const back = describeMaker({ phase: 'returning', withdrawn: 0 });
-    expect(back.text).toBe('Coming back');
+    expect(back.text).toBe('Re-quoting');
     expect(back.tone).toBe('busy');
   });
 

@@ -237,6 +237,12 @@ async function runLimitOrder(input: LimitOrderInput, database: Db): Promise<Plac
 // walking the book
 // ---------------------------------------------------------------------------
 
+/**
+ * The least an order may rest with: 0.01 share (#219 review). Dust protection, not a size limit: without it, 1001
+ * orders of one micro-share at one price would stop every market order through that price (`too_many_fills`).
+ */
+export const MIN_REST_MICRO = 10_000n;
+
 /** The largest order the makers can price exactly (they price in numbers): as for a trade, 2^53 − 1 micro-shares. */
 const MAX_TRADE_MICRO = BigInt(Number.MAX_SAFE_INTEGER);
 
@@ -272,6 +278,14 @@ interface Walk {
  * once, in its favour, as a trade's does), and the resting orders' cash exact. Writes nothing.
  */
 function walkBook(board: Board, open: readonly RestingRow[], accountId: string, order: BookOrder): Walk {
+  const walk = walkOnce(board, open, accountId, order);
+  if (walk.plan.stopped !== 'cap') return walk;
+  // Past the guard, orders below the resting minimum are passed over (none rest since it exists; older dust may).
+  const real = open.filter((o) => o.remainingMicro >= MIN_REST_MICRO);
+  return real.length === open.length ? walk : walkOnce(board, real, accountId, order);
+}
+
+function walkOnce(board: Board, open: readonly RestingRow[], accountId: string, order: BookOrder): Walk {
   const { maker } = board;
   const index = board.rows.findIndex((r) => r.label === order.outcome);
   if (index < 0 || !maker.levels) throw new EngineError('invalid_market', 'this market has no book');
@@ -483,7 +497,26 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
     throw new EngineError('invalid_size', `an order is from 1 to ${MAX_TRADE_MICRO} micro-shares`);
   }
   const open = await openOrdersOf(tx, market.id);
-  const walk = walkBook(board, open, accountId, order);
+  let walk = walkBook(board, open, accountId, order);
+  // A limit order whose crossing part would cost 0 (a few micro-shares) does not cross: it rests whole (#219 review).
+  if (
+    rest !== null &&
+    rest.timeInForce !== 'IOC' &&
+    rest.timeInForce !== 'FOK' &&
+    !rest.postOnly &&
+    walk.plan.filledMicro > 0n &&
+    walk.costMicro === 0n
+  ) {
+    walk = {
+      ...walk,
+      plan: { ...walk.plan, steps: [], filledMicro: 0n, remainingMicro: order.sizeMicro, fills: 0, stopped: 'limit' },
+      makerSharesMicro: 0n,
+      makerCostMicro: 0n,
+      costMicro: 0n,
+      sharesMicro: 0n,
+      priceAfter: walk.priceBefore,
+    };
+  }
   const { plan } = walk;
   if (rest === null) requireWhole(board, walk, order);
   // The guard on one transaction: an order that would meet more is refused whole, never cut short (no rest on a crossing book).
@@ -512,6 +545,12 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
   const ioc = rest?.timeInForce === 'IOC';
   const restMicro = rest !== null && !ioc ? plan.remainingMicro : 0n;
   const droppedMicro = ioc ? plan.remainingMicro : 0n;
+  if (restMicro > 0n && restMicro < MIN_REST_MICRO) {
+    throw new EngineError('invalid_size', 'an order that rests is at least 0.01 share', {
+      sharesMicro: restMicro.toString(),
+      minRestMicro: MIN_REST_MICRO.toString(),
+    });
+  }
   const crossed = plan.filledMicro > 0n;
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
   if (crossed && walk.costMicro === 0n) {
@@ -858,11 +897,71 @@ export async function cancelLimitOrder(
       .set({ status: 'cancelled', closedFor: 'user', closedAt: new Date(), escrowMicro: 0n })
       .where(eq(restingOrders.id, orderId))
       .returning();
+    if (row.side === 'sell') await closeFreePairs(tx, market, accountId, orderId);
     // The fade runs on the book without this order, then the reference price is read from what is left.
     await fadeMarket(market.id, {}, tx);
     await storeCurrentReference(tx, market.id);
     return presentLimitOrder(closed);
   });
+}
+
+/**
+ * Closes the YES and NO pairs an account holds free in a market once a cancelled sale has freed its shares (#219
+ * review, `MONEY.md` clause 8: no account holds both after an order): 1 for each pair, from the maker's pool, as an
+ * order's redeem does. The redeem is on a row of `orders` of its own with no shares and no cost, linked to the cancelled
+ * order (`resting_order_id`), so the tape leaves it out and `redeemed_micro` still matches the `redeem` rows. In the
+ * caller's transaction, under the market's lock and the account's.
+ */
+async function closeFreePairs(tx: Executor, market: Market, accountId: string, cancelledId: string): Promise<void> {
+  const board = await readBoard(tx, market);
+  const outcomeIds = board.rows.map((r) => r.id);
+  const held = heldOf(
+    board,
+    await tx
+      .select()
+      .from(positions)
+      .where(and(eq(positions.accountId, accountId), inArray(positions.outcomeId, outcomeIds)))
+      .orderBy(asc(positions.outcomeId))
+      .for('update'),
+  );
+  const still = await tx
+    .select()
+    .from(restingOrders)
+    .where(
+      and(
+        eq(restingOrders.marketId, market.id),
+        eq(restingOrders.accountId, accountId),
+        eq(restingOrders.status, 'open'),
+      ),
+    );
+  const pairs = pairsIn(freeOf(held, lockedSharesOf(still, accountId)));
+  if (pairs <= 0n) return;
+  const yes = board.maker.yesPrice(board.state);
+  const [row] = await tx
+    .insert(orders)
+    .values({
+      accountId,
+      marketId: market.id,
+      outcomeId: board.rows[0].id,
+      sharesMicro: 0n,
+      costMicro: 0n,
+      feeMicro: 0n,
+      redeemedMicro: pairs,
+      priceBefore: yes,
+      priceAfter: yes,
+      restingOrderId: cancelledId,
+    })
+    .returning();
+  await tx
+    .update(positions)
+    .set({ sharesMicro: sql`${positions.sharesMicro} - ${pairs}` })
+    .where(and(eq(positions.accountId, accountId), inArray(positions.outcomeId, outcomeIds)));
+  await tx
+    .update(outcomes)
+    .set({ sharesMicro: sql`${outcomes.sharesMicro} - ${pairs}` })
+    .where(inArray(outcomes.id, outcomeIds));
+  await credit(tx, accountId, redeemPays(pairs), 'redeem', { orderId: row.id, marketId: market.id });
+  await credit(tx, market.makerAccountId, -redeemPays(pairs), 'redeem', { orderId: row.id, marketId: market.id });
 }
 
 /** One of the account's own limit orders, in any state; someone else's is `not_found`, as if it did not exist. */
@@ -940,6 +1039,8 @@ export async function cancelAllInMarket(accountId: string, id: string, database:
           open.map((row) => row.id),
         ),
       );
+    const sale = open.find((row) => row.side === 'sell');
+    if (sale) await closeFreePairs(tx, market, accountId, sale.id);
     await fadeMarket(market.id, {}, tx);
     await storeCurrentReference(tx, market.id);
     return open.map((row) => row.id);

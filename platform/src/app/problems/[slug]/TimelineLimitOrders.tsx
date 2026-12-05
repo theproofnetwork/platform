@@ -40,6 +40,7 @@ function amountText(micro: number): string {
 export function TimelineLimitOrders({
   markets,
   beliefs,
+  defaultAmountMicro,
   onAmount,
   onRemove,
   onPlaced,
@@ -52,6 +53,9 @@ export function TimelineLimitOrders({
   /** The problem's open markets. */
   markets: MarketJson[];
   beliefs: ReadonlyMap<string, LimitBelief>;
+  /** The size a market without its own starts with: the last amount typed (#219). */
+  defaultAmountMicro: number;
+  /** A size typed for a market: it changes the order's shares and hold, never its price. */
   onAmount: (marketId: string, amountMicro: number) => void;
   onRemove: (marketId: string) => void;
   /** The markets whose order got an answer that it was placed: their belief is done. */
@@ -138,9 +142,9 @@ export function TimelineLimitOrders({
               <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
                 <span className="sr-only">Amount to spend</span>
                 <Input
-                  disabled={busy || !selBelief}
+                  disabled={busy}
                   inputMode="decimal"
-                  value={draft ?? (selBelief && selBelief.amountMicro > 0 ? amountText(selBelief.amountMicro) : '')}
+                  value={draft ?? amountText(selBelief?.amountMicro ?? defaultAmountMicro)}
                   placeholder="0"
                   onChange={(e) => {
                     setDraft(e.target.value);
@@ -155,8 +159,8 @@ export function TimelineLimitOrders({
             </div>
             <p className="mt-2 text-xs text-muted">
               {selBelief
-                ? 'The amount is the most the order holds: it buys as many shares as that pays for at your price.'
-                : 'Drag its dot to your belief: above the best ask buys YES, below the best bid buys NO, at your price.'}
+                ? 'The dot is your limit price. The amount goes on hold, and the order buys as many shares as it pays for.'
+                : 'Drag the dot to your belief. Above the best ask it buys YES, below the best bid it buys NO.'}
             </p>
           </>
         ) : (

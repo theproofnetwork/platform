@@ -272,8 +272,8 @@ the same for every maker.
 
 The settings an admin changes without a deploy are rows of the `settings` table (`server/settings.ts`: the keys, their
 validation and their defaults; a missing or invalid row is the default), set with `PATCH /api/v1/admin/settings` (admin
-scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`,
-`trade_fee_bps` (0 to 500) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
+scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`
+(`book` when unset), `trade_fee_bps` (0 to 500, 50 when unset) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
 dashboard has a page for them.
 
 The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), never in a maker's price or state, so a maker
@@ -287,7 +287,8 @@ The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cu
 holds the LMSR's cash at every level boundary and at least it in between (`specs/market-maker.md`, PR #398). It was
 called the ladder in #219, its levels rungs and its level boundaries knots.
 It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
-choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
+choice of maker. With the setting unset every new market is a book (owner, Dec 5); a market that exists keeps its maker,
+and an open LMSR market moves to the book only by an admin's move.
 
 - **Frozen as integers.** The levels are computed once, when the market opens, and stored in `markets.maker_params` as
   text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR), 490 levels on each side and the cap of
@@ -316,11 +317,17 @@ choice of maker, and with the setting unset every new market is an LMSR one, so 
   and offers them again when the depth goes (`lib/book-fade.ts`, pure; `server/book-fade.ts`, the hook and the admin reads).
   It is reversible by construction: a taken-back level goes on a shelf in the stored state (`maker_params` in its layered form,
   `{"v":2,"seq":…,"layers":[…]}`, told from the recipe, which is also version 2, by the `"seq"` prefix), not out of it, and a filled
-  level never goes. Only the levels in a band of 10 points round the reference price (the middle of the best bid and ask of the
-  whole book) fade, never the tails at 90 and above or 10 and below; a level goes only after 12 hours of depth (the hold advances at
-  events, not by a timer) and with hysteresis (out at 125% of the level's size in real depth, back at 75%). A return to a state the
+  level never goes. It is gradual and takes the whole side (owner, Dec 5): each side weighs its own real depth within 10 points of
+  the reference price (the middle of the best bid and ask of the whole book) against `b*`, and pulls a quarter of its unfilled
+  levels per step, the ones whose lower whole percent is one of `k` in every 4, so the quotes thin out evenly; step `k` comes at
+  `k/4` of 125% of `b*` and goes below `k/4` of 75% (hysteresis). At 125% the whole side is pulled, tails too; an admin can
+  keep the tails with a band (`bandTicks` below 99). Each step out waits out 12 hours of depth (the hold advances at events, not by
+  a timer); a step back in is taken at once. The step of each side is kept in the state (`"steps":{"up":…,"down":…}`). A return to a state the
   market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
-  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers) and the stale levels retire. The reference
+  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
+  retires, and the new layer is pulled at once to the steps the sides are at. With no room for a layer, or one too thin, the
+  maker consolidates (`residualLayers`): the inventory of all layers becomes at most two `frozen` layers that offer nothing,
+  every unfilled level retires, and one fresh layer takes what is left of `K`, so the maker always quotes again. The reference
   price is the mid of the whole book, so cancelling one side of the real depth can move it with no trade and make a return stale;
   that is the rule working. The worst loss of all layers together never exceeds `K`.
   The hook (`runFade`) runs in the transaction of every order that can change the depth (a market order, a limit order, a cancel),
@@ -339,7 +346,7 @@ property tests); `server/limit-orders.ts` carries them out and `server/resting-o
 
 - **One path.** A market order and a limit order are the same walk (`bookTrade`): the open orders and the levels, price
   order, the oldest first at equal prices, a resting order before a level at its price, at most 1000 fills (a guard on one transaction: an order that would meet more is refused whole). What crosses
-  fills at once at the resting order's price, and the rest of a limit order rests (no limit on the number or the size of open orders). `quote` and `trade` use it for a market with a book, and the same code fills both.
+  fills at once at the resting order's price, and the rest of a limit order rests (no limit on the number or the size of open orders; what rests is at least 0.01 share, so dust cannot fill the 1000-fill guard). `quote` and `trade` use it for a market with a book, and the same code fills both.
 - **Fills.** A buy meets a sale as a transfer of shares and cash. Two buys of opposite outcomes make a pair (the pool grows
   by 1 a pair), two sales of opposite outcomes hand a pair back. Every account a fill touches then has its free pairs
   closed, and each resting owner gets a row of `orders` of its own (`resting_order_id`) that the tape, the price history

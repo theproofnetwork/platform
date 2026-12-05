@@ -10,6 +10,7 @@ import * as events from './events';
 import type { Db, Executor } from './ledger';
 import { sendMail } from './mail';
 import { siteOrigin } from './site';
+import { cancelOrdersOfBarred } from './resting-orders';
 
 /**
  * Banning accounts (issue #80). An admin bans an account for malicious
@@ -208,6 +209,8 @@ export async function banAccount(
     return row;
   });
   events.log('account.banned', { accountId: updated.id });
+  // A banned account's open limit orders are cancelled, their funds on hold given back (#219 review).
+  await cancelOrdersOfBarred(updated.id, database);
   // A new reason for a ban in force is a new statement of reasons: mailed too.
   await mailNotice(updated, 'banned', database).catch((err) => console.error('ban notice mail failed', err));
   return presentBan(updated, input.by.handle, await history(updated.id, database));

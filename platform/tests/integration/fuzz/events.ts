@@ -545,8 +545,11 @@ export class BanEv extends Ev {
   }
 
   apply(model: Model): string[] {
-    if (this.ban) model.banned.add(this.trader);
-    else model.banned.delete(this.trader);
+    if (this.ban) {
+      model.banned.add(this.trader);
+      // A ban cancels the account's open limit orders and gives the funds on hold back (#219): read back.
+      model.stale = true;
+    } else model.banned.delete(this.trader);
     return [];
   }
 }

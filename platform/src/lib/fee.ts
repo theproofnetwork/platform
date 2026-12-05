@@ -2,8 +2,8 @@
  * The trade fee and what a market's creator is paid at the end (issue #408, `MONEY.md`). Pure and client-safe: the
  * engine charges with it and the trade box says it before the order, so the two cannot disagree.
  *
- * The fee is a setting (`trade_fee_bps`, `server/settings.ts`), in basis points of a trade's cash, 0 until an admin sets
- * it. It goes into the market's fee pot (`markets.fee_pot_micro`, held in the market maker's account) and from there to
+ * The fee is a setting (`trade_fee_bps`, `server/settings.ts`), in basis points of a trade's cash, 50 (0.5%) until an
+ * admin changes it (owner, Dec 5, #219). It goes into the market's fee pot (`markets.fee_pot_micro`, held in the market maker's account) and from there to
  * the creator at the end, up to what the creator put in, to the creator's share of the rest, and to the treasury.
  */
 
@@ -13,8 +13,8 @@
  */
 export const FEE_POT_TIP = 'Fees go into the market’s pot, which refunds the market’s collateral over time.';
 
-/** The fee in basis points (1 bp = 0.01%): 0 until an admin sets it, at most 5%. */
-export const TRADE_FEE_BPS = { default: 0, min: 0, max: 500 } as const;
+/** The fee in basis points (1 bp = 0.01%): 0.5% until an admin changes it, at most 5%. */
+export const TRADE_FEE_BPS = { default: 50, min: 0, max: 500 } as const;
 
 /**
  * The most of the fees left after the creator's loss is repaid that the creator may be given, in basis points: 50%

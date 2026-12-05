@@ -1,7 +1,15 @@
 import type { Book, Level } from '@/lib/book';
 import { decodeBook } from '@/lib/book-params';
 import { EMPTY_SHELF, type Layer, type Shares } from '@/lib/book-layers';
-import { FADE_RULE_LIMITS, type FadeMode, type FadeRuleKey, type FadeState } from '@/lib/book-fade';
+import {
+  FADE_RULE_LIMITS,
+  FADE_STEPS,
+  NO_STEPS,
+  type FadeMode,
+  type FadeRuleKey,
+  type FadeState,
+  type SideSteps,
+} from '@/lib/book-fade';
 
 /**
  * The fade's state as text, for `markets.maker_params` (issue #219, `specs/market-maker.md` 7.1, step 10): the book's
@@ -9,9 +17,9 @@ import { FADE_RULE_LIMITS, type FadeMode, type FadeRuleKey, type FadeState } fro
  * Pure and client-safe, like `lib/book-params.ts`, whose form it extends: a market that never faded keeps the first
  * form (`{"v":1,"up":…,"down":…}`, the levels of the opening) and reads as one layer; the first fade writes this one.
  *
- * `{"v":2,"seq":3,"mode":null,"rule":null,"rested":{"0:up:5771550:2914635":1764800000000},"layers":[
+ * `{"v":2,"seq":3,"mode":null,"rule":null,"rested":{"up:3":1764800000000},"layers":[
  *   {"id":0,"anchor":50,"up":[["size","cost"],…],"down":[…],"shelf":{"up":[…],"down":[…]}},
- *   {"id":1,"anchor":80,"b":43400000,"d":"-1200000","up":[…],"down":[…],"shelf":{…}}]}`
+ *   {"id":1,"anchor":80,"b":43400000,"d":"-1200000","up":[…],"down":[…],"shelf":{…}}],"steps":{"up":2,"down":1}}`
  *
  * Layer 0 has no `b` (it is `markets.b`) and no `d`: its position is what the share counts say once the other layers'
  * are taken off (`book-layers.ts` `positionLayerZero`). Every other layer keeps its own. The levels are the stored
@@ -52,10 +60,13 @@ export function encodeFade(state: FadeState): string {
       id: layer.id,
       anchor: layer.anchorTicks,
       ...(i === 0 ? {} : { b: layer.b, d: layer.d.toString() }),
+      ...(layer.frozen ? { frozen: true } : {}),
       up: side(layer.up),
       down: side(layer.down),
       shelf: { up: side(layer.shelf.up), down: side(layer.shelf.down) },
     })),
+    // The step each side is at (the gradual fade, owner Dec 5); a state written before it has none and reads as 0 and 0.
+    steps: state.steps ?? NO_STEPS,
   });
 }
 
@@ -97,11 +108,25 @@ function decodeRule(value: unknown): FadeState['rule'] {
   return out;
 }
 
+function decodeSteps(value: unknown): SideSteps {
+  if (value === null || value === undefined) return NO_STEPS;
+  if (typeof value !== 'object' || Array.isArray(value)) return fail('steps is an object');
+  const v = value as Record<string, unknown>;
+  const one = (key: 'up' | 'down'): number => {
+    const n = v[key] ?? 0;
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= FADE_STEPS
+      ? n
+      : fail(`steps.${key} is a whole number from 0 to ${FADE_STEPS}`);
+  };
+  return { up: one('up'), down: one('down') };
+}
+
 /** A book that never faded, as one layer anchored at 50%: the first form's reading. */
 export function stateOfBook(book: Book): FadeState {
   return {
     layers: [{ id: 0, anchorTicks: 50, b: book.b, up: book.up, down: book.down, shelf: EMPTY_SHELF, d: 0n }],
     rested: {},
+    steps: NO_STEPS,
     seq: 0,
     mode: null,
     rule: null,
@@ -158,6 +183,7 @@ export function decodeFade(text: string, b: number): FadeState {
         down: decodeLevels(shelf.down ?? [], `layer ${i} shelf down`),
       },
       d,
+      ...(l.frozen === true ? { frozen: true } : {}),
     };
   });
   const rested: Record<string, number> = {};
@@ -173,7 +199,15 @@ export function decodeFade(text: string, b: number): FadeState {
   const seq =
     typeof obj.seq === 'number' && Number.isInteger(obj.seq) && obj.seq >= 0 ? obj.seq : fail('seq is a whole number');
   const at = typeof obj.at === 'number' && Number.isFinite(obj.at) ? obj.at : null;
-  return { layers, rested, seq, at, mode: decodeMode(obj.mode), rule: decodeRule(obj.rule) };
+  return {
+    layers,
+    rested,
+    steps: decodeSteps(obj.steps),
+    seq,
+    at,
+    mode: decodeMode(obj.mode),
+    rule: decodeRule(obj.rule),
+  };
 }
 
 /**

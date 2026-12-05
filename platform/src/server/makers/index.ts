@@ -38,7 +38,7 @@ export function isMakerType(type: string): boolean {
 }
 
 /** The type new markets get until an admin picks another (the setting's default). */
-export const DEFAULT_MAKER_TYPE = lmsr.type;
+export const DEFAULT_MAKER_TYPE = book.type;
 
 /** Registers a maker: how a new type joins (and a test's fake one). */
 export function registerMaker(maker: MarketMaker): void {

@@ -3,7 +3,7 @@ import { bForCollateral, buildBook, maxLossMicro, orderRoom, reach, yesPrices, t
 import { BeyondBookError, bookValue, orderCostMicro } from '@/lib/book-order';
 import { layerCurvePrice } from '@/lib/book-fade';
 import { decodeFade, encodeFade, isFadeForm, positionLayerZero } from '@/lib/book-fade-params';
-import { offersOf, poolExact, quoteLayers, ratFloor, type Layer } from '@/lib/book-layers';
+import { bestPrice, offersOf, poolExact, quoteLayers, ratFloor, type Layer } from '@/lib/book-layers';
 import { decodeBook, encodeRecipe } from '@/lib/book-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { costToMicro, microToFloat } from '@/lib/money';
@@ -213,7 +213,21 @@ export const book: MarketMaker = {
 
   levels(state, direction) {
     const layers = layersOf(state);
-    if (!layers) return levelsOf(bookOf(state), dOf(state), direction);
+    if (!layers) {
+      const all = levelsOf(bookOf(state), dOf(state), direction);
+      if (bookOf(state).maxLevels === undefined) return all;
+      // A book stored with a cap of levels for one order (#219 review): matching takes no level past what its pricing
+      // takes (`roomOf`), so an order meets resting orders beyond the cap instead of being refused by the price.
+      let left = roomOf(state, 0, direction === 'up' ? 'buy' : 'sell').room;
+      const cut: typeof all = [];
+      for (const level of all) {
+        if (left <= 0n) break;
+        const size = level.sizeMicro < left ? level.sizeMicro : left;
+        cut.push({ ...level, sizeMicro: size });
+        left -= size;
+      }
+      return cut;
+    }
     return offersOf(layers, direction).map(({ sizeMicro, priceNum, priceDen }) => ({ sizeMicro, priceNum, priceDen }));
   },
 
@@ -244,6 +258,10 @@ export const book: MarketMaker = {
   // What it bids and asks at its position (the levels either side of it), for the reference price (`lib/reference-price.ts`).
   // Its depth is its `b`: every level is there until a fade withdraws one.
   standing(state) {
+    // With layers (a re-anchor or a consolidation, #219 7.1) what it offers is the layers' merged offers: layer 0 alone
+    // may be old levels or frozen inventory that offers nothing.
+    const layers = layersOf(state);
+    if (layers) return { bid: bestPrice(layers, 'down'), ask: bestPrice(layers, 'up'), depth: state.b };
     const [yes, no] = sharesOf(state);
     return { ...yesPrices(bookOf(state), yes - no), depth: state.b };
   },

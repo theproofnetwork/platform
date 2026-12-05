@@ -28,8 +28,9 @@ import {
  * Every change goes through `PATCH /api/v1/admin/settings` (admin scope), and is in the `events` log as
  * `settings.changed`, under the admin. The row keeps who made the last change and when.
  *
- * - `default_market_maker`: the type a market opened from now on gets (`makers/`). Markets keep the type they opened with.
- * - `trade_fee_bps`: the fee on the cash of every trade, in basis points (`lib/fee.ts`). 0 until it is set.
+ * - `default_market_maker`: the type a market opened from now on gets (`makers/`). Markets keep the type they opened with. The book until
+ *   it is set (owner, Dec 5, #219); an open LMSR market moves only by an admin's move to the book.
+ * - `trade_fee_bps`: the fee on the cash of every trade, in basis points (`lib/fee.ts`). 50 (0.5%) until it is set.
  * - `creator_fee_share_bps`: the share of the fees a market's creator gets on top of its loss repaid, at most 50%.
  *   Stored on a market when it opens, so a change touches only the markets opened after it.
  * - `market_runner_auto_orders_per_minute` and `market_runner_overrides`: which markets go through the isolated runner's

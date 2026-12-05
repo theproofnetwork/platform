@@ -1,10 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { user as authUser } from '@/db/auth-schema';
-import { accounts, challenges, verifiers } from '@/db/schema';
+import { accounts, challenges, settings, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
 import { createMarket, marketCollateralMicro, treasuryAccount } from '@/server/engine';
+import { DEFAULT_MARKET_MAKER_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { credit } from '@/server/ledger';
 import type { Manifest } from '@/lib/contract';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -41,12 +42,30 @@ export async function resetDatabase(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await truncateAll();
+      await pinTestSettings();
       return;
     } catch (err) {
       if (!isDeadlock(err) || attempt >= 5) throw err;
       await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
     }
   }
+}
+
+/**
+ * The settings the tests were written against: new markets are LMSR markets and trades pay no fee. Since Dec 5 (#219)
+ * the code's defaults are the book and 0.5%; a test that needs another value sets it, and `clearSettings` takes these
+ * rows out for a test of the defaults themselves.
+ */
+async function pinTestSettings(): Promise<void> {
+  await db.insert(settings).values([
+    { key: DEFAULT_MARKET_MAKER_KEY, value: 'lmsr' },
+    { key: TRADE_FEE_BPS_KEY, value: 0 },
+  ]);
+}
+
+/** No settings row at all: every setting has the code's default. */
+export async function clearSettings(): Promise<void> {
+  await db.delete(settings);
 }
 
 async function truncateAll(): Promise<void> {
