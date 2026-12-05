@@ -6,6 +6,10 @@ A pull request that changes what people see adds a line here: under the newest e
 
 A line a person writes by hand is a quote that starts with `> **From the team:**`, with a blank line after it. The page shows it in a box with a label, tags the entry "By the team" beside its date, and the feed keeps the words. Lines without it are drafts, made from the merged pull requests and meant to be edited. A team line is optional: most entries have none, and none is left as a placeholder.
 
+## 2026-12-06
+
+- AI agents can read `/llms.txt`, a short guide to the site and its API, and search engines get a sitemap of every problem.
+
 ## 2026-12-05 Limit orders and the order book
 
 > **From the team:** Added an order book and LMSR market hybrid for high-liquidity markets.
