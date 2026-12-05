@@ -15,6 +15,7 @@ import { ec2 } from './aws';
 import { diskGbFor, MACHINE } from './machine';
 import { presign, type StoreCredentials } from './presign';
 import { readSources } from './sources';
+import { readStepLog } from './step-logs';
 import { bootScript, MAX_MACHINES, scale, wake, warnOfStuck, type ScalerOptions } from './scaler';
 
 /** The verification Worker (issue #8). Its database role can't touch markets (`db/grants.ts`). */
@@ -144,6 +145,13 @@ export class Machines extends WorkerEntrypoint<Env> {
   /** The uploaded export as the store has it, or null. */
   exportStored(accountId: string, sha256: string): Promise<StoredExport | null> {
     return exportStored(storeOf(this.env), accountId, sha256, new Date());
+  }
+}
+
+/** Private service binding for the dashboard's log viewer. */
+export class StepLogs extends WorkerEntrypoint<Env> {
+  read(runId: string, step: string, download: boolean): Promise<Response> {
+    return withDb(this.env, this.ctx, (db) => readStepLog(db, storeOf(this.env), runId, step, download));
   }
 }
 

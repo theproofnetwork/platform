@@ -497,6 +497,11 @@ blocks, image and submission retries, bans, tags), so they keep their schemas, c
 calls them with each admin's own admin-scoped token. The in-page admin controls on problem, profile and submission
 pages stay for now.
 
+Run graph logs use a private service binding from the dashboard to the verification Worker. The dashboard applies
+the same Access and admin checks as the run detail page. The verification Worker looks up the finished job's final
+lease and reads the step log from R2 using its existing bucket credentials. This keeps the object URLs and bucket
+credentials inside that Worker. The graph loads a bounded preview on demand and can stream the full stored log.
+
 ### Link previews are drawn per request, and counted when fetched
 
 Problem pages (`/problems/<n>/image`), comments (`/comments/<id>/image`) and every other page (`/preview`, set in

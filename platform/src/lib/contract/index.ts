@@ -10,7 +10,7 @@ import { FieldName, Fields, Parameters, RepositoryPath } from './parameters';
 
 const Name = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
 /** A step as it runs: its name, and `-<index>` for one item of a fan-out. */
-const Instance = z.string().regex(/^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?$/);
+export const Instance = z.string().regex(/^[a-z][a-z0-9_]{0,31}(-(0|[1-9][0-9]{0,2}))?$/);
 export const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 /** An image by digest, never by tag. */
 const Image = z
