@@ -129,6 +129,17 @@ export function requireBalance(account: schema.Account, costMicro: bigint, redee
   }
 }
 
+/** The frozen ticket's signed cash bound includes fees, before any redemption. */
+export function requireTotalBound(costMicro: bigint, feeMicro: bigint, maxTotalMicro?: bigint): void {
+  const total = costMicro + feeMicro;
+  if (maxTotalMicro !== undefined && total > maxTotalMicro) {
+    throw new EngineError('slippage_exceeded', 'total including fees moved past the confirmed price', {
+      totalMicro: total.toString(),
+      maxTotalMicro: maxTotalMicro.toString(),
+    });
+  }
+}
+
 /** What an account holds of the market's YES and NO, from its position rows: nothing for a row it never had. */
 export function heldOf(board: Board, rows: { outcomeId: string; sharesMicro: bigint }[]): Held {
   const of = (ordinal: number) => rows.find((r) => r.outcomeId === board.rows[ordinal].id)?.sharesMicro ?? 0n;

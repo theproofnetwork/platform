@@ -1112,6 +1112,9 @@ export const OrderRequest = TradeRequest.extend({
   maxCostMicro: MicroInput.meta({
     description: 'Slippage limit, signed like `costMicro`: the order fails if it would cost more.',
   }),
+  maxTotalMicro: MicroInput.optional().meta({
+    description: 'Optional additional bound on the signed cash total including fees, before pair redemption.',
+  }),
   idempotencyKey: IdempotencyKey.optional().meta({
     description: 'Retrying with the same key returns the original fill. The header `Idempotency-Key` works too.',
   }),
@@ -1159,6 +1162,40 @@ export const LimitOrderRequest = z
     }),
   })
   .meta({ id: 'LimitOrderRequest' });
+
+export const TimelinePreviewRequest = z
+  .discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('belief'),
+      belief: Price.min(0.01).max(0.99),
+      capMicro: TradeSize.refine((value) => value > 0n).optional(),
+    }),
+    TradeRequest.extend({ kind: z.literal('market'), sharesMicro: TradeSize.refine((value) => value !== 0n) }).meta({
+      id: 'TimelineMarketPreviewRequest',
+    }),
+    LimitOrderRequest.pick({ outcome: true, side: true, sharesMicro: true, limitLevel: true }).extend({
+      kind: z.literal('limit'),
+      sharesMicro: TradeSize.refine((value) => value > 0n),
+    }),
+  ])
+  .meta({ id: 'TimelinePreviewRequest' });
+
+export const TimelinePreview = z
+  .object({
+    outcome: OutcomeLabel,
+    side: z.enum(['buy', 'sell']),
+    sharesMicro: Micro,
+    filledMicro: Micro,
+    restingMicro: Micro,
+    costMicro: Micro,
+    feeMicro: Micro,
+    escrowMicro: Micro,
+    redeemedPairsMicro: Micro,
+    positionAfter: z.object({ yes: Micro, no: Micro }).nullable(),
+    limitedBy: z.array(z.enum(['balance', 'cap', 'depth'])),
+    blocked: z.enum(['balance', 'shares', 'minimum']).nullable(),
+  })
+  .meta({ id: 'TimelinePreview' });
 
 export const LimitOrder = z
   .object({
@@ -1269,6 +1306,20 @@ export const Book = z
     description:
       'Added 2026-12-04 (issue #219). A market’s depth by level in YES terms, as a snapshot: the maker’s size and the others’ apart, your own marked, and no account named. Levels with nothing are left out.',
   });
+
+const TimelineShares = z.object({ yes: Micro, no: Micro });
+export const TimelineSnapshot = z
+  .object({
+    marketPrice: Price,
+    b: z.number().positive(),
+    outstanding: TimelineShares,
+    feeBps: z.number().int().nonnegative(),
+    balanceMicro: Micro.nullable(),
+    held: TimelineShares.nullable(),
+    free: TimelineShares.nullable(),
+    book: Book.nullable(),
+  })
+  .meta({ id: 'TimelineSnapshot' });
 
 export const Tape = z
   .object({

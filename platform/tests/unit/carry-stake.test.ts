@@ -213,6 +213,7 @@ describe('I92: a carried stake is checked before it fills the box', () => {
 describe('I92: the trade box comes back filled in after sign-in', () => {
   const props = {
     markets: MARKETS,
+    now: Date.parse('2026-12-01T00:00:00Z'),
     colorOf: () => '#000',
     focusId: null,
     onPick: () => {},

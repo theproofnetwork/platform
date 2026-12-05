@@ -39,6 +39,7 @@ import {
   readBoard,
   requireBalance,
   requireHeld,
+  requireTotalBound,
   requireTradable,
   requireTradingAccount,
   requireUndecided,
@@ -477,6 +478,7 @@ export async function trade(
   idempotencyKey: string | null = null,
   database: Db = getDb(),
   via: OrderVia = null,
+  maxTotalMicro?: bigint,
 ): Promise<Fill> {
   try {
     const fill = await runTrade(
@@ -488,6 +490,7 @@ export async function trade(
       idempotencyKey,
       database,
       via,
+      maxTotalMicro,
     );
     if (!fill.replayed) events.log('order.placed', { accountId, marketId });
     return fill;
@@ -510,6 +513,7 @@ async function runTrade(
   idempotencyKey: string | null,
   database: Db,
   via: OrderVia,
+  maxTotalMicro?: bigint,
 ): Promise<Fill> {
   if (sharesMicro === 0n) throw new EngineError('invalid_size', 'a trade of zero shares is not a trade');
 
@@ -541,6 +545,7 @@ async function runTrade(
         },
         rest: null,
         maxCostMicro,
+        maxTotalMicro,
         idempotencyKey,
         via,
       });
@@ -565,6 +570,7 @@ async function runTrade(
         maxCostMicro: maxCostMicro.toString(),
       });
     }
+    requireTotalBound(priced.costMicro, feeMicro, maxTotalMicro);
     // Both of the account's rows in this market, in id order: the redeem below reads and lowers both (issue #218).
     const outcomeIds = board.rows.map((r) => r.id);
     const heldRows = await tx

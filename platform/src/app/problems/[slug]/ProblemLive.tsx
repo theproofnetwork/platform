@@ -77,6 +77,7 @@ import { BookDepth } from './BookDepth';
 import { marketHasBook } from '@/lib/book-view';
 import { Prize } from './Prize';
 import { TradeBox } from './TradeBox';
+import { TimelineTicketWidget } from './TimelineTicketWidget';
 import { TradingWidget } from './TradingWidget';
 import { TitleText } from '@/components/TitleText';
 import { OpenOrders } from '@/components/OpenOrders';
@@ -384,10 +385,10 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       signedIn={viewer.signedIn}
       positions={viewer.positions}
       onFilled={onFilled}
+      now={now}
       range={ahead}
       carried={initial.stake}
       mode={timeline ? timelineKind : 'market'}
-      singleMarket={pro && tradeMarket ? { id: tradeMarket.id, ticket: tradeBox } : undefined}
     />
   );
   const createHref = `${createPath}?problem=${problem.number}`;
@@ -659,7 +660,20 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           />
           {openOrders}
           <div className="mt-8">
-            {tradingWidget}
+            <TimelineTicketWidget
+              markets={timelineMarkets}
+              colorOf={colorOf}
+              pickedId={picked?.id ?? null}
+              focusId={focusId}
+              onPick={select}
+              onHover={setHoveredId}
+              signedIn={viewer.signedIn}
+              onFilled={onFilled}
+              now={now}
+              range={ahead}
+              bookMarketId={tradeMarket?.id}
+              revision={version}
+            />
             {viewer.isAdmin && picked && <MarketAdmin market={picked} onDone={onFilled} />}
             {viewer.isAdmin && market && (
               <BookAdmin key={(picked ?? market).id} market={picked ?? market} onDone={onFilled} />
