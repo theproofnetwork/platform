@@ -564,7 +564,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Place an order',
       description:
-        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. On a fixed-liquidity LMSR market, orders automatically redeem YES and NO pairs for one unit per pair (`redeemedPairsMicro`, `redeemPayoutMicro`). On LS-LMSR, YES and NO positions can both stay open. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
+        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. On a fixed-liquidity LMSR market, YES and NO pairs are closed in the same order for one unit per pair (`redeemedPairsMicro`, `redeemPayoutMicro`). On LS-LMSR, YES and NO positions can both stay open. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
       scope: 'trade',
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
