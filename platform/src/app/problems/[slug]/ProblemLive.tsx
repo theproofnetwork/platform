@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { HoverCard, ToggleGroup } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountHandle } from '@/components/AccountHandle';
-import { ProblemCard } from '@/components/cards/Cards';
+import { ProblemCard, VerifierLabelScope } from '@/components/cards/Cards';
 import { CommentEntryList } from '@/components/LinkLists';
 import type { CommentEntryJson } from '@/components/market-types';
 import { PredictionPlot } from '@/components/cards/PredictionPlot';
@@ -1241,32 +1241,34 @@ function Related({ cards, mentionedIn }: { cards: CardJson[]; mentionedIn: Comme
           </SectionHeading>
           <ScrollArea scrollClassName="pb-1">
             <ul className="flex w-max gap-3">
-              {cards.map((c) => (
-                <li key={c.problem.id} className="shrink-0">
-                  {/* A link that opens the problem; resting on it (or focusing it) shows its large card (#78). */}
-                  <HoverCard.Root openDelay={80} closeDelay={60}>
-                    <HoverCard.Trigger asChild>
-                      <Link
-                        href={problemPath(c.problem)}
-                        className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
-                      >
-                        <TitleText title={c.problem.title} />
-                      </Link>
-                    </HoverCard.Trigger>
-                    <HoverCard.Portal>
-                      <HoverCard.Content
-                        side="top"
-                        align="start"
-                        sideOffset={8}
-                        collisionPadding={16}
-                        className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
-                      >
-                        <ProblemCard card={c} size="large" />
-                      </HoverCard.Content>
-                    </HoverCard.Portal>
-                  </HoverCard.Root>
-                </li>
-              ))}
+              <VerifierLabelScope verifiers={cards.map((c) => c.verifier)}>
+                {cards.map((c) => (
+                  <li key={c.problem.id} className="shrink-0">
+                    {/* A link that opens the problem; resting on it (or focusing it) shows its large card (#78). */}
+                    <HoverCard.Root openDelay={80} closeDelay={60}>
+                      <HoverCard.Trigger asChild>
+                        <Link
+                          href={problemPath(c.problem)}
+                          className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
+                        >
+                          <TitleText title={c.problem.title} />
+                        </Link>
+                      </HoverCard.Trigger>
+                      <HoverCard.Portal>
+                        <HoverCard.Content
+                          side="top"
+                          align="start"
+                          sideOffset={8}
+                          collisionPadding={16}
+                          className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
+                        >
+                          <ProblemCard card={c} size="large" />
+                        </HoverCard.Content>
+                      </HoverCard.Portal>
+                    </HoverCard.Root>
+                  </li>
+                ))}
+              </VerifierLabelScope>
             </ul>
           </ScrollArea>
         </section>

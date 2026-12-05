@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef, type ReactNode } from 're
 import {
   cardKind,
   challengeForecasts,
+  hasMultipleVerifiers,
   openMarkets,
   pointsAbs,
   pointsLabel,
@@ -15,6 +16,7 @@ import {
   type CardJson,
   type CardMarket,
   type CardSize,
+  type VerifierSource,
 } from '@/lib/cards';
 import { expectedShiftDays } from '@/lib/forecast';
 import { day, money, pct } from '@/lib/format';
@@ -25,6 +27,12 @@ import { Sparkline } from './Sparkline';
 import { VerifierMark } from './VerifierMark';
 import { TitleText } from '@/components/TitleText';
 import { plainTitle } from '@/lib/title-math';
+
+const ShowVerifier = createContext(false);
+
+export function VerifierLabelScope({ verifiers, children }: { verifiers: VerifierSource[]; children: ReactNode }) {
+  return <ShowVerifier.Provider value={hasMultipleVerifiers(verifiers)}>{children}</ShowVerifier.Provider>;
+}
 
 /**
  * A problem in a list (issue #77): a challenge card when two or more of its
@@ -173,7 +181,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
   const m = card.markets.find((x) => x.id === card.focus) ?? card.markets[0];
   const href = problemPath(card.problem, m.slug);
   const due = <span className="whitespace-nowrap text-subtle">{dueLine(m)}</span>;
-  const verifier = <VerifierMark verifier={card.verifier} className="text-subtle" />;
+  const showVerifier = useContext(ShowVerifier);
   const volume = <Volume micro={BigInt(m.volumeMicro)} />;
   const price = <Price m={m} />;
   const plot = <Sparkline points={m.history} now={card.now} height={size === 'large' ? 120 : 66} />;
@@ -183,7 +191,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
         size={size}
         title={<Title href={href} title={card.problem.title} size={size} />}
         a={due}
-        b={verifier}
+        b={showVerifier && <VerifierMark verifier={card.verifier} className="text-subtle" />}
         volume={volume}
         value={price}
         plot={m.history.length > 1 ? plot : null}
@@ -199,6 +207,7 @@ export function MarketCard({ card, size, children }: { card: CardJson; size: Car
  * `narrow`, without a forecast, the next market and its price stand in.
  */
 export function ChallengeCard({ card, size, children }: { card: CardJson; size: CardSize; children?: ReactNode }) {
+  const showVerifier = useContext(ShowVerifier);
   const href = problemPath(card.problem);
   const { now, dayAgo } = challengeForecasts(card);
   const open = openMarkets(card);
@@ -241,7 +250,7 @@ export function ChallengeCard({ card, size, children }: { card: CardJson; size: 
         size={size}
         title={<Title href={href} title={card.problem.title} size={size} />}
         a={a}
-        b={<VerifierMark verifier={card.verifier} className="text-subtle" />}
+        b={showVerifier && <VerifierMark verifier={card.verifier} className="text-subtle" />}
         volume={<Volume micro={totalVolumeMicro(card)} />}
         value={value}
         plot={plot}

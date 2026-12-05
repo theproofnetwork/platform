@@ -3,6 +3,7 @@ import {
   cardKind,
   cardVerifier,
   challengeForecasts,
+  hasMultipleVerifiers,
   pointsAbs,
   pointsLabel,
   priceChange,
@@ -61,6 +62,22 @@ function card(markets: CardMarket[]): CardJson {
     now: new Date(NOW).toISOString(),
   };
 }
+
+describe('market card verifier labels', () => {
+  const lean = card([market('m', 10, 0.5, null)]).verifier;
+
+  it('hides labels for an empty list or a list of releases from one verifier', () => {
+    expect(hasMultipleVerifiers([])).toBe(false);
+    expect(hasMultipleVerifiers([lean])).toBe(false);
+    const laterRelease = { ...lean, commit: 'def', slug: 'lean-next', name: 'Lean Next' };
+    expect(hasMultipleVerifiers([lean, laterRelease])).toBe(false);
+  });
+
+  it('shows labels for different verifier repositories or folders', () => {
+    expect(hasMultipleVerifiers([lean, { ...lean, repoUrl: 'https://github.com/example/proofs' }])).toBe(true);
+    expect(hasMultipleVerifiers([lean, { ...lean, folder: 'verifiers/certificate' }])).toBe(true);
+  });
+});
 
 describe('I77-AC5: the market and challenge cards', () => {
   it('a problem with two or more open markets gets a challenge card; one with a single open market, a market card', () => {

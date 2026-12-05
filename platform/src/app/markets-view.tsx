@@ -11,7 +11,7 @@ import { homeQuery, mainListFilter, one, PAGE, STATUSES, type HomeQuery, type St
 import { homeTagOptions } from '@/server/home-tags';
 import type { MarketJson } from '@/components/market-types';
 import { SearchSyntax } from '@/components/SearchSyntax';
-import { ProblemCard } from '@/components/cards/Cards';
+import { ProblemCard, VerifierLabelScope } from '@/components/cards/Cards';
 import type { CardJson } from '@/lib/cards';
 import { cardsFor } from '@/server/cards';
 import { Button, Collapsible, EmptyState, Note, HoverPopover, SearchInput, SectionHeading, cn } from '@/components/ui';
@@ -549,6 +549,7 @@ async function ListSections({
               new rows are read, never the ones already shown. */}
           <ScrollingList
             ids={all.items.map((m) => m.id)}
+            initialVerifiers={marketVerifierSources(all.items)}
             query={moreQuery(h)}
             next={shown < SHOWN_MAX ? all.nextCursor : null}
             shown={all.items.length}
@@ -636,7 +637,15 @@ function MarketList({
   pnl?: Map<string, { change: bigint; basis: bigint }>;
 }) {
   // Two columns of wide cards (issue #77); one on a phone.
-  return <ul className="grid gap-3 md:grid-cols-2">{marketRows(items, cards, holdings, pnl)}</ul>;
+  return (
+    <VerifierLabelScope verifiers={marketVerifierSources(items)}>
+      <ul className="grid gap-3 md:grid-cols-2">{marketRows(items, cards, holdings, pnl)}</ul>
+    </VerifierLabelScope>
+  );
+}
+
+function marketVerifierSources(items: MarketView[]) {
+  return items.map(({ verifier: { locator } }) => ({ repoUrl: locator.git.repoUrl, folder: locator.folder }));
 }
 
 /** A list's rows: each problem's card, with its badges and the viewer's holdings on it. */

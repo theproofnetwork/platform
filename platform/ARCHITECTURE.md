@@ -191,8 +191,10 @@ platform stores the preview text for the API and search, and renders it as text 
 and its verdict continue to use the declared verification inputs. Existing Lean releases keep using the
 platform's declaration extractor until a release declares its own preview.
 
-Market cards label the release they represent. Forecasts compare due dates within each challenge and verifier
-pair. The problem API provides one series per pair and keeps the original summary for a single series.
+Market cards label their verifier when the displayed list contains markets from different verifier sources.
+Releases from the same repository and folder count as one source. Forecasts compare due dates within each
+challenge and verifier release pair. The problem API provides one series per pair and keeps the original summary
+for a single series.
 Prize associations come from platform-owned problem data. A curated catalog still covers existing official
 Lean challenges from trusted repositories.
 
