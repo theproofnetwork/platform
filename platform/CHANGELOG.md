@@ -10,6 +10,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 
 > **From the team:** Added an order book and LMSR market hybrid for high-liquidity markets.
 
+- The About page links to the changelog and roadmap and shows the running version.
 - A market can be an order book. You place a limit order at the price you want, and it waits until someone trades with it. You can also buy or sell at once at the best price.
 - The problem page shows the order book: bids, asks, the spread and your own orders. "Full book" lists every price level.
 - Open orders are listed on the market. You can cancel one, or all of them. The funds on hold are shown.

@@ -1,5 +1,5 @@
 import { REPOSITORY_URL } from '@/lib/links';
-import { aboutPath, changelogPath, statsPath } from '@/lib/nav';
+import { aboutPath, statsPath } from '@/lib/nav';
 
 /** The footer's links, in order: the pages about the site, and the source on GitHub (#366). */
 export const FOOTER_LINKS = [
@@ -8,7 +8,6 @@ export const FOOTER_LINKS = [
   { href: '/privacy', label: 'Privacy' },
   { href: '/docs', label: 'API' },
   { href: statsPath, label: 'Site numbers' },
-  { href: changelogPath, label: 'Changelog' },
   { href: REPOSITORY_URL, label: 'GitHub' },
 ] as const;
 
