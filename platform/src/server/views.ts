@@ -385,6 +385,7 @@ function presentMarket(
     gifted: m.collateralSponsorId !== null,
     creatorFeeShareBps: m.creatorFeeShareBps,
     ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
+    ...(m.maker === 'book' && m.makerParams && m.makerParams.length <= 4_000 ? { makerParams: m.makerParams } : {}),
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',

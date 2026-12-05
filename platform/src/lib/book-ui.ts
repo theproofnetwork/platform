@@ -1,5 +1,7 @@
 import { FEE_POT_TIP } from '@/lib/fee';
 import { buildBook, orderRoom, type Book } from '@/lib/book';
+import { decodeFade, isFadeForm } from '@/lib/book-fade-params';
+import { decodeBook } from '@/lib/book-params';
 import type { DepthInput } from '@/lib/book-depth';
 import { levelsOf } from '@/lib/book-levels';
 import { orderCostMicro } from '@/lib/book-order';
@@ -21,16 +23,30 @@ import { NO_DEPTH, type PriceCurve } from '@/lib/price-curve';
  */
 
 /** The books the pages built for a size, so that a trade box asking again does not build 980 levels again. */
-const BUILT = new Map<number, Book>();
+const BUILT = new Map<string, Book>();
 /** Their curves, by size: the trading widget asks for one on every render. */
-const CURVES = new Map<number, PriceCurve>();
+const CURVES = new Map<string, PriceCurve>();
 
-function bookOf(b: number): Book {
-  let book = BUILT.get(b);
+/**
+ * The book of a market: from its stored text when the page has it (`Market.makerParams`: the recipe of version 2 or 3,
+ * or the levels layer 0 posts after a fade), as the server builds it (`server/makers/book.ts`); else the default one
+ * of size `b`. A text this page cannot read gives the default book: the order's bound still holds.
+ */
+function bookOf(b: number, params?: string): Book {
+  const key = params ? `${b}|${params}` : String(b);
+  let book = BUILT.get(key);
   if (!book) {
-    book = buildBook(b);
+    try {
+      if (!params) book = buildBook(b);
+      else if (isFadeForm(params)) {
+        const layer = decodeFade(params, b).layers[0];
+        book = { b, up: layer.up, down: layer.down };
+      } else book = decodeBook(params, b);
+    } catch {
+      book = buildBook(b);
+    }
     if (BUILT.size >= 32) BUILT.delete(BUILT.keys().next().value!);
-    BUILT.set(b, book);
+    BUILT.set(key, book);
   }
   return book;
 }
@@ -85,8 +101,8 @@ export const BOOK_UI: MakerUi = {
   collateralDepth: false,
   // The largest number of shares the stake pays for, by the book's own integer price (the size is the market's `b`:
   // the levels the server stored were built from it). An order past the last level is not offered.
-  sharesForStake(board, index, stakeMicro, b, resting) {
-    const book = bookOf(b);
+  sharesForStake(board, index, stakeMicro, b, resting, params) {
+    const book = bookOf(b, params);
     const q: [bigint, bigint] = [BigInt(board[0]?.sharesMicro ?? 0), BigInt(board[1]?.sharesMicro ?? 0)];
     const outcome = index === 0 ? 'yes' : 'no';
     const others = restingOthers(resting);
@@ -119,12 +135,13 @@ export const BOOK_UI: MakerUi = {
     return low;
   },
   // The LMSR's price at the position, the book's own cost (#219): book and LMSR markets of one problem stage together.
-  curve(b) {
-    let curve = CURVES.get(b);
+  curve(b, params) {
+    const key = params ? `${b}|${params}` : String(b);
+    let curve = CURVES.get(key);
     if (!curve) {
-      curve = bookCurve(bookOf(b));
+      curve = bookCurve(bookOf(b, params));
       if (CURVES.size >= 32) CURVES.delete(CURVES.keys().next().value!);
-      CURVES.set(b, curve);
+      CURVES.set(key, curve);
     }
     return curve;
   },

@@ -61,12 +61,14 @@ export interface MakerUi {
     b: number,
     /** The resting orders on the book, by level (`GET /markets/{id}/book`), for a maker whose orders meet them first. */
     resting?: DepthInput,
+    /** The stored text of the market's book (`Market.makerParams`), when the page has it: the book is built from it. */
+    params?: string,
   ): bigint;
   /**
    * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
    * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
    */
-  curve(b: number): PriceCurve;
+  curve(b: number, params?: string): PriceCurve;
   /**
    * How much a price in a market of size `b` counts when a problem's markets are fitted together (`lib/forecast.ts`):
    * deeper, heavier. Only the ratios between one problem's markets count, so any unit will do; `1` for all is "equal".
@@ -108,9 +110,9 @@ export function makerUi(type: string): MakerUi {
  * more than one layer (#219, spec 7.1) shows the newest layer's price, which says nothing of the position the page
  * would price from: nothing is staged on it (`UNPRICED`), rather than a cost the server would not charge.
  */
-export function curveOf(market: { maker: string; b: number; makerState?: { state: string } }): PriceCurve {
+export function curveOf(market: { maker: string; b: number; makerParams?: string; makerState?: { state: string } }): PriceCurve {
   if (market.makerState?.state === 'layered') return UNPRICED;
-  return makerUi(market.maker).curve(market.b);
+  return makerUi(market.maker).curve(market.b, market.makerParams);
 }
 
 /**

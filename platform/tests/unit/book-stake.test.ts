@@ -67,4 +67,16 @@ describe('F-219-book-stake: the shares a stake pays for are worked out against t
     const alone = BOOK_UI.sharesForStake(board, 1, 30n * UNIT, B);
     expect(BOOK_UI.sharesForStake(board, 1, 30n * UNIT, B, depth)).toBeGreaterThan(alone);
   });
+
+  it('F-219-book-recipe: a market that is built from its own recipe is sized from it, not from the default book', () => {
+    // A coarser step than the default 0.1%: a stake buys a different number of shares.
+    const params = JSON.stringify({ v: 2, step: 0.01, top: 0.99 });
+    const plain = BOOK_UI.sharesForStake(board, 0, 30n * UNIT, B);
+    const own = BOOK_UI.sharesForStake(board, 0, 30n * UNIT, B, undefined, params);
+    expect(own).toBeGreaterThan(0n);
+    expect(own).not.toBe(plain);
+    // The same text gives the same curve object, and a text it cannot read falls back to the default book.
+    expect(BOOK_UI.curve(B, params)).toBe(BOOK_UI.curve(B, params));
+    expect(BOOK_UI.sharesForStake(board, 0, 30n * UNIT, B, undefined, 'not json')).toBe(plain);
+  });
 });

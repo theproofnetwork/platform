@@ -531,6 +531,10 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
+    makerParams: z.string().optional().meta({
+      description:
+        'Added 2026-12-05 (issue #219). Only on a market with a book, when its stored levels are short: the recipe the book is built from (a JSON text), or the levels of a book that faded. A client builds the same book from it to size an order. Treat the text as opaque; absent when the levels are stored in full.',
+    }),
     makerState: z
       .lazy(() => MakerState)
       .optional()

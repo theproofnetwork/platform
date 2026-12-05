@@ -6,6 +6,17 @@ A pull request that changes what people see adds a line here: under the newest e
 
 A line a person writes by hand is a quote that starts with `> **From the team:**`, with a blank line after it. The page shows it in a box with a label, tags the entry "By the team" beside its date, and the feed keeps the words. Lines without it are drafts, made from the merged pull requests and meant to be edited.
 
+## 2026-12-05 Limit orders and the order book
+
+> **From the team:** (placeholder, the owner writes this line)
+
+- A market can be an order book. You place a limit order at the price you want, and it waits until someone trades with it. You can also buy or sell at once at the best price.
+- The problem page shows the order book: bids, asks, the spread and your own orders. "Full book" lists every price level.
+- Open orders are listed on the market. You can cancel one, or all of them. The funds on hold are shown.
+- The market maker pulls its quotes as the book fills with real orders, and re-quotes when the depth drops.
+- The timeline estimate can be placed as limit orders, one for each date you pick.
+- The price of a book market is the mid of the best bid and ask.
+
 ## 2026-12-04 Votes, institutions, profiles and more
 
 > **From the team:** (placeholder, the owner writes this line)
