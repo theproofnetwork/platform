@@ -17,7 +17,7 @@ export function runningVersion(): { version: string; commit: string | null; star
 }
 
 /**
- * The release the header shows (`lib/release.ts`): `GIT_DESCRIBE`, stamped at build time like `GIT_COMMIT`
+ * The release the About page shows (`lib/release.ts`): `GIT_DESCRIBE`, stamped at build time like `GIT_COMMIT`
  * (`vite.config.ts`); outside production read from the checkout, so `next dev` shows its tag, if it has one.
  */
 export function currentReleaseLabel(): string | null {

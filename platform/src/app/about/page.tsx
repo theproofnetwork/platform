@@ -1,5 +1,7 @@
 import { ABOUT_INTRO } from '@/lib/about';
 import { CURRENCY, money } from '@/lib/format';
+import { changelogPath } from '@/lib/nav';
+import { currentReleaseLabel } from '@/server/version';
 import type { Metadata } from 'next';
 import { ProseLink, ProsePage, ProseSection } from '@/components/Prose';
 import { Tip } from '@/components/ui';
@@ -22,6 +24,7 @@ const NOTE_VERIFIABLE_TASKS =
 
 /** What the site is, in a few paragraphs. It must stay true to the code, as `/privacy` must. */
 export default function AboutPage() {
+  const version = currentReleaseLabel();
   return (
     <ProsePage
       title="About qedmarket"
@@ -105,6 +108,13 @@ export default function AboutPage() {
         <p>
           The <ProseLink href="/terms">terms of use</ProseLink> set out the rules for taking part. The{' '}
           <ProseLink href="/privacy">privacy page</ProseLink> explains what we store about you.
+        </p>
+      </ProseSection>
+
+      <ProseSection title="Site updates">
+        <p>
+          <ProseLink href={changelogPath}>Changelog and roadmap</ProseLink>
+          {version && <span className="ml-3 text-sm text-muted">Version {version}</span>}
         </p>
       </ProseSection>
 

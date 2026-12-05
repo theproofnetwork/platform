@@ -1,10 +1,10 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { ReleaseLink } from '@/components/ReleaseLink';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import AboutPage from '@/app/about/page';
 import { releaseLabelFrom } from '@/lib/release';
 
-describe('the version shown in the header (#366)', () => {
+describe('the running release label', () => {
   it('shows the tag on a tagged commit', () => {
     expect(releaseLabelFrom('v0.2.0-0-g1a2b3c4')).toBe('v0.2.0');
   });
@@ -33,17 +33,22 @@ describe('the version shown in the header (#366)', () => {
       expect(releaseLabelFrom(text)).toBeNull();
     }
   });
+});
 
-  it('renders only the changelog link when the version is known', () => {
-    const html = renderToStaticMarkup(createElement(ReleaseLink, { label: releaseLabelFrom('v0.2.0-4-g1a2b3c4') }));
-    const links = [...html.matchAll(/<a [^>]*>/g)].map((match) => match[0]);
-    expect(links).toHaveLength(1);
-    expect(links[0]).toContain('href="/changelog"');
-    expect(html).toMatch(/max-sm:hidden[^>]*>v0\.2\.0\+4<\/a>/);
+describe('About site updates (#221, #337)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('links to the changelog alongside the known version', () => {
+    vi.stubEnv('GIT_DESCRIBE', 'v0.2.0-4-g1a2b3c4');
+    const html = renderToStaticMarkup(createElement(AboutPage));
+    expect(html).toMatch(/<a [^>]*href="\/changelog"[^>]*>Changelog and roadmap<\/a>/);
+    expect(html).toContain('Version v0.2.0+4');
   });
 
-  it('renders nothing when the version is unknown', () => {
-    const html = renderToStaticMarkup(createElement(ReleaseLink, { label: releaseLabelFrom('1a2b3c4') }));
-    expect(html).toBe('');
+  it('links to the changelog even when the version is unknown', () => {
+    vi.stubEnv('GIT_DESCRIBE', '1a2b3c4');
+    const html = renderToStaticMarkup(createElement(AboutPage));
+    expect(html).toContain('href="/changelog"');
+    expect(html).not.toContain('Version ');
   });
 });

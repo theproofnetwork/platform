@@ -23,7 +23,7 @@ function gitCommit(): string {
 
 /**
  * The newest tag `v…` before this commit and how far after it (`lib/release.ts`), stamped as
- * `process.env.GIT_DESCRIBE` for the header's version. Needs the tags: the deploy workflows check out the whole
+ * `process.env.GIT_DESCRIBE` for the version on the About page. Needs the tags: the deploy workflows check out the whole
  * history (`fetch-depth: 0`); with none, the short commit stands in, and with no git, `unknown`.
  */
 function gitDescribe(): string {

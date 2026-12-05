@@ -32,8 +32,8 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   The web UI is one client of that same public API, with no private endpoints of its own.
   The API is described by an OpenAPI spec generated from the Zod schemas, plus `llms.txt` and agent docs.
 
-- **The header version links to the changelog** (#221, #337). The footer’s GitHub link provides access to the
-  source from every page, so the header only needs the release label.
+- **About links to the changelog and shows the running version** (#221, #337). This keeps release information
+  out of the navigation used on every page. The footer links to GitHub.
 
 - **Postgres is the only source of truth.**
   Balances, positions, markets, jobs and submissions all live there.
