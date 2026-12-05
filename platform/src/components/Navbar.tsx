@@ -9,7 +9,7 @@ import { accountNetWorth } from '@/server/views';
 import { marketGiftAvailable } from '@/server/engine';
 import { accountPath, navLinks, portfolioPath } from '@/lib/nav';
 import { createPath } from '@/lib/paths';
-import { currentRelease } from '@/server/version';
+import { currentReleaseLabel } from '@/server/version';
 import { Logo } from './Logo';
 import { ReleaseLink } from './ReleaseLink';
 import { SignInLink } from './SignInLink';
@@ -53,7 +53,7 @@ async function ViewerNavbar() {
         className="flex items-center gap-7 font-sans text-[15px] tracking-[-0.005em] max-md:hidden"
       />
       <div className="flex min-w-0 items-center gap-3 sm:gap-5">
-        <ReleaseLink release={currentRelease()} />
+        <ReleaseLink label={currentReleaseLabel()} />
         {viewer ? (
           <>
             {/* Net worth reads the viewer's positions: their handle and the tabs don't wait for it (#289). */}

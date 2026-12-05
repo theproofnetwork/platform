@@ -1,38 +1,16 @@
 import Link from 'next/link';
 import { changelogPath } from '@/lib/nav';
-import type { Release } from '@/lib/release';
 
-/** The GitHub mark (Octicons `mark-github`, MIT): lucide-react has no brand icons. */
-function GithubMark({ className }: { className?: string }) {
+/** The running version links to the changelog when the build has a release label. */
+export function ReleaseLink({ label }: { label: string | null }) {
+  if (!label) return null;
   return (
-    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className={className}>
-      <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
-    </svg>
-  );
-}
-
-/**
- * The header's link to the source on GitHub, left of the sign-in: the mark and the version that is live
- * (`lib/release.ts`). The mark leads to the release on GitHub, the version to the changelog (#221, #337 step 6), which
- * says what is in it. On a phone it is left out: the net worth and the handle need the room, and the footer links the source on every page (#333). With no version known, the mark
- * alone, linking to the repository.
- */
-export function ReleaseLink({ release }: { release: Release }) {
-  const text = release.label ? `Source on GitHub, version ${release.label}` : 'Source on GitHub';
-  return (
-    <div className="flex items-center gap-1.5 max-sm:hidden">
-      <a href={release.href} title={text} aria-label={text} className="flex items-center text-ink/55 hover:text-ink">
-        <GithubMark className="size-[18px] shrink-0" />
-      </a>
-      {release.label && (
-        <Link
-          href={changelogPath}
-          title={`What changed in ${release.label}`}
-          className="font-mono text-xs whitespace-nowrap text-ink/55 hover:text-ink max-sm:hidden"
-        >
-          {release.label}
-        </Link>
-      )}
-    </div>
+    <Link
+      href={changelogPath}
+      title={`What changed in ${label}`}
+      className="font-mono text-xs whitespace-nowrap text-ink/55 hover:text-ink max-sm:hidden"
+    >
+      {label}
+    </Link>
   );
 }
