@@ -1,6 +1,7 @@
 import { cardVerifier, CHANGE_WINDOW_MS, type CardJson } from '@/lib/cards';
 import { forecast } from '@/lib/forecast';
 import { weightOf } from '@/lib/maker-ui';
+import { shownYes } from '@/lib/reference-price';
 import { marketsOfProblems, priceHistories, pricesAt, type MarketView } from './views';
 
 /** Points in a card's price history. */
@@ -24,7 +25,8 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
       problem: { id: row.problem.id, number: row.problem.number, slug: row.problem.slug, title: row.problem.title },
       verifier: cardVerifier(v),
       markets: (byProblem.get(row.problem.id) ?? [row]).map((m) => {
-        const yes = m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+        // What the page shows as the market's price: its reference price when it has one (issue #219).
+        const yes = shownYes(m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5, m.reference);
         return {
           id: m.id,
           slug: m.slug,
@@ -35,6 +37,7 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
           yes,
           maker: m.maker,
           b: m.b,
+          depth: m.reference ? { makerDepth: m.reference.makerDepth, realDepth: m.reference.realDepth } : null,
           yesDayAgo: m.status === 'resolved' ? null : (dayAgo.get(m.id) ?? null),
           volumeMicro: m.volumeMicro.toString(),
           history: (histories.get(m.id) ?? []).map((p) => ({ at: p.at.toISOString(), yes: p.yes })),
@@ -52,7 +55,7 @@ export async function cardsFor(rows: MarketView[], now = new Date()): Promise<Ca
  */
 export async function problemForecast(problemId: string, now = new Date()) {
   const list = (await marketsOfProblems([problemId])).get(problemId) ?? [];
-  const yesNow = (m: MarketView) => m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+  const yesNow = (m: MarketView) => shownYes(m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5, m.reference);
   // In the fit's own order (due date, then price), so `fitted` lines up with each market.
   const open = list
     .filter((m) => m.status === 'open')
@@ -61,14 +64,14 @@ export async function problemForecast(problemId: string, now = new Date()) {
     open.map((m) => m.id),
     new Date(now.getTime() - CHANGE_WINDOW_MS),
   );
-  const yesOf = (m: MarketView) => m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+  const yesOf = yesNow;
   const at = (m: MarketView) => m.dueAt.getTime();
   const f = forecast(
-    open.map((m) => ({ at: at(m), price: yesOf(m), weight: weightOf(m) })),
+    open.map((m) => ({ at: at(m), price: yesOf(m), weight: weightOf(m, m.reference) })),
     now.getTime(),
   );
   const before = forecast(
-    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m), weight: weightOf(m) })),
+    open.map((m) => ({ at: at(m), price: dayAgo.get(m.id) ?? yesOf(m), weight: weightOf(m, m.reference) })),
     now.getTime() - CHANGE_WINDOW_MS,
   );
   return {
@@ -80,6 +83,7 @@ export async function problemForecast(problemId: string, now = new Date()) {
       yes: yesOf(m),
       yesDayAgo: dayAgo.get(m.id) ?? null,
       fitted: f?.curve[i]?.price ?? yesOf(m),
+      weight: weightOf(m, m.reference),
     })),
     expectedAt: f?.expected == null ? null : new Date(f.expected),
     expectedDayAgoAt: before?.expected == null ? null : new Date(before.expected),

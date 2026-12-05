@@ -12,6 +12,8 @@ import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import { curveOf } from '@/lib/maker-ui';
+import { hasBook } from '@/lib/orders-ui';
+import { shownYes } from '@/lib/reference-price';
 import {
   afterPlacing,
   beliefOf,
@@ -24,6 +26,7 @@ import {
   parseAmount,
   placeable,
   placementOrder,
+  stageForBelief,
   stageForTarget,
   stagedPrice,
   stagedShares,
@@ -34,9 +37,20 @@ import {
 } from '@/lib/staging';
 import { track } from '@/lib/track';
 import { MarketContract } from './MarketContract';
+import { TimelineLimitOrders, type LimitBelief } from './TimelineLimitOrders';
 
+/** The maker's YES price: where a stage trades from, since the engine prices an order from the maker's state. */
 function yesOf(m: MarketJson): number {
   return m.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5;
+}
+
+/**
+ * The YES price the widget shows for a market (#219): its reference price when it has one, else the maker's, as the
+ * Prediction tab's plot and the estimate read it, so that the two draw a book or an LMSR market at the same height.
+ * The reference price stays inside the maker's quote, so it is within a level of `yesOf`.
+ */
+function shownOf(m: MarketJson): number {
+  return shownYes(yesOf(m), m.reference);
 }
 
 /** Micro-units as a typed amount: 300000000 → "+300", −12500000 → "-12.5". */
@@ -73,6 +87,7 @@ export function TradingWidget({
   onFilled,
   range,
   carried = null,
+  mode = 'market',
 }: {
   markets: MarketJson[];
   colorOf: (id: string) => string;
@@ -87,6 +102,11 @@ export function TradingWidget({
   range?: [number, number] | null;
   /** `?stake=` as the address had it, untrusted: the stages kept through sign-in (#92). */
   carried?: string | null;
+  /**
+   * Opened from the Limit tab (#219): each belief on a book market becomes a limit order at the believed price
+   * (`TimelineLimitOrders`), not a market order; LMSR markets are left out.
+   */
+  mode?: 'market' | 'limit';
 }) {
   const router = useRouter();
   // A market an admin paused (issue #16) trades no more until it is resumed.
@@ -108,13 +128,23 @@ export function TradingWidget({
   const [notes, setNotes] = useState<{ ok: boolean; text: string }[]>([]);
   // What is typed in the amount box for the picked market, while it is being typed.
   const [draft, setDraft] = useState<string | null>(null);
+  // The Limit tab's beliefs (#219), by market: the YES price dragged to and the amount to spend on it.
+  const [limitBeliefs, setLimitBeliefs] = useState<Map<string, LimitBelief>>(new Map());
+  const limitMode = mode === 'limit';
+  const setLimitBelief = (id: string, next: LimitBelief | null) =>
+    setLimitBeliefs((all) => {
+      const copy = new Map(all);
+      if (next) copy.set(id, next);
+      else copy.delete(id);
+      return copy;
+    });
 
   const selected = open.find((m) => m.id === pickedId) ?? null;
   const stageOf = (id: string) => stages.find((s) => s.marketId === id);
   // Shares held, in micro-shares, as numbers: for sizing and drawing only.
   const heldOf = (m: MarketJson, side: 'yes' | 'no') =>
     Number(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
-  const belief = (m: MarketJson) => beliefOf(yesOf(m), curveOf(m), stageOf(m.id) ?? null);
+  const belief = (m: MarketJson) => beliefOf(yesOf(m), curveOf(m), stageOf(m.id) ?? null, shownOf(m));
   const setStage = (marketId: string, staged: Omit<Stage, 'marketId'> | null) => {
     let s = staged;
     // Locked while Bet is sending, and a "?" stage afterwards: it can only be retried (#78's review), so
@@ -147,9 +177,9 @@ export function TradingWidget({
   // What sign-in and sign-up add to this page's address on the way back: the market, what is staged (#92).
   const carry = signedIn ? undefined : stakeParams(markets, pickedId, staged);
   const { buysMicro, salesMicro } = stageTotals(staged);
-  const beliefs = open.map(belief);
-  // Where each belief starts: the market price (#78).
-  const starts = open.map(yesOf);
+  const beliefs = limitMode ? open.map((m) => limitBeliefs.get(m.id)?.q ?? shownOf(m)) : open.map(belief);
+  // Where each belief starts: the market price (#78), as the timeline shows it (#219).
+  const starts = open.map(shownOf);
   const held = (m: MarketJson, side: 'yes' | 'no') =>
     BigInt(positions.find((p) => p.marketId === m.id && p.outcome === side)?.sharesMicro ?? '0');
 
@@ -324,9 +354,17 @@ export function TradingWidget({
               focusId={focusId}
               onHover={onHover}
               range={range}
-              staged={new Set(stages.map((s) => s.marketId))}
+              staged={new Set(limitMode ? limitBeliefs.keys() : stages.map((s) => s.marketId))}
               onDrag={(m, q) => {
                 if (m.id !== pickedId) onPick(m.id);
+                if (limitMode) {
+                  // A limit order needs a book: an LMSR market is picked, never moved (#219).
+                  if (!hasBook(m)) return;
+                  // Sized as the Market tab stages it: what moving the market to the belief would cost.
+                  const staged = stageForBelief(shownOf(m), q, curveOf(m));
+                  setLimitBelief(m.id, staged ? { q, amountMicro: staged.amountMicro } : null);
+                  return;
+                }
                 if (busy || unresolved.has(m.id)) return;
                 setDraft(null);
                 // From the market price; against shares held, those are sold first (#78).
@@ -341,215 +379,235 @@ export function TradingWidget({
             </p>
           )}
         </div>
-        <div className="flex flex-col p-4 font-sans text-sm">
-          <div className="text-[11px] tracking-wider text-muted uppercase">Selected market</div>
-          {selected ? (
-            <>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
-                <SegmentedControl
-                  disabled={busy || unresolved.has(selected.id)}
-                  value={side}
-                  onValueChange={(v) => {
-                    if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
-                    else setStage(selected.id, { side: v, amountMicro: 0 });
-                  }}
-                  options={[
-                    {
-                      value: 'yes',
-                      label: 'Yes',
-                      selectedClassName: 'data-[state=on]:border-up data-[state=on]:bg-up',
-                    },
-                    {
-                      value: 'no',
-                      label: 'No',
-                      selectedClassName: 'data-[state=on]:border-down data-[state=on]:bg-down',
-                    },
-                  ]}
-                  aria-label="Yes or No"
-                />
-                <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
-                  <span className="sr-only">Amount (+ buys, − sells)</span>
-                  <Input
+        {limitMode ? (
+          <TimelineLimitOrders
+            markets={open}
+            beliefs={limitBeliefs}
+            onAmount={(id, amountMicro) => {
+              const b = limitBeliefs.get(id);
+              if (b) setLimitBelief(id, { ...b, amountMicro });
+            }}
+            onRemove={(id) => setLimitBelief(id, null)}
+            onPlaced={(ids) => setLimitBeliefs((all) => new Map([...all].filter(([id]) => !ids.includes(id))))}
+            pickedId={pickedId}
+            onPick={onPick}
+            colorOf={colorOf}
+            signedIn={signedIn}
+            onFilled={onFilled}
+          />
+        ) : (
+          <div className="flex flex-col p-4 font-sans text-sm">
+            <div className="text-[11px] tracking-wider text-muted uppercase">Selected market</div>
+            {selected ? (
+              <>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <span className="font-mono text-[17px]">{shortDate(selected.dueAt)}</span>
+                  <SegmentedControl
                     disabled={busy || unresolved.has(selected.id)}
-                    inputMode="decimal"
-                    value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
-                    placeholder="+0"
-                    onChange={(e) => {
-                      setDraft(e.target.value);
-                      const v = parseAmount(e.target.value);
-                      setStage(selected.id, v === null ? null : { side, amountMicro: v });
+                    value={side}
+                    onValueChange={(v) => {
+                      if (sel) setStage(selected.id, { side: v, amountMicro: sel.amountMicro });
+                      else setStage(selected.id, { side: v, amountMicro: 0 });
                     }}
-                    onBlur={() => setDraft(null)}
-                    className="w-20 border-0 px-0 py-1 font-mono focus:outline-none"
+                    options={[
+                      {
+                        value: 'yes',
+                        label: 'Yes',
+                        selectedClassName: 'data-[state=on]:border-up data-[state=on]:bg-up',
+                      },
+                      {
+                        value: 'no',
+                        label: 'No',
+                        selectedClassName: 'data-[state=on]:border-down data-[state=on]:bg-down',
+                      },
+                    ]}
+                    aria-label="Yes or No"
                   />
-                  <span className="font-mono text-muted">{CURRENCY}</span>
-                </label>
-              </div>
-              <div className="mt-2 text-xs text-muted">
-                {sel && sel.amountMicro !== 0 ? (
-                  selQ === null ? (
-                    <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
+                  <label className="ml-auto flex items-center gap-1.5 border border-rule-strong px-2 focus-within:border-ink">
+                    <span className="sr-only">Amount (+ buys, − sells)</span>
+                    <Input
+                      disabled={busy || unresolved.has(selected.id)}
+                      inputMode="decimal"
+                      value={draft ?? (sel && sel.amountMicro !== 0 ? amountText(sel.amountMicro) : '')}
+                      placeholder="+0"
+                      onChange={(e) => {
+                        setDraft(e.target.value);
+                        const v = parseAmount(e.target.value);
+                        setStage(selected.id, v === null ? null : { side, amountMicro: v });
+                      }}
+                      onBlur={() => setDraft(null)}
+                      className="w-20 border-0 px-0 py-1 font-mono focus:outline-none"
+                    />
+                    <span className="font-mono text-muted">{CURRENCY}</span>
+                  </label>
+                </div>
+                <div className="mt-2 text-xs text-muted">
+                  {sel && sel.amountMicro !== 0 ? (
+                    selQ === null ? (
+                      <span className="text-down">{stageProblem(selP, curveOf(selected), sel)}</span>
+                    ) : (
+                      <>
+                        {pct(shownOf(selected))} → {pct(selQ)} ·{' '}
+                        {sel.before &&
+                          selSold !== null &&
+                          `sells ${money(BigInt(Math.floor(-selSold)), 0)} of ${sel.before.side.toUpperCase()} shares first, then `}
+                        {sel.amountMicro > 0 && selShares !== null
+                          ? `pays ${money(BigInt(Math.floor(selShares)), 0)} if ${side === 'yes' ? 'solved' : 'not solved'} by then`
+                          : `sells ${money(BigInt(Math.floor(-(selShares ?? 0))), 0)} of ${side.toUpperCase()} shares`}
+                        {overSell && <span className="text-down"> — more than you hold</span>}
+                      </>
+                    )
                   ) : (
                     <>
-                      {pct(selP)} → {pct(selQ)} ·{' '}
-                      {sel.before &&
-                        selSold !== null &&
-                        `sells ${money(BigInt(Math.floor(-selSold)), 0)} of ${sel.before.side.toUpperCase()} shares first, then `}
-                      {sel.amountMicro > 0 && selShares !== null
-                        ? `pays ${money(BigInt(Math.floor(selShares)), 0)} if ${side === 'yes' ? 'solved' : 'not solved'} by then`
-                        : `sells ${money(BigInt(Math.floor(-(selShares ?? 0))), 0)} of ${side.toUpperCase()} shares`}
-                      {overSell && <span className="text-down"> — more than you hold</span>}
+                      YES at {pct(shownOf(selected))}. Drag its dot to your belief, or type an amount: + buys, − sells.
                     </>
-                  )
-                ) : (
-                  <>YES at {pct(selP)}. Drag its dot to your belief, or type an amount: + buys, − sells.</>
-                )}
-              </div>
-            </>
-          ) : (
-            <p className="mt-2 text-xs text-muted">Click a market’s dot, or drag anywhere in the plot.</p>
-          )}
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-xs text-muted">Click a market’s dot, or drag anywhere in the plot.</p>
+            )}
 
-          <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
-            Staged trades
-          </div>
-          {staged.length === 0 ? (
-            <p className="mt-2 text-xs text-faint">None yet.</p>
-          ) : (
-            <ul className="mt-1">
-              {/* A row per order: a stage that sells first shows its sale above its buy (#78). */}
-              {staged
-                .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
-                .map(({ s, leg, i }) => {
-                  const m = markets.find((x) => x.id === s.marketId)!;
-                  const closed = m.status !== 'open' || !!m.pause;
-                  return (
-                    <li
-                      key={`${s.marketId}:${i}`}
-                      className={cn(
-                        'relative grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px] hover:bg-highlight',
-                        s.marketId === pickedId && 'bg-highlight',
-                      )}
-                    >
-                      {/* Covers the whole row: a click anywhere on it picks the market (#78). */}
-                      <button
-                        type="button"
-                        className="cursor-pointer text-left after:absolute after:inset-0"
-                        onClick={() => onPick(s.marketId)}
+            <div className="mt-4 border-t border-rule-soft pt-3 text-[11px] tracking-wider text-muted uppercase">
+              Staged trades
+            </div>
+            {staged.length === 0 ? (
+              <p className="mt-2 text-xs text-faint">None yet.</p>
+            ) : (
+              <ul className="mt-1">
+                {/* A row per order: a stage that sells first shows its sale above its buy (#78). */}
+                {staged
+                  .flatMap((s) => legsOf(s).map((leg, i) => ({ s, leg, i })))
+                  .map(({ s, leg, i }) => {
+                    const m = markets.find((x) => x.id === s.marketId)!;
+                    const closed = m.status !== 'open' || !!m.pause;
+                    return (
+                      <li
+                        key={`${s.marketId}:${i}`}
+                        className={cn(
+                          'relative grid grid-cols-[4.5rem_2.5rem_1fr_auto] items-center gap-2 px-2 py-1 font-mono text-[13px] hover:bg-highlight',
+                          s.marketId === pickedId && 'bg-highlight',
+                        )}
                       >
-                        {amountText(leg.amountMicro)}
-                      </button>
-                      <span className={leg.side === 'yes' ? 'text-up' : 'text-down'}>
-                        {leg.side === 'yes' ? 'Yes' : 'No'}
-                        {unresolved.has(s.marketId) && (
-                          <Tip content="No answer came for this order: press Bet to find out whether it filled. It can't fill twice.">
-                            <span tabIndex={0} className="relative z-10 ml-1 font-sans text-[11px] text-muted">
-                              ?
-                            </span>
-                          </Tip>
-                        )}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          aria-hidden="true"
-                          className="size-2 rounded-full"
-                          style={{ background: colorOf(m.id) }}
-                        />
-                        {shortDate(m.dueAt)}
-                        {closed && (
-                          <Tip content="Its market has closed. Press Bet to find out whether this order filled before it did.">
-                            <span tabIndex={0} className="relative z-10 font-sans text-[11px] text-muted">
-                              market closed
-                            </span>
-                          </Tip>
-                        )}
-                      </span>
-                      {unresolved.has(s.marketId) ? (
-                        // Disabled, so it gets no pointer events: the hint sits on a span around it.
-                        <Tip content="No answer came for this order yet: press Bet to find out whether it filled">
-                          <span className="relative z-10 inline-flex">
-                            <button
-                              type="button"
-                              disabled={busy || unresolved.has(s.marketId)}
-                              aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                              onClick={() => setStage(s.marketId, null)}
-                              className="relative z-10 cursor-pointer text-faint hover:text-ink"
-                            >
-                              <X aria-hidden="true" className="size-3.5" />
-                            </button>
-                          </span>
-                        </Tip>
-                      ) : (
+                        {/* Covers the whole row: a click anywhere on it picks the market (#78). */}
                         <button
                           type="button"
-                          disabled={busy || unresolved.has(s.marketId)}
-                          aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
-                          onClick={() => setStage(s.marketId, null)}
-                          className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                          className="cursor-pointer text-left after:absolute after:inset-0"
+                          onClick={() => onPick(s.marketId)}
                         >
-                          <X aria-hidden="true" className="size-3.5" />
+                          {amountText(leg.amountMicro)}
                         </button>
-                      )}
-                    </li>
-                  );
-                })}
-            </ul>
-          )}
+                        <span className={leg.side === 'yes' ? 'text-up' : 'text-down'}>
+                          {leg.side === 'yes' ? 'Yes' : 'No'}
+                          {unresolved.has(s.marketId) && (
+                            <Tip content="No answer came for this order: press Bet to find out whether it filled. It can't fill twice.">
+                              <span tabIndex={0} className="relative z-10 ml-1 font-sans text-[11px] text-muted">
+                                ?
+                              </span>
+                            </Tip>
+                          )}
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            aria-hidden="true"
+                            className="size-2 rounded-full"
+                            style={{ background: colorOf(m.id) }}
+                          />
+                          {shortDate(m.dueAt)}
+                          {closed && (
+                            <Tip content="Its market has closed. Press Bet to find out whether this order filled before it did.">
+                              <span tabIndex={0} className="relative z-10 font-sans text-[11px] text-muted">
+                                market closed
+                              </span>
+                            </Tip>
+                          )}
+                        </span>
+                        {unresolved.has(s.marketId) ? (
+                          // Disabled, so it gets no pointer events: the hint sits on a span around it.
+                          <Tip content="No answer came for this order yet: press Bet to find out whether it filled">
+                            <span className="relative z-10 inline-flex">
+                              <button
+                                type="button"
+                                disabled={busy || unresolved.has(s.marketId)}
+                                aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                                onClick={() => setStage(s.marketId, null)}
+                                className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                              >
+                                <X aria-hidden="true" className="size-3.5" />
+                              </button>
+                            </span>
+                          </Tip>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy || unresolved.has(s.marketId)}
+                            aria-label={`Remove the trade on ${shortDate(m.dueAt)}`}
+                            onClick={() => setStage(s.marketId, null)}
+                            className="relative z-10 cursor-pointer text-faint hover:text-ink"
+                          >
+                            <X aria-hidden="true" className="size-3.5" />
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+              </ul>
+            )}
 
-          <div className="mt-auto pt-4">
-            <p className="flex items-center gap-1.5 border border-[#e8d9b0] bg-[#fdf6e3] px-2.5 py-1.5 text-xs text-[#7a5b12]">
-              <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
-              User content — read the full source first.
-            </p>
-            <div className="mt-3 flex items-center gap-4">
-              {selected && <MarketContract market={selected} />}
-              <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
-                {salesMicro > 0
-                  ? `buys ${money(BigInt(Math.round(buysMicro)), 0)} · sales ${money(BigInt(Math.round(salesMicro)), 0)}`
-                  : `total ${money(BigInt(Math.round(buysMicro)), 0)}`}
-              </span>
-              {signedIn ? (
-                <Button
-                  type="button"
-                  size="md"
-                  className="px-6"
-                  disabled={busy || staged.length === 0}
-                  aria-describedby={blocked ? 'bet-blocked' : undefined}
-                  onClick={place}
-                >
-                  {busy ? 'Placing…' : 'Bet'}
-                </Button>
-              ) : (
-                <Button asChild size="md" className="px-4">
-                  <SignInLink params={carry}>Sign in</SignInLink>
-                </Button>
+            <div className="mt-auto pt-4">
+              <p className="flex items-center gap-1.5 border border-[#e8d9b0] bg-[#fdf6e3] px-2.5 py-1.5 text-xs text-[#7a5b12]">
+                <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+                User content — read the full source first.
+              </p>
+              <div className="mt-3 flex items-center gap-4">
+                {selected && <MarketContract market={selected} />}
+                <span className="ml-auto font-mono text-[13px] whitespace-nowrap">
+                  {salesMicro > 0
+                    ? `buys ${money(BigInt(Math.round(buysMicro)), 0)} · sales ${money(BigInt(Math.round(salesMicro)), 0)}`
+                    : `total ${money(BigInt(Math.round(buysMicro)), 0)}`}
+                </span>
+                {signedIn ? (
+                  <Button
+                    type="button"
+                    size="md"
+                    className="px-6"
+                    disabled={busy || staged.length === 0}
+                    aria-describedby={blocked ? 'bet-blocked' : undefined}
+                    onClick={place}
+                  >
+                    {busy ? 'Placing…' : 'Bet'}
+                  </Button>
+                ) : (
+                  <Button asChild size="md" className="px-4">
+                    <SignInLink params={carry}>Sign in</SignInLink>
+                  </Button>
+                )}
+              </div>
+              {blocked && (
+                <p id="bet-blocked" className="mt-1.5 text-right text-xs text-muted">
+                  {blocked}
+                </p>
+              )}
+              {staged.length > 1 && (
+                <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged.flatMap(legsOf))}</p>
+              )}
+              {notes.map((n, i) => (
+                <Note key={i} ok={n.ok}>
+                  {n.text}
+                </Note>
+              ))}
+              {!signedIn && (
+                <p className="mt-2 text-right text-xs text-muted">
+                  New here?{' '}
+                  <SignInLink page="/sign-up" params={carry} className="underline">
+                    Sign up
+                  </SignInLink>{' '}
+                  for play money.
+                </p>
               )}
             </div>
-            {blocked && (
-              <p id="bet-blocked" className="mt-1.5 text-right text-xs text-muted">
-                {blocked}
-              </p>
-            )}
-            {staged.length > 1 && (
-              <p className="mt-1.5 text-right text-[11px] text-faint">{boundNote(staged.flatMap(legsOf))}</p>
-            )}
-            {notes.map((n, i) => (
-              <Note key={i} ok={n.ok}>
-                {n.text}
-              </Note>
-            ))}
-            {!signedIn && (
-              <p className="mt-2 text-right text-xs text-muted">
-                New here?{' '}
-                <SignInLink page="/sign-up" params={carry} className="underline">
-                  Sign up
-                </SignInLink>{' '}
-                for play money.
-              </p>
-            )}
           </div>
-        </div>
+        )}
       </div>
     </section>
   );
@@ -619,7 +677,7 @@ function BeliefPlot({
 
   // Month ticks, none so close to "today" that the labels would collide.
   const ticks = monthTicks(a, tEnd).filter((t) => x(t) - pad.l > 44);
-  const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(yesOf(m))}`).join('');
+  const marketLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(starts[i])}`).join('');
   const beliefLine = markets.map((m, i) => `${i ? 'L' : 'M'}${x(dues[i])},${y(beliefs[i])}`).join('');
 
   return (
@@ -750,7 +808,7 @@ function BeliefPlot({
           <path d={beliefLine} fill="none" strokeWidth={2} className="stroke-accent" />
           {markets.map((m, i) => (
             <g key={m.id}>
-              <circle cx={x(dues[i])} cy={y(yesOf(m))} r={2.5} className="fill-faint" />
+              <circle cx={x(dues[i])} cy={y(starts[i])} r={2.5} className="fill-faint" />
               <circle
                 cx={x(dues[i])}
                 cy={y(beliefs[i])}

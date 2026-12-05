@@ -1,5 +1,8 @@
+import type { DepthInput } from '@/lib/book-depth';
+import { BOOK_UI } from '@/lib/book-ui';
 import { LMSR_UI } from '@/lib/lmsr-ui';
 import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
+import { depthWeight, type ReferenceJson } from '@/lib/reference-price';
 
 /**
  * What a page shows for a market, by the type of its market maker (issue #408). Pure and client-safe: the market page,
@@ -51,7 +54,14 @@ export interface MakerUi {
    * and sends a share count (the order is bounded by the quote the server gives for exactly that count). `0` when this
    * page cannot estimate it: the box then offers no trade.
    */
-  sharesForStake(board: readonly { sharesMicro: string }[], index: number, stakeMicro: bigint, b: number): bigint;
+  sharesForStake(
+    board: readonly { sharesMicro: string }[],
+    index: number,
+    stakeMicro: bigint,
+    b: number,
+    /** The resting orders on the book, by level (`GET /markets/{id}/book`), for a maker whose orders meet them first. */
+    resting?: DepthInput,
+  ): bigint;
   /**
    * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
    * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
@@ -83,21 +93,36 @@ const UNKNOWN_UI: MakerUi = {
   depthModel: NO_DEPTH,
 };
 
-const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
+const TYPES = new Map<string, MakerUi>([
+  ['lmsr', LMSR_UI],
+  ['book', BOOK_UI],
+]);
 
 /** The descriptor of a maker type. A type nobody described shows no block of its own. */
 export function makerUi(type: string): MakerUi {
   return TYPES.get(type) ?? { ...UNKNOWN_UI, label: type };
 }
 
-/** The price curve of a market, by its maker type and size: what its trades are staged with. */
-export function curveOf(market: { maker: string; b: number }): PriceCurve {
+/**
+ * The price curve of a market, by its maker type and size: what its trades are staged with. A book re-anchored into
+ * more than one layer (#219, spec 7.1) shows the newest layer's price, which says nothing of the position the page
+ * would price from: nothing is staged on it (`UNPRICED`), rather than a cost the server would not charge.
+ */
+export function curveOf(market: { maker: string; b: number; makerState?: { state: string } }): PriceCurve {
+  if (market.makerState?.state === 'layered') return UNPRICED;
   return makerUi(market.maker).curve(market.b);
 }
 
-/** What a market's price counts for in its problem's forecast, by its maker type and size. */
-export function weightOf(market: { maker: string; b: number }): number {
-  return makerUi(market.maker).weight(market.b);
+/**
+ * What a market's price counts for in its problem's forecast (issue #219): by its depth when it has a snapshot of it, the
+ * maker's and the resting orders' added (`depthWeight`), else by its maker type and size. For a market with no resting
+ * order the depth is the maker's `b` and the two are the same number; a market with some counts for more.
+ */
+export function weightOf(
+  market: { maker: string; b: number },
+  depth?: Pick<ReferenceJson, 'makerDepth' | 'realDepth'> | null,
+): number {
+  return depth ? depthWeight(depth.makerDepth, depth.realDepth) : makerUi(market.maker).weight(market.b);
 }
 
 /** Adds a type: where a new maker's descriptor is registered (and, in a test, a fake one). */

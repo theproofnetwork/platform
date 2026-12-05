@@ -5,6 +5,7 @@
  */
 import { forecast, type Forecast } from './forecast';
 import { weightOf } from './maker-ui';
+import type { ReferenceJson } from './reference-price';
 import { cleanVersions } from './verifier-versions';
 
 export interface CardMarket {
@@ -15,11 +16,13 @@ export interface CardMarket {
   dueAt: string;
   status: 'open' | 'closed' | 'resolved' | 'voided';
   resolvedOutcome: 'yes' | 'no' | null;
-  /** YES now. */
+  /** YES now: the market's reference price when it has one (issue #219), else its market maker's price. */
   yes: number;
   /** The market maker's type and size `b` (issue #386, #408): what its maker makes of them is the weight of its price in the forecast. */
   maker: string;
   b: number;
+  /** The depth behind `yes`, which weighs it in the forecast (issue #219); `null`/absent: by its maker's size alone. */
+  depth?: Pick<ReferenceJson, 'makerDepth' | 'realDepth'> | null;
   /** YES a day ago (`CHANGE_WINDOW_MS`), `null` if it has never traded. */
   yesDayAgo: number | null;
   volumeMicro: string;
@@ -80,11 +83,11 @@ export function challengeForecasts(card: CardJson): { now: Forecast | null; dayA
   const at = (m: CardMarket) => Date.parse(m.dueAt);
   return {
     now: forecast(
-      open.map((m) => ({ at: at(m), price: m.yes, weight: weightOf(m) })),
+      open.map((m) => ({ at: at(m), price: m.yes, weight: weightOf(m, m.depth) })),
       now,
     ),
     dayAgo: forecast(
-      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes, weight: weightOf(m) })),
+      open.map((m) => ({ at: at(m), price: m.yesDayAgo ?? m.yes, weight: weightOf(m, m.depth) })),
       now - CHANGE_WINDOW_MS,
     ),
   };
