@@ -272,8 +272,8 @@ the same for every maker.
 
 The settings an admin changes without a deploy are rows of the `settings` table (`server/settings.ts`: the keys, their
 validation and their defaults; a missing or invalid row is the default), set with `PATCH /api/v1/admin/settings` (admin
-scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`,
-`trade_fee_bps` (0 to 500) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
+scope, logged as `settings.changed`) and read on every request, never cached. Three exist: `default_market_maker`
+(`book` when unset), `trade_fee_bps` (0 to 500, 50 when unset) and `creator_fee_share_bps` (0 to 5000), the last stored on each market when it opens. The
 dashboard has a page for them.
 
 The fee is on the cash leg of a trade (`lib/fee.ts`, `MONEY.md` "The fee"), never in a maker's price or state, so a maker
@@ -287,7 +287,8 @@ The book is the second maker (`server/makers/book.ts`, type `book`): the LMSR cu
 holds the LMSR's cash at every level boundary and at least it in between (`specs/market-maker.md`, PR #398). It was
 called the ladder in #219, its levels rungs and its level boundaries knots.
 It is chosen by the admin setting `default_market_maker` and by nothing else: the create page and `POST /markets` have no
-choice of maker, and with the setting unset every new market is an LMSR one, so no market that exists changes.
+choice of maker. With the setting unset every new market is a book (owner, Dec 5); a market that exists keeps its maker,
+and an open LMSR market moves to the book only by an admin's move.
 
 - **Frozen as integers.** The levels are computed once, when the market opens, and stored in `markets.maker_params` as
   text (JSON with decimal strings, `lib/book-params.ts`; null for the LMSR), 490 levels on each side and the cap of

@@ -51,10 +51,13 @@ export class World {
     const started = performance.now();
     await resetDatabase();
     const w = new World(config);
-    await db.insert(settings).values([
-      { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
-      { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
-    ]);
+    await db
+      .insert(settings)
+      .values([
+        { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
+        { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
+      ])
+      .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
     w.model.feeBps = config.feeBps;
     w.model.nextShareBps = config.shareBps;
     for (const [i, units] of GRANT_UNITS.entries()) {

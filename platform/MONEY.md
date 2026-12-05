@@ -77,7 +77,7 @@ Resolve and void lock positions before accounts, which is safe under the market'
 
 ## The fee (#408)
 
-An admin sets the fee, `trade_fee_bps`, from 0 (the default) to 500 basis points (5%), in `PATCH /api/v1/admin/settings`
+An admin sets the fee, `trade_fee_bps`, from 0 to 500 basis points (5%), 50 (0.5%) when unset,, in `PATCH /api/v1/admin/settings`
 (`server/settings.ts`). The fee of a trade is on its cash leg, never in the market maker's price or state:
 
     fee = ceil( f * min(a, 1 - a) * shares ),   f = bps / 10000,   a = cost / shares
