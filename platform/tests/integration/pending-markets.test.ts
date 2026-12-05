@@ -110,31 +110,38 @@ describe('pending markets (issue #72)', () => {
     expect(devOutbox().find((m) => m.to === 'alice@example.org')?.subject).toMatch(/could not be opened/);
   });
 
-  it('uses a gift only when a pending market opens and never charges gift-only requests', async () => {
+  it('uses a gift for a pending market’s standard collateral and only charges the excess', async () => {
     const { challenge, alice, pair } = await setup();
     const collateral = marketCollateralMicro();
+    const extra = 50_000_000n;
     const treasuryId = await givenGiftTreasury(2n);
     const before = await balanceOf(alice.account.id);
     const request = (days: number) =>
       api('POST', '/markets', {
         token: alice.token,
-        body: { challenge: challenge.slug, dueAt: inDays(days), requireGift: true },
+        body: {
+          challenge: challenge.slug,
+          dueAt: inDays(days),
+          collateralMicro: String(collateral + extra),
+          requireGift: true,
+        },
       });
 
     const first = await request(30);
     const second = await request(60);
-    expect(first).toMatchObject({ status: 202, body: { collateralMicro: '0' } });
+    expect(first).toMatchObject({ status: 202, body: { collateralMicro: String(extra) } });
     expect(second.status).toBe(202);
     expect((await api('GET', '/me', { token: alice.token })).body).toMatchObject({
       freeMarketCreations: 1,
       marketGiftAvailable: true,
     });
     expect(await balanceOf(treasuryId)).toBe(2n * collateral);
+    expect(await balanceOf(alice.account.id)).toBe(before);
 
     await decideCheck(db, pair, { verdict: 'passed', reason: 'ok' });
     expect((await api('GET', `/pending-markets/${first.body.id}`)).body).toMatchObject({
       status: 'opened',
-      collateralMicro: '0',
+      collateralMicro: String(extra),
     });
     expect((await api('GET', `/pending-markets/${second.body.id}`)).body).toMatchObject({
       status: 'failed',
@@ -145,9 +152,43 @@ describe('pending markets (issue #72)', () => {
       marketGiftAvailable: false,
     });
     const [gift] = await db.select().from(markets);
-    expect((await api('GET', `/markets/${gift.id}`)).body).toMatchObject({ gifted: true });
+    expect((await api('GET', `/markets/${gift.id}`)).body).toMatchObject({
+      gifted: true,
+      sponsoredCollateralMicro: String(collateral),
+    });
     expect(await balanceOf(treasuryId)).toBe(collateral);
-    expect(await balanceOf(alice.account.id)).toBe(before);
+    expect(await balanceOf(alice.account.id)).toBe(before - extra);
+  });
+
+  it('keeps the gift when a pending market fails because the creator can no longer pay the excess', async () => {
+    const { challenge, alice, pair } = await setup();
+    const collateral = marketCollateralMicro();
+    const treasuryId = await givenGiftTreasury(1n);
+    const extra = 50_000_000n;
+    const pending = await api('POST', '/markets', {
+      token: alice.token,
+      body: {
+        challenge: challenge.slug,
+        dueAt: inDays(30),
+        collateralMicro: String(collateral + extra),
+        requireGift: true,
+      },
+    });
+    expect(pending.status).toBe(202);
+    await db
+      .update(accounts)
+      .set({ balanceMicro: extra - 1n })
+      .where(eq(accounts.id, alice.account.id));
+    await decideCheck(db, pair, { verdict: 'passed', reason: 'ok' });
+
+    expect((await api('GET', `/pending-markets/${pending.body.id}`)).body).toMatchObject({
+      status: 'failed',
+      reason: 'insufficient_balance',
+    });
+    expect((await api('GET', '/me', { token: alice.token })).body.freeMarketCreations).toBe(1);
+    expect(await balanceOf(alice.account.id)).toBe(extra - 1n);
+    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await db.select().from(markets)).toEqual([]);
   });
 
   it('I72-AC3: a check that ends without a verdict fails it too, with the reason', async () => {

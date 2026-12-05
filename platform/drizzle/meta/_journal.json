@@ -400,6 +400,13 @@
       "when": 1796422977564,
       "tag": "0056_book_fade",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1796489111737,
+      "tag": "0057_market_gift_contributions",
+      "breakpoints": true
     }
   ]
 }

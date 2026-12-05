@@ -537,11 +537,14 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - **Market gifts (#381).** Every trader gets one free creation, including traders who already opened a paid market.
     New accounts start with one credit. The backfill gives a credit to existing traders who have no unused credits and
     have never redeemed a gift. Operators can add more by increasing `accounts.free_market_creations`.
-    When funded, `house:treasury` posts the standard collateral
-    and gets the unused balance back at resolution or its collateral back on a void. Opening a gift market decrements
-    the account's credits in the same transaction as the ledger transfer. Pending checks spend a credit only when they
-    open. The browser requests gift-only opening when it shows the discount, so a credit used elsewhere during a check
-    cannot turn into a charge. An operator must fund the treasury from existing tokens to make gifts available.
+    A funded treasury posts the standard collateral at every depth (#429), and the creator pays the excess.
+    The market stores the treasury's contribution so later changes to the standard collateral cannot affect its payouts.
+    Older sponsored markets were funded in full and need no backfill. On resolution, the funders split the remainder
+    and their fee payout in proportion to their original contributions, with rounding dust going to the treasury.
+    A void returns each funder's own collateral. Opening moves both contributions and consumes the gift in one
+    transaction. A pending check spends the gift only when the market opens. The browser requires the gift when it
+    shows the discount, so a credit used elsewhere during a check cannot raise the creator's charge. An operator must
+    fund the treasury from existing tokens to make gifts available.
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one

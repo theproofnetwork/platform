@@ -53,6 +53,7 @@ const market: MarketJson = {
   b: 144269504,
   collateralMicro: '100000000',
   gifted: false,
+  sponsoredCollateralMicro: '0',
   creatorFeeShareBps: 0,
   outcomes: [],
   volumeMicro: '0',

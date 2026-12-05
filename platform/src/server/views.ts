@@ -81,7 +81,7 @@ import { cleanVersions } from '@/lib/verifier-versions';
 import { recentParticipantsJoin } from './participants';
 import { TRENDING_DAY_HOURS, trendingHours, trendingJoin } from './trending';
 import { pageUrl } from './site';
-import { marketCollateralMicro, maxMarketCollateralMicro } from './engine';
+import { marketCollateralMicro, marketSponsoredCollateral, maxMarketCollateralMicro } from './engine';
 import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
 import { presentDeprecation } from './verifier-deprecation';
@@ -383,6 +383,7 @@ function presentMarket(
     b: m.b,
     collateralMicro: m.collateralMicro,
     gifted: m.collateralSponsorId !== null,
+    sponsoredCollateralMicro: marketSponsoredCollateral(m),
     creatorFeeShareBps: m.creatorFeeShareBps,
     ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
     ...(m.maker === 'book' && m.makerParams && m.makerParams.length <= 4_000 ? { makerParams: m.makerParams } : {}),
@@ -1871,7 +1872,8 @@ export async function accountSettlements(
     having sum(o.shares_micro) > (select coalesce(sum(r.redeemed_micro), 0) from ${orders} r
       where r.account_id = ${accountId} and r.market_id = o.market_id)
     union
-    select m.id from ${markets} m where m.created_by = ${accountId} and m.collateral_sponsor_id is null
+    select m.id from ${markets} m where m.created_by = ${accountId}
+      and (m.collateral_sponsor_id is null or m.sponsored_collateral_micro < m.collateral_micro)
     union
     select m.id from ${markets} m where m.collateral_sponsor_id = ${accountId})`;
   const rows = await database
@@ -1937,7 +1939,13 @@ export async function accountSettlements(
       });
       const paidMicro = BigInt(paid);
       const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
-      const funded = (market.collateralSponsorId ?? market.createdBy) === accountId;
+      const sponsored = marketSponsoredCollateral(market);
+      const funded =
+        market.collateralSponsorId === accountId
+          ? sponsored
+          : market.createdBy === accountId
+            ? market.collateralMicro - sponsored
+            : 0n;
       return {
         marketId: market.id,
         marketSlug: market.slug,
@@ -1949,7 +1957,7 @@ export async function accountSettlements(
         resolvedOutcome: board.find((o) => o.id === market.resolvedOutcomeId)!.label,
         resolvedAt: createdAt,
         positions: held,
-        collateral: funded ? { collateralMicro: market.collateralMicro, returnedMicro: paidMicro - payouts } : null,
+        collateral: funded > 0n ? { collateralMicro: funded, returnedMicro: paidMicro - payouts } : null,
         paidMicro,
       };
     },

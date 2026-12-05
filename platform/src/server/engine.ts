@@ -69,7 +69,7 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  *
  *   - at creation the creator pays the collateral `C(0) = b·ln 2` into the
  *     maker (specs/platform.md), the default or what they chose (issue #386),
- *     or the treasury pays the default for a creator's free creation (#381);
+ *     with the treasury covering the default when the creator uses a gift (#381, #429);
  *   - every trade moves its cost between the trader and the maker;
  *   - a trade's fee, a setting (`lib/fee.ts`, issue #408), moves from the trader to
  *     the maker too, into the market's fee pot, which the maker's price and state
@@ -79,11 +79,11 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  *     by (1, 1), and `C(q − (1, 1)) = C(q) − 1`, so its balance falls by exactly
  *     what it paid and the price does not move;
  *   - at resolution the maker pays 1 credit per winning share, which is at
- *     most `C(q)`, and what is left goes back to whoever funded the market (its creator, or the treasury for a free
- *     creation), with what the fee pot owes it (`creatorPayout`); the rest of the pot goes to the treasury;
+ *     most `C(q)`, and what is left goes back to the funders in proportion to their contributions, along with
+ *     what the fee pot owes them (`creatorPayout`); the rest of the pot goes to the treasury;
  *   - when an admin voids a market (`voidMarket`), every order is reversed:
  *     the maker refunds what each account put in net, fees included, and the
- *     funder's collateral, takes back realised gains, and the treasury covers
+ *     funders' collateral, takes back realised gains, and the treasury covers
  *     what can't be taken back. No fee survives.
  *
  * `b` is fixed at creation and never changes. Every movement is a balanced
@@ -95,7 +95,7 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  * Market rows before account rows, always. Two transactions that took them the
  * other way round would deadlock. Several account rows are locked together, in
  * id order (`lockAccounts`), before any of them is credited: a trade's trader
- * and maker, a settlement's winners, maker and funder, a transfer's two sides.
+ * and maker, a settlement's winners, maker and funders, a transfer's two sides.
  * (A new market's maker is a row only its own transaction can see.)
  * A pause or resume also takes the lock of the
  * market's (challenge, verifier) pair (`lockPair`) after the market's, which is
@@ -135,35 +135,24 @@ async function fundedGiftTreasury(database: Executor, collateralMicro: bigint) {
   return treasury;
 }
 
-/**
- * A free creation covers the usual collateral only (#381, #386): a creator who chooses more pays all of it and keeps
- * the creation.
- */
-function giftCovers(collateralMicro: bigint): boolean {
-  return collateralMicro === marketCollateralMicro();
+/** Whether the treasury can cover the standard collateral for this account. Opening checks again under the locks. */
+export async function marketGiftAvailable(account: schema.Account, database: Executor = getDb()): Promise<boolean> {
+  const giftMicro = marketCollateralMicro();
+  return giftMicro > 0n && giftEligible(account) && (await fundedGiftTreasury(database, giftMicro)) !== undefined;
 }
 
-/**
- * Whether the account can currently open a gift market, for the usual collateral or the `collateralMicro` asked
- * (a larger one is never a gift). Opening checks again under the locks.
- */
-export async function marketGiftAvailable(
-  account: schema.Account,
-  database: Executor = getDb(),
-  collateralMicro: bigint = marketCollateralMicro(),
-): Promise<boolean> {
-  return (
-    giftCovers(collateralMicro) &&
-    giftEligible(account) &&
-    (await fundedGiftTreasury(database, collateralMicro)) !== undefined
-  );
+/** Older sponsored markets were funded in full. */
+export function marketSponsoredCollateral(
+  market: Pick<schema.Market, 'collateralMicro' | 'collateralSponsorId' | 'sponsoredCollateralMicro'>,
+): bigint {
+  return market.collateralSponsorId ? (market.sponsoredCollateralMicro ?? market.collateralMicro) : 0n;
 }
 
 export function requireMarketGift(available: boolean): void {
   if (!available)
     throw new EngineError(
       'market_gift_unavailable',
-      'a free market is no longer available and no collateral was charged',
+      'the market gift is no longer available and no collateral was charged',
     );
 }
 
@@ -205,8 +194,8 @@ export interface CreateMarketInput {
   /** Defaults to the challenge's slug and the due date. */
   slug?: string;
   /**
-   * What the creator puts in, which fixes `b = collateral / ln 2` (issue #386). By default, and at least,
-   * `marketCollateralMicro()`; at most `MAX_MARKET_COLLATERAL_MICRO`, and never more than the creator holds.
+   * Total collateral, which fixes `b = collateral / ln 2` (issue #386). By default, and at least,
+   * `marketCollateralMicro()`. The creator pays the portion an available gift does not cover.
    */
   collateralMicro?: bigint;
   /**
@@ -218,8 +207,8 @@ export interface CreateMarketInput {
 }
 
 /**
- * Open a market on (challenge, verifier, due date), funded by its creator's collateral (or by the treasury, for a
- * free creation, #381). The market maker of the type the settings give (issue #408) sizes it
+ * Open a market on (challenge, verifier, due date), funded by its creator and any gift from the treasury.
+ * The market maker of the type the settings give (issue #408) sizes it
  * from the collateral, and what it needs never changes (for the LMSR, `b`).
  */
 export async function createMarket(input: CreateMarketInput, database: Db = getDb()) {
@@ -228,7 +217,7 @@ export async function createMarket(input: CreateMarketInput, database: Db = getD
     throw new EngineError('invalid_due_date', 'the due date must be in the future');
   }
 
-  // The collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2), and the creator pays exactly the collateral.
+  // The total collateral fixes the maker's size (for the LMSR C(0, b) = b·ln 2).
   const collateralMicro = chosenCollateralMicro(input.collateralMicro);
   const makerType = input.maker ?? (await getDefaultMarketMaker(database));
   // What the maker freezes besides `b` (the book's levels, as integers, #219) is stored with the market.
@@ -316,20 +305,19 @@ async function insertMarket(
   },
 ) {
   return database.transaction(async (tx) => {
-    const treasury = giftCovers(input.collateralMicro)
-      ? await fundedGiftTreasury(tx, input.collateralMicro)
-      : undefined;
+    const giftMicro = marketCollateralMicro();
+    const treasury = giftMicro > 0n ? await fundedGiftTreasury(tx, giftMicro) : undefined;
     const locked = await lockAccounts(tx, treasury ? [input.creatorId, treasury.id] : [input.creatorId]);
     const creator = requireTradingAccount(
       locked.find((account) => account.id === input.creatorId),
       input.creatorId,
     );
     const sponsor = giftEligible(creator)
-      ? locked.find((account) => account.id === treasury?.id && account.balanceMicro >= input.collateralMicro)
+      ? locked.find((account) => account.id === treasury?.id && account.balanceMicro >= giftMicro)
       : undefined;
     if (input.requireGift) requireMarketGift(sponsor !== undefined);
-    const funder = sponsor ?? creator;
-    requireBalance(funder, input.collateralMicro);
+    const creatorCollateralMicro = input.collateralMicro - (sponsor ? giftMicro : 0n);
+    requireBalance(creator, creatorCollateralMicro);
 
     const [maker] = await tx
       .insert(accounts)
@@ -350,6 +338,7 @@ async function insertMarket(
         makerParams: input.makerParams,
         collateralMicro: input.collateralMicro,
         collateralSponsorId: sponsor?.id,
+        sponsoredCollateralMicro: sponsor ? giftMicro : null,
         makerAccountId: maker.id,
         maker: marketMaker.type,
         creatorFeeShareBps: input.creatorFeeShareBps,
@@ -368,8 +357,11 @@ async function insertMarket(
         .update(accounts)
         .set({ freeMarketCreations: creator.freeMarketCreations - 1 })
         .where(eq(accounts.id, creator.id));
+      await credit(tx, sponsor.id, -giftMicro, 'collateral', { marketId: market.id });
     }
-    await credit(tx, funder.id, -input.collateralMicro, 'collateral', { marketId: market.id });
+    if (creatorCollateralMicro > 0n) {
+      await credit(tx, creator.id, -creatorCollateralMicro, 'collateral', { marketId: market.id });
+    }
     await credit(tx, maker.id, input.collateralMicro, 'collateral', { marketId: market.id });
 
     return {
@@ -767,7 +759,7 @@ export async function resolveIf(
   decide: (tx: Executor, market: schema.Market) => Promise<Resolution | null>,
   database: Db = getDb(),
 ): Promise<boolean> {
-  // What the creator doesn't get of the fee pot goes to the treasury (issue #408). Only a market with fees in it needs
+  // What the funders don't get of the fee pot goes to the treasury (issue #408). Only a market with fees in it needs
   // the treasury, so it is made, if it isn't there, before the lock, as `voidMarket` does, to be locked in id order
   // with the other accounts. A fee that comes in between this look and the lock is the rare case, handled below.
   const [peek] = await database.select({ pot: markets.feePotMicro }).from(markets).where(eq(markets.id, marketId));
@@ -795,12 +787,13 @@ export async function resolveIf(
     // Every account this pays or debits, locked up front in id order: paid one by one, the creator came last
     // whatever its id, and a transfer between two of them deadlocked against it (review of #97).
     const winners = held.filter((p) => p.outcomeId === winner.id && p.sharesMicro > 0n).map((p) => p.accountId);
-    const funderId = market.collateralSponsorId ?? market.createdBy;
+    const sponsorId = market.collateralSponsorId;
     await lockAccounts(tx, [
       ...winners,
       ...(await ownersOfOpen(tx, marketId)),
       market.makerAccountId,
-      funderId,
+      market.createdBy,
+      ...(sponsorId ? [sponsorId] : []),
       ...(market.feePotMicro > 0n && treasury ? [treasury.id] : []),
     ]);
     // Every open limit order ends first (issue #219): the cash held for the buys goes back to its owners, so that the
@@ -816,9 +809,8 @@ export async function resolveIf(
     // Who held it, for the mail after the commit (issue #94): from here on its positions are zero.
     const holders = held.filter((p) => p.sharesMicro > 0n).map((p) => p.accountId);
 
-    // What the market maker has left goes back to the funder (specs/platform.md), and out of the fee pot (issue #408)
-    // what repays the creator's loss and its share of the rest; the rest of the pot goes to the treasury. The pot is in
-    // the maker's balance but not in what the maker had to hold for the market, which the winners were paid from.
+    // Split the remainder and the funders' part of the fee pot by their original contributions. The treasury
+    // receives any rounding dust and the rest of the fee pot.
     const [maker] = await tx.select().from(accounts).where(eq(accounts.id, market.makerAccountId));
     const potMicro = market.feePotMicro;
     const remainderMicro = maker.balanceMicro - potMicro;
@@ -826,14 +818,22 @@ export async function resolveIf(
       throw new EngineError('invalid_market', `market ${marketId}: its maker holds less than its fee pot`);
     }
     const payout = creatorPayout(market.collateralMicro, remainderMicro, potMicro, market.creatorFeeShareBps);
-    if (remainderMicro > 0n) {
-      await credit(tx, market.makerAccountId, -remainderMicro, 'settlement', { marketId });
-      await credit(tx, funderId, remainderMicro, 'settlement', { marketId });
-    }
-    const fromPotMicro = payout.repaidMicro + payout.shareMicro;
-    if (fromPotMicro > 0n) {
-      await credit(tx, market.makerAccountId, -fromPotMicro, 'fee', { marketId });
-      await credit(tx, funderId, fromPotMicro, 'fee', { marketId });
+    const creatorCollateralMicro = market.collateralMicro - marketSponsoredCollateral(market);
+    const funderPayouts = [
+      { amount: remainderMicro, reason: 'settlement' },
+      { amount: payout.repaidMicro + payout.shareMicro, reason: 'fee' },
+    ] as const;
+    for (const { amount, reason } of funderPayouts) {
+      if (amount === 0n) continue;
+      const creatorPart =
+        sponsorId && creatorCollateralMicro > 0n
+          ? (amount * creatorCollateralMicro) / market.collateralMicro
+          : sponsorId
+            ? 0n
+            : amount;
+      await credit(tx, market.makerAccountId, -amount, reason, { marketId });
+      if (creatorPart > 0n) await credit(tx, market.createdBy, creatorPart, reason, { marketId });
+      if (sponsorId && amount > creatorPart) await credit(tx, sponsorId, amount - creatorPart, reason, { marketId });
     }
     if (payout.treasuryMicro > 0n) {
       await credit(tx, market.makerAccountId, -payout.treasuryMicro, 'fee', { marketId });
@@ -1015,7 +1015,7 @@ export async function treasuryAccount(database: Executor = getDb()): Promise<sch
  * market (M1ngXU's review of #132): each account's stake is what it paid in
  * net, the cost of its buys minus the proceeds of its sells and minus what its
  * redeems paid it (issue #218), plus the fees it paid (issue #408), and for the
- * funder also the collateral.
+ * funders also their respective collateral.
  *
  *  - a positive stake is paid back in full (`refunds`; the creator's is in
  *    `creatorMicro`);
@@ -1048,8 +1048,15 @@ async function planVoid(ex: Executor, market: schema.Market, lock: boolean): Pro
     .groupBy(orders.accountId)
     .orderBy(asc(orders.accountId));
   const stakes = new Map(nets.map((n) => [n.accountId, BigInt(n.netMicro)]));
-  const funderId = market.collateralSponsorId ?? market.createdBy;
-  stakes.set(funderId, (stakes.get(funderId) ?? 0n) + market.collateralMicro);
+  const sponsoredMicro = marketSponsoredCollateral(market);
+  const creatorCollateralMicro = market.collateralMicro - sponsoredMicro;
+  if (creatorCollateralMicro > 0n) {
+    stakes.set(market.createdBy, (stakes.get(market.createdBy) ?? 0n) + creatorCollateralMicro);
+  }
+  if (market.collateralSponsorId) {
+    const sponsorId = market.collateralSponsorId;
+    stakes.set(sponsorId, (stakes.get(sponsorId) ?? 0n) + sponsoredMicro);
+  }
 
   // The cash held for open limit orders goes back to their owners before anything else (issue #219): counted with the
   // owner's balance (for what a void takes back) and not with the maker's, and the owners are locked with the rest.

@@ -75,6 +75,7 @@ export interface MarketJson {
   b: number;
   collateralMicro: string;
   gifted: boolean;
+  sponsoredCollateralMicro: string;
   /** The share of the fees left after the creator's loss is repaid that the creator gets, in basis points (#408). */
   creatorFeeShareBps: number;
   outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
