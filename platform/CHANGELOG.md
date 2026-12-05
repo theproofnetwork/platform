@@ -8,7 +8,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 
 ## 2026-12-05 Limit orders and the order book
 
-> **From the team:** (placeholder, the owner writes this line)
+> **From the team:** Added an order book and LMSR market hybrid for high-liquidity markets.
 
 - A market can be an order book. You place a limit order at the price you want, and it waits until someone trades with it. You can also buy or sell at once at the best price.
 - The problem page shows the order book: bids, asks, the spread and your own orders. "Full book" lists every price level.
@@ -16,6 +16,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 - The market maker pulls its quotes as the book fills with real orders, and re-quotes when the depth drops.
 - The timeline estimate can be placed as limit orders, one for each date you pick.
 - The price of a book market is the mid of the best bid and ask.
+- Trades pay a fee of 0.5% of the smaller of price and 1 − price.
 
 ## 2026-12-04 Votes, institutions, profiles and more
 

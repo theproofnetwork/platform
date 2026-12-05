@@ -87,7 +87,8 @@ export class World {
         { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
         { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
         ...(config.fade ? [{ key: FADE_RULE_KEY, value: FADE_NO_HOLD }] : []),
-      ]);
+      ])
+      .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
     w.model.feeBps = config.feeBps;
     w.model.nextShareBps = config.shareBps;
     for (const [i, units] of GRANT_UNITS.entries()) {

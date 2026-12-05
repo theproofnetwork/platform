@@ -1147,7 +1147,7 @@ export const LimitOrder = z
     status: z.enum(['open', 'filled', 'cancelled']),
     closedFor: z.enum(['user', 'resolved', 'voided']).nullable().meta({
       description:
-        'Once `cancelled`: `user` (you cancelled it, or it was `IOC` and what did not cross was cancelled), `resolved` or `voided` (the market ended; the escrow came back). `null` otherwise.',
+        'Once `cancelled`: `user` (you cancelled it, or it was `IOC` and what did not cross was cancelled), `resolved` or `voided` (the market ended; the funds on hold came back). `null` otherwise.',
     }),
     createdAt: Timestamp,
     closedAt: TimestampOrNull,
@@ -2475,8 +2475,8 @@ export const AdminSettingsRequest = z
   .object({
     defaultMarketMaker: z.string().min(1).max(64).optional().meta({
       description:
-        'The market maker a market opened from now on gets: one of `allowed.defaultMarketMaker`. Markets already open keep theirs.',
-      example: 'lmsr',
+        'The market maker a market opened from now on gets: one of `allowed.defaultMarketMaker`. Markets already open keep theirs. `book` until it is set.',
+      example: 'book',
     }),
     tradeFeeBps: z
       .number()
@@ -2485,8 +2485,8 @@ export const AdminSettingsRequest = z
       .max(TRADE_FEE_BPS.max)
       .optional()
       .meta({
-        description: `The fee on the cash of every trade, in basis points: 100 = 1%. A whole number from ${TRADE_FEE_BPS.min} to ${TRADE_FEE_BPS.max}; 0 is no fee. Applies to the next order.`,
-        example: 100,
+        description: `The fee on the cash of every trade, in basis points: 100 = 1%. A whole number from ${TRADE_FEE_BPS.min} to ${TRADE_FEE_BPS.max}; 0 is no fee, ${TRADE_FEE_BPS.default} until it is set. Applies to the next order.`,
+        example: 50,
       }),
     creatorFeeShareBps: z
       .number()
