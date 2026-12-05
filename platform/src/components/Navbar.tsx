@@ -43,7 +43,7 @@ export function Navbar() {
 async function ViewerNavbar() {
   const viewer = await viewerFromHeaders(await headers());
   const links = navLinks(viewer !== null);
-  const giftAvailable = viewer !== null && (await marketGiftAvailable(viewer.account));
+  const giftAvailable = viewer !== null && marketGiftAvailable(viewer.account);
   const highlightedHref = giftAvailable ? createPath : undefined;
   return (
     <>

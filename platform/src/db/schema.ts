@@ -67,7 +67,7 @@ export const accounts = pgTable(
     isHouse: boolean('is_house').notNull().default(false),
     /**
      * The platform's own account, `qedmarket` (#78): shown with the official tick wherever its handle is. At most
-     * one account has it (`accounts_one_platform_key`), set only by `setPlatformAccount`, never by the admin scope.
+     * one account has it (`accounts_one_platform_key`). The flag stays with the treasury when its sign-in changes.
      */
     isPlatform: boolean('is_platform').notNull().default(false),
     /**
@@ -75,7 +75,7 @@ export const accounts = pgTable(
      * as the platform account does. Set by operators against the database (`npm run account:admin`), never through
      * the API, so making someone an admin needs no deploy. Only an account with a confirmed address at
      * qedmarket.com can be made one (`setAdmin`), and an admin's account doesn't trade, open markets or appear on the
-     * ranking (#335); the platform account's own trading is the exception.
+     * ranking (#335). The platform account can open markets and post collateral.
      */
     isAdmin: boolean('is_admin').notNull().default(false),
     /**

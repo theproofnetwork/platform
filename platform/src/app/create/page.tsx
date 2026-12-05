@@ -61,7 +61,7 @@ export default async function CreatePage({ searchParams }: Props) {
 async function Create({ found }: { found: Awaited<ReturnType<typeof findProblem>> }) {
   const viewer = await viewerFromHeaders(await headers());
   const account = viewer?.account ?? null;
-  const giftAvailable = account !== null && (await marketGiftAvailable(account));
+  const giftAvailable = account !== null && marketGiftAvailable(account);
 
   // A deprecated verifier takes no new challenges or markets (issue #154): it isn't offered.
   const listed = (await listVerifiers()).items;

@@ -1,6 +1,6 @@
 /** #335: who can be an admin, and whose account stays out of trading. */
 import { describe, expect, it } from 'vitest';
-import { isStaffAddress, tradingBarred } from '@/lib/staff';
+import { isStaffAddress, marketOpeningBarred, tradingBarred } from '@/lib/staff';
 
 describe('isStaffAddress (#335)', () => {
   it('accepts an address at qedmarket.com, whatever its case or padding', () => {
@@ -28,11 +28,14 @@ describe('isStaffAddress (#335)', () => {
   });
 });
 
-describe('tradingBarred (#335)', () => {
-  it('bars an admin, and no one else; the platform’s own account is the exception', () => {
-    expect(tradingBarred({ isAdmin: true, isPlatform: false })).toBe(true);
-    expect(tradingBarred({ isAdmin: false, isPlatform: false })).toBe(false);
-    expect(tradingBarred({ isAdmin: false, isPlatform: true })).toBe(false);
-    expect(tradingBarred({ isAdmin: true, isPlatform: true })).toBe(false);
+describe('official account permissions (#335)', () => {
+  it.each([
+    { isAdmin: false, isPlatform: false, blocksTrading: false, blocksOpening: false },
+    { isAdmin: true, isPlatform: false, blocksTrading: true, blocksOpening: true },
+    { isAdmin: false, isPlatform: true, blocksTrading: true, blocksOpening: false },
+    { isAdmin: true, isPlatform: true, blocksTrading: true, blocksOpening: false },
+  ])('checks trade and market opening for admin=$isAdmin, platform=$isPlatform', (account) => {
+    expect(tradingBarred(account)).toBe(account.blocksTrading);
+    expect(marketOpeningBarred(account)).toBe(account.blocksOpening);
   });
 });

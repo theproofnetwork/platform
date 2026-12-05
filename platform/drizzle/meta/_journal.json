@@ -414,6 +414,20 @@
       "when": 1796489576991,
       "tag": "0058_verifier_presentation",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796492923714,
+      "tag": "0059_rename_lean_verifier",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796493710003,
+      "tag": "0060_market_gift_treasury",
+      "breakpoints": true
     }
   ]
 }

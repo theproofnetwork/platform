@@ -3,7 +3,7 @@
  *
  * Only an address at `qedmarket.com` can belong to an admin (`server/admins.ts` checks it when the flag is set), and
  * an admin's account runs the platform: it doesn't trade or open markets. The platform's own account, `@qedmarket`,
- * is the one exception, because it opens the markets the site seeds.
+ * can open and fund markets. Official accounts cannot place trades.
  */
 
 /** The domain of the addresses that may belong to an admin. */
@@ -16,14 +16,15 @@ export function isStaffAddress(email: string | null | undefined): boolean {
   return at > 0 && address.slice(at + 1) === STAFF_EMAIL_DOMAIN;
 }
 
-/**
- * Whether the account is kept from trading and from opening markets: an admin's, except the platform's own. It can
- * still read, comment and do what its admin scope allows.
- */
-export function tradingBarred(account: { isAdmin: boolean; isPlatform: boolean }): boolean {
+type StaffFlags = { isAdmin: boolean; isPlatform: boolean };
+
+export function tradingBarred(account: StaffFlags): boolean {
+  return account.isAdmin || account.isPlatform;
+}
+
+export function marketOpeningBarred(account: StaffFlags): boolean {
   return account.isAdmin && !account.isPlatform;
 }
 
-/** What the API says to such an account. */
-export const TRADING_BARRED_MESSAGE =
-  'admin accounts run the platform and don’t trade or open markets: use your own account for that';
+export const TRADING_BARRED_MESSAGE = 'official accounts cannot trade: use your own account to place an order';
+export const MARKET_OPENING_BARRED_MESSAGE = 'use your own account to open markets';

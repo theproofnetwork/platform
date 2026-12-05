@@ -11,6 +11,7 @@ import {
   type Market,
   type RestingOrder as RestingRow,
 } from '@/db/schema';
+import { tradingBarred } from '@/lib/staff';
 import { tradeFeeMicro } from '@/lib/fee';
 import {
   MAX_FILLS_PER_ORDER,
@@ -566,6 +567,9 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
     locked.find((a) => a.id === accountId),
     accountId,
   );
+  if (locked.some((row) => owners.includes(row.id) && tradingBarred(row))) {
+    throw new EngineError('slippage_exceeded', 'a resting order is no longer available');
+  }
   const outcomeIds = board.rows.map((r) => r.id);
   const parties = [...new Set([accountId, ...owners])];
   const heldRows = await tx

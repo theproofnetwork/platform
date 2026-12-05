@@ -11,7 +11,8 @@ import { HoverCard, ToggleGroup } from 'radix-ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccountHandle } from '@/components/AccountHandle';
 import { ProblemCard, VerifierLabelScope } from '@/components/cards/Cards';
-import { CommentEntryList } from '@/components/LinkLists';
+import { CommentEntryDetails } from '@/components/LinkLists';
+import type { CommentEntryJson } from '@/components/market-types';
 import { PredictionPlot } from '@/components/cards/PredictionPlot';
 import { VerifierCard } from '@/components/cards/VerifierMark';
 import { Markdown } from '@/components/Markdown';
@@ -55,7 +56,7 @@ import { weightOf } from '@/lib/maker-ui';
 import { shownYes } from '@/lib/reference-price';
 import { clock, day, money, pct } from '@/lib/format';
 import { marketColor } from '@/lib/market-colors';
-import { createPath, problemPath, submitPath } from '@/lib/paths';
+import { commentPath, createPath, problemPath, submitPath } from '@/lib/paths';
 import type { MarketStatement as StatementJson } from '@/lib/statement';
 import { AgentWorkButton } from './AgentWorkButton';
 import { FollowButton } from './FollowButton';
@@ -703,7 +704,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
           initial.links.mentionedIn.length > 0
             ? {
                 count: initial.links.mentionedIn.length,
-                list: <CommentEntryList comments={initial.links.mentionedIn} />,
+                list: <MentionedIn comments={initial.links.mentionedIn} />,
               }
             : undefined
         }
@@ -1238,55 +1239,86 @@ function shortDay(iso: string): string {
 }
 
 /**
- * Related problems (issue #77): those its description links to and those
- * that link to it, a title each in a row that scrolls sideways; hovering a
- * title shows its challenge card.
+ * Description links preview the related problem; discussion links preview
+ * the specific comment that mentions this problem.
  */
 function Related({ cards }: { cards: CardJson[] }) {
   if (cards.length === 0) return null;
   return (
     <>
       {cards.length > 0 && (
-        // The same section as Discussion (#158): its heading above, in the kit's small caps.
         <section aria-labelledby="related" className="mt-12">
           <SectionHeading as="h2" id="related" className="mb-2">
             Related
           </SectionHeading>
-          <ScrollArea scrollClassName="pb-1">
-            <ul className="flex w-max gap-3">
-              <VerifierLabelScope verifiers={cards.map((c) => c.verifier)}>
-                {cards.map((c) => (
-                  <li key={c.problem.id} className="shrink-0">
-                    {/* A link that opens the problem; resting on it (or focusing it) shows its large card (#78). */}
-                    <HoverCard.Root openDelay={80} closeDelay={60}>
-                      <HoverCard.Trigger asChild>
-                        <Link
-                          href={problemPath(c.problem)}
-                          className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong"
-                        >
-                          <TitleText title={c.problem.title} />
-                        </Link>
-                      </HoverCard.Trigger>
-                      <HoverCard.Portal>
-                        <HoverCard.Content
-                          side="top"
-                          align="start"
-                          sideOffset={8}
-                          collisionPadding={16}
-                          className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
-                        >
-                          <ProblemCard card={c} size="large" />
-                        </HoverCard.Content>
-                      </HoverCard.Portal>
-                    </HoverCard.Root>
-                  </li>
-                ))}
-              </VerifierLabelScope>
-            </ul>
-          </ScrollArea>
+          <VerifierLabelScope verifiers={cards.map((c) => c.verifier)}>
+            <PreviewLinks>
+              {cards.map((c) => (
+                <PreviewLink key={c.problem.id} href={problemPath(c.problem)} title={c.problem.title}>
+                  <ProblemCard card={c} size="large" />
+                </PreviewLink>
+              ))}
+            </PreviewLinks>
+          </VerifierLabelScope>
         </section>
       )}
     </>
+  );
+}
+
+/** The comments of other problems that link here, in the "Mentioned in" tab: the boxes of Related (#18). */
+function MentionedIn({ comments }: { comments: CommentEntryJson[] }) {
+  return (
+    <PreviewLinks>
+      {comments.map((comment) => (
+        <PreviewLink key={comment.id} href={commentPath(comment.id)} title={comment.problem.title}>
+          <div className="border border-rule bg-card px-3 py-2">
+            <div className="text-[15px] wrap-break-word">
+              <TitleText title={comment.problem.title} />
+            </div>
+            <p className="mt-1 line-clamp-4 font-sans text-xs wrap-break-word text-muted">
+              <CommentEntryDetails comment={comment} />
+            </p>
+          </div>
+        </PreviewLink>
+      ))}
+    </PreviewLinks>
+  );
+}
+
+function PreviewLinks({ children }: { children: React.ReactNode }) {
+  return (
+    <ScrollArea scrollClassName="pb-1">
+      <ul className="flex w-max gap-3">{children}</ul>
+    </ScrollArea>
+  );
+}
+
+function PreviewLink({ href, title, children }: { href: string; title: string; children: React.ReactNode }) {
+  return (
+    <li className="shrink-0">
+      <HoverCard.Root openDelay={80} closeDelay={60}>
+        <HoverCard.Trigger asChild>
+          <Link
+            href={href}
+            className="block max-w-64 truncate border border-rule bg-card px-3 py-1.5 text-[15px] hover:border-rule-strong focus-visible:outline-2 focus-visible:-outline-offset-2"
+          >
+            <TitleText title={title} />
+          </Link>
+        </HoverCard.Trigger>
+        <HoverCard.Portal>
+          <HoverCard.Content
+            side="top"
+            align="start"
+            sideOffset={8}
+            collisionPadding={16}
+            className="z-50 w-[min(640px,calc(100vw-32px))] shadow-md"
+          >
+            {children}
+          </HoverCard.Content>
+        </HoverCard.Portal>
+      </HoverCard.Root>
+    </li>
   );
 }
 

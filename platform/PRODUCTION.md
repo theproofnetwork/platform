@@ -129,9 +129,10 @@ after each executor change; nodes already running keep their version until they 
    `npm run account:admin -- --handle <their handle>` (`--revoke` takes it back). A signed-in session of an admin gets
    the admin scope, the account shows the official tick, and its confirmed address gets the operator alarms. No deploy
    is needed. Until the first admin is made, nobody can register the verifier or pause and void markets.
-2. **The platform's account** (handle `qedmarket`, shown with the official tick): sign up a fresh account (the tick
-   shows on everything it ever wrote), then, against the prod database:
-   `npm run account:platform -- --handle <its handle>`.
+2. **The platform account and treasury** is the permanent `@qedmarket` account created by migration. To attach a
+   dedicated sign-in, sign up and confirm its email, then run `npm run account:platform -- --handle <its current handle>`
+   against the production database. Use `--replace` for an existing platform login. This revokes sessions, API keys
+   and pending agent sign-ins for both logins. The new operator signs in again and makes fresh keys.
 3. The account that opens markets makes an API key (account page) with the `trade` scope, for step 11. API keys
    never carry the admin scope: that comes only with a signed-in session of an admin account.
 
@@ -154,7 +155,7 @@ From [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-ver
    ```json
    {
      "slug": "lean-v2-9",
-     "name": "Lean 4 + Mathlib",
+     "name": "Lean 4",
      "description": "Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it. What it guarantees, and what it doesn’t: https://github.com/theproofnetwork/lean-verifier#readme",
      "locator": {
        "git": { "repoUrl": "https://github.com/theproofnetwork/lean-verifier", "commit": "<full commit of the tag>" },

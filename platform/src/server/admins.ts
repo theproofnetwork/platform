@@ -2,7 +2,14 @@ import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
-import { isStaffAddress, STAFF_EMAIL_DOMAIN, TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
+import {
+  isStaffAddress,
+  MARKET_OPENING_BARRED_MESSAGE,
+  marketOpeningBarred,
+  STAFF_EMAIL_DOMAIN,
+  TRADING_BARRED_MESSAGE,
+  tradingBarred,
+} from '@/lib/staff';
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
@@ -37,16 +44,20 @@ export async function setAdmin(account: Account, admin: boolean, database: Db = 
   const [row] = await database.update(accounts).set({ isAdmin: admin }).where(eq(accounts.id, account.id)).returning();
   events.log(admin ? 'account.admin' : 'account.admin_revoked', { accountId: account.id });
   // An admin's account does not trade: its open limit orders are cancelled, the funds on hold given back (#219).
-  if (admin && !row.isPlatform) await cancelOrdersOfBarred(account.id, database);
+  if (admin) await cancelOrdersOfBarred(account.id, database);
   return row;
 }
 
 /**
- * Refuse a trade or a market by an admin's account (#335), the platform's own excepted. The API asks first, before
+ * Refuse trades by official accounts (#335). The API asks first, before
  * anything is read; the engine asks again under the account's lock (`admin_cannot_trade`).
  */
 export function requireCanTrade(account: Pick<Account, 'isAdmin' | 'isPlatform'>): void {
   if (tradingBarred(account)) throw new ApiError(403, 'admin_cannot_trade', TRADING_BARRED_MESSAGE);
+}
+
+export function requireCanOpenMarket(account: Pick<Account, 'isAdmin' | 'isPlatform'>): void {
+  if (marketOpeningBarred(account)) throw new ApiError(403, 'admin_cannot_trade', MARKET_OPENING_BARRED_MESSAGE);
 }
 
 /**

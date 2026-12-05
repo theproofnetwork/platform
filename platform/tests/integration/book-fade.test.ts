@@ -233,7 +233,7 @@ describe('the fade of the book maker (issue #219)', () => {
     expect(await totalBalance()).toBe(total);
   });
 
-  it('F-219-fade-consolidate: after more re-anchors than layers allow, a thinning book gets its market maker back', async () => {
+  it('F-219-fade-consolidate: a book that thins out again and again gets its market maker back each time, at its old prices', async () => {
     const { creator, m } = await bookMarket();
     const t = await makeTrader('t7', 5_000n * M);
     const root = await admin();
@@ -249,8 +249,9 @@ describe('the fade of the book maker (issue #219)', () => {
     };
     let now = T0;
     for (let round = 0; round < 7; round += 1) {
-      // Real orders cover the book at its price: every level is pulled. Then they thin out 20 points away: the pulled
-      // levels are stale and the market maker re-anchors there, or, with no room for a layer, consolidates.
+      // Real orders cover the book at its price: every level is pulled. Then they thin out to a micro-share 20 points
+      // away: the pulled levels look stale against that mid, but a micro-share is no price (`book-fade-anchor.test.ts`),
+      // so they come back at the old state; the default rule never re-anchors (`reanchor`, the unit tests have it on).
       const here = (await readBookFade(m.marketId, db, { depth: none() })).referenceTicks!;
       const there = here + (here > 50 ? -20 : 20);
       await fadeMarket(m.marketId, { depth: around(here, HUGE), now: (now += 1000) });
@@ -265,9 +266,10 @@ describe('the fade of the book maker (issue #219)', () => {
       expect((await checkMoney(db)).problems).toEqual([]);
     }
     const kinds = (await events(m.marketId)).map((e) => e.kind);
-    expect(kinds.filter((k) => k === 'reanchor').length).toBeGreaterThan(4);
+    expect(kinds.filter((k) => k === 'reanchor')).toEqual([]);
+    expect(kinds.filter((k) => k === 'in').length).toBeGreaterThanOrEqual(7);
     const layers = decodeFade((await row(m.marketId)).makerParams!, (await row(m.marketId)).b).layers;
-    expect(layers[0].frozen).toBe(true);
+    expect(layers).toHaveLength(1);
     // The read for admins agrees: exposure plus posted reserve within the collateral.
     const view = await readBookFade(m.marketId, db, { depth: none() });
     expect(view.money.reserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);

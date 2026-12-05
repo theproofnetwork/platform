@@ -9,9 +9,21 @@ import { user as authUser } from '@/db/auth-schema';
 import { accounts } from '@/db/schema';
 import { setPlatformAccount } from '@/server/accounts';
 import { setAdmin } from '@/server/admins';
-import { createMarket, trade } from '@/server/engine';
+import { createMarket, marketCollateralMicro, trade } from '@/server/engine';
+import { mintToken } from '@/server/tokens';
+import { placeLimitOrder } from '@/server/limit-orders';
 import { api, personWithToken } from './api-client';
-import { asStaff, closePool, db, makeChallenge, makeMarket, makeVerifier, resetDatabase } from './helpers';
+import {
+  asStaff,
+  balanceOf,
+  closePool,
+  db,
+  givenGiftTreasury,
+  makeChallenge,
+  makeMarket,
+  makeVerifier,
+  resetDatabase,
+} from './helpers';
 
 beforeEach(async () => {
   await resetDatabase();
@@ -129,17 +141,61 @@ describe('an admin’s account doesn’t trade or open markets (#335)', () => {
     });
   });
 
-  it('F-335-AC6: the platform’s own account, which is an admin too, still trades and opens markets', async () => {
-    const alice = await personWithToken('alice');
+  it('F-335-AC6: the official platform account can open and fund markets but cannot place orders', async () => {
     const site = await personWithToken('site');
-    await asStaff(site.account);
-    const platform = await setPlatformAccount(site.account, db);
-    expect((await setAdmin(platform, true, db)).isAdmin).toBe(true);
+    const before = await balanceOf(site.account.id);
+    const other = await makeMarket((await personWithToken('trader')).account.id, 'book', 'Book', 'book');
+    await placeLimitOrder(
+      {
+        accountId: site.account.id,
+        marketId: other.marketId,
+        side: 'buy',
+        outcome: 'yes',
+        limitLevel: 20,
+        sharesMicro: 1_000_000n,
+        idempotencyKey: null,
+        via: null,
+      },
+      db,
+    );
+    expect(await balanceOf(site.account.id)).toBeLessThan(before);
 
-    const own = await makeMarket(platform.id, 'seeded');
-    expect((await buy(site.token, own.marketId)).status).toBe(201);
-    const theirs = await makeMarket(alice.account.id, 'theirs');
-    expect((await buy(site.token, theirs.marketId)).status).toBe(201);
+    await asStaff(site.account);
+    await givenGiftTreasury(2n);
+    const platform = await setPlatformAccount(site.account, db);
+    const { token } = await mintToken({ account: platform, name: 'official', scopes: ['read', 'trade'] });
+    expect(await balanceOf(site.account.id)).toBe(before);
+    const challenge = await makeChallenge('official');
+    const opened = await api('POST', '/markets', {
+      token,
+      body: { challenge: challenge.slug, dueAt: new Date(Date.now() + DAY_MS).toISOString() },
+    });
+    expect(opened.status).toBe(201);
+    expect(await balanceOf(platform.id)).toBe(marketCollateralMicro());
+    expect((await buy(token, opened.body.id)).body.error.code).toBe('admin_cannot_trade');
+
+    await setAdmin(platform, true, db);
+    const own = await makeMarket(platform.id, 'official-book', 'Official book', 'book');
+    await expect(trade(platform.id, own.marketId, own.yes, 1_000_000n, 1_000_000_000n, null, db)).rejects.toMatchObject(
+      {
+        code: 'admin_cannot_trade',
+      },
+    );
+    await expect(
+      placeLimitOrder(
+        {
+          accountId: platform.id,
+          marketId: own.marketId,
+          side: 'buy',
+          outcome: 'yes',
+          limitLevel: 20,
+          sharesMicro: 1_000_000n,
+          idempotencyKey: null,
+          via: null,
+        },
+        db,
+      ),
+    ).rejects.toMatchObject({ code: 'admin_cannot_trade' });
   });
 });
 

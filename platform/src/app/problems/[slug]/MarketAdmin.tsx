@@ -86,7 +86,7 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
           className="mt-1 w-full"
         />
       </Field>
-      {preview?.stake && <Note ok={false}>You traded in this market or opened it: another admin must void it.</Note>}
+      {preview?.stake && <Note ok={false}>Another admin must void a market you traded in, opened or sponsored.</Note>}
       <div className="mt-2 flex flex-wrap justify-end gap-2">
         {market.pause ? (
           <Button size="md" variant="ghost" disabled={busy || missing} onClick={() => void send('resume')}>

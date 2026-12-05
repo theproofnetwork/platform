@@ -12,6 +12,7 @@ import {
   trade,
   voidMarket,
 } from '@/server/engine';
+import { credit } from '@/server/ledger';
 import { EngineError } from '@/server/errors';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { TRADE_FEE_BPS_KEY } from '@/server/settings';
@@ -30,6 +31,7 @@ import {
   resetDatabase,
   STARTING_MICRO,
   totalBalance,
+  clearMarketGift,
 } from './helpers';
 
 /**
@@ -177,6 +179,7 @@ describe('F-386: the creator chooses the collateral', () => {
 
     // The same through the API: GET /me/settlements says what was put in and what came back.
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     const mine = await open(alice.account.id, 200n * UNIT);
     expect(await resolve(mine.marketId, 'no', null, db)).toBe(true);
     const settled = (await api('GET', '/me/settlements', { token: alice.token })).body.items;
@@ -222,6 +225,7 @@ describe('F-386: the forecast weighs each market by its b', () => {
 describe('F-386: POST /markets takes a collateral', () => {
   it('opens the market with it, and the market view says what it is', async () => {
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     await makeVerifier('lean');
     const challenge = await makeChallenge('api-300');
     const res = await api('POST', '/markets', {
@@ -251,6 +255,7 @@ describe('F-386: POST /markets takes a collateral', () => {
 
   it('refuses a collateral outside the limits with invalid_collateral, before a new challenge is made', async () => {
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     await makeVerifier('lean');
     const before = (await db.select().from(challenges)).length;
     const ask = (collateralMicro: unknown) =>
@@ -283,6 +288,7 @@ describe('F-386: POST /markets takes a collateral', () => {
 
   it('refuses more than the balance with insufficient_balance', async () => {
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     await db
       .update(accounts)
       .set({ balanceMicro: 250n * UNIT })
@@ -322,6 +328,7 @@ describe('F-386: a market that waits for a check keeps the chosen collateral', (
   it('stores it, charges nothing while it waits, and pays exactly it when the market opens', async () => {
     const { challenge, pair } = await checking();
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     const pending = await ask(alice.token, challenge.slug, '300000000');
     expect(pending.status).toBe(202);
     expect(pending.body.collateralMicro).toBe('300000000');
@@ -345,6 +352,7 @@ describe('F-386: a market that waits for a check keeps the chosen collateral', (
   it('without one it takes the usual collateral as it is when it opens; with a limit broken it is refused at once', async () => {
     const { challenge, pair } = await checking();
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     const usual = await ask(alice.token, challenge.slug);
     expect(usual.status).toBe(202);
     expect(usual.body.collateralMicro).toBe('100000000');
@@ -362,6 +370,7 @@ describe('F-386: a market that waits for a check keeps the chosen collateral', (
   it('is refused when the balance is below it, and fails when the creator cannot pay it at opening', async () => {
     const { challenge, pair } = await checking();
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     await db
       .update(accounts)
       .set({ balanceMicro: 250n * UNIT })
@@ -419,19 +428,24 @@ describe('#429: the gift covers the standard part of any collateral', () => {
   });
 
   it('retains the gift and both balances when the creator cannot pay the excess', async () => {
-    const creator = await makeTrader('creator', 49n * UNIT);
-    const treasuryId = await givenGiftTreasury(1n);
+    const creator = await makeTrader('creator', 49n * UNIT, 1);
+    const treasuryId = await givenGiftTreasury(0n);
     const usual = marketCollateralMicro();
+    const existing = 30n * UNIT;
+    await db.transaction((tx) => credit(tx, treasuryId, existing, 'grant'));
+    const before = await totalBalance();
     await expect(open(creator.id, usual + 50n * UNIT)).rejects.toMatchObject({ code: 'insufficient_balance' });
     expect(await db.select().from(markets)).toHaveLength(0);
     expect(await balanceOf(creator.id)).toBe(49n * UNIT);
-    expect(await balanceOf(treasuryId)).toBe(usual);
+    expect(await balanceOf(treasuryId)).toBe(existing);
+    expect(await totalBalance()).toBe(before);
     const [account] = await db.select().from(accounts).where(eq(accounts.id, creator.id));
     expect(account.freeMarketCreations).toBe(1);
 
     await open(creator.id, usual + 49n * UNIT);
     expect(await balanceOf(creator.id)).toBe(0n);
     expect(await balanceOf(treasuryId)).toBe(0n);
+    expect(await totalBalance()).toBe(before + usual - existing);
   });
 
   it('returns each contribution on void and splits the remainder on resolution', async () => {

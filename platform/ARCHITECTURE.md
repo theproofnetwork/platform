@@ -15,6 +15,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   its shorthand label ("by 31 Jan 2027", so a position reads "NO @ by 31 Jan 2027"), its question, and the problem's question.
   The only kind is `solved_by` (challenge, verifier, due date); a new kind is an entry there plus how it resolves.
   Comments live on the problem, so they outlive every market's due date.
+- **Linked problems and discussions share the problem page's scrollable preview rows** (#18, #78).
+  Description links preview the problem card. Discussion links preview the author's comment excerpt and open that
+  comment directly, so the boxes stay compact and readers can see why a discussion is linked before opening it.
 - **A verifier is a manifest and the container images it names.**
   The platform runs each of its steps in a sandbox of its own.
   Lean is the default, and for now the only one.
@@ -354,8 +357,10 @@ and an open LMSR market moves to the book only by an admin's move.
   `k/4` of 125% of `b*` and goes below `k/4` of 75% (hysteresis). At 125% the whole side is pulled, tails too; an admin can
   keep the tails with a band (`bandTicks` below 99). Each step out waits out 12 hours of depth (the hold advances at events, not by
   a timer); a step back in is taken at once. The step of each side is kept in the state (`"steps":{"up":…,"down":…}`). A return to a state the
-  market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
-  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
+  market has left costs `b·KL(book ‖ maker)`. The pulled levels always come back at the old state: re-anchoring is off
+  (`reanchor: false`, not a setting), since the mid it would anchor at is set by a 0.01-share order once a side's quotes are
+  pulled (`tests/integration/book-fade-anchor.test.ts`). With it on (the unit tests of it), if the cost is more than
+  `staleCostMaxPct` (0 by default) of the free reserve, the maker re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
   retires, and the new layer is pulled at once to the steps the sides are at. With no room for a layer, or one too thin, the
   maker consolidates (`residualLayers`): the inventory of all layers becomes at most two `frozen` layers that offer nothing,
   every unfilled level retires, and one fresh layer takes what is left of `K`, so the maker always quotes again. The reference
@@ -573,14 +578,20 @@ The currency is a crypto token we mint ourselves, called QED here, with no real 
   - **Market gifts (#381).** Every trader gets one free creation, including traders who already opened a paid market.
     New accounts start with one credit. The backfill gives a credit to existing traders who have no unused credits and
     have never redeemed a gift. Operators can add more by increasing `accounts.free_market_creations`.
-    A funded treasury posts the standard collateral at every depth (#429), and the creator pays the excess.
+    The permanent `@qedmarket` account posts the standard collateral at every depth (#429). The
+    creator pays the excess. When a gift market opens, a ledger grant tops up any shortfall so operators do not
+    have to pre-fund gifts. The treasury spends its existing balance first so it can reuse returned collateral
+    and fees.
     The market stores the treasury's contribution so later changes to the standard collateral cannot affect its payouts.
     Older sponsored markets were funded in full and need no backfill. On resolution, the funders split the remainder
     and their fee payout in proportion to their original contributions, with rounding dust going to the treasury.
     A void returns each funder's own collateral. Opening moves both contributions and consumes the gift in one
     transaction. A pending check spends the gift only when the market opens. The browser requires the gift when it
-    shows the discount, so a credit used elsewhere during a check cannot raise the creator's charge. An operator must
-    fund the treasury from existing tokens to make gifts available.
+    shows the discount, so a credit used elsewhere during a check cannot raise the creator's charge.
+  - The official `@qedmarket` account is the treasury and can also open and fund its own markets. Official accounts
+    cannot place market or limit orders. The account ID stays fixed when operators change its login because market
+    payouts use account IDs. The migration keeps the existing official account, moves the old treasury's balance
+    and open sponsorships to it, and preserves closed markets and their ledger history.
   - Agents trade over the API without signing anything per trade.
   - A trader can send another trader what they earned, their balance less the grants they were given
     (`POST /me/transfers`, issue #70): one `transfers` row and a balanced pair of `transfer` ledger rows, in one

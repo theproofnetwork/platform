@@ -41,15 +41,23 @@ export function CommentEntryList({ comments }: { comments: CommentEntryJson[] })
             <TitleText title={c.problem.title} />
           </Link>
           <div className="truncate font-sans text-xs text-muted">
-            @{c.author.handle}
-            <AccountTick official={c.author.official} className="ml-0.5" />,{' '}
-            <span suppressHydrationWarning>{ago(c.createdAt)} ago</span>
-            {/* The score, once anyone has voted (#365). */}
-            {c.score !== 0 && <span title="Score: up votes minus down votes"> ({scoreText(c.score)})</span>}:{' '}
-            {gist(c.body)}
+            <CommentEntryDetails comment={c} />
           </div>
         </li>
       ))}
     </RuledList>
+  );
+}
+
+export function CommentEntryDetails({ comment }: { comment: CommentEntryJson }) {
+  return (
+    <>
+      @{comment.author.handle}
+      <AccountTick official={comment.author.official} className="ml-0.5" />,{' '}
+      <span suppressHydrationWarning>{ago(comment.createdAt)} ago</span>
+      {/* The score, once anyone has voted (#365). */}
+      {comment.score !== 0 && <span title="Score: up votes minus down votes"> ({scoreText(comment.score)})</span>}:{' '}
+      {gist(comment.body)}
+    </>
   );
 }

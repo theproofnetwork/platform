@@ -57,9 +57,17 @@ const B = book.b;
 const BUDGET = budgetOf(B);
 const layerZero = (): Layer => stateOfBook(book).layers[0];
 const NO_REST: Record<string, number> = {};
-const RULE: FadeRule = { ...FADE_RULE_DEFAULTS, bandTicks: 5, inPct: 50, staleCostMaxPct: 10, holdMs: 0 };
+// With the re-anchor on: these tests are of the re-anchor itself (it is off in the default rule, `book-fade-anchor.test.ts`).
+const RULE: FadeRule = {
+  ...FADE_RULE_DEFAULTS,
+  bandTicks: 5,
+  inPct: 50,
+  staleCostMaxPct: 10,
+  holdMs: 0,
+  reanchor: true,
+};
 /** The default rule (the whole side, out at 125% and in at 75%), with no hold. */
-const GRADUAL: FadeRule = { ...FADE_RULE_DEFAULTS, staleCostMaxPct: 10, holdMs: 0 };
+const GRADUAL: FadeRule = { ...FADE_RULE_DEFAULTS, staleCostMaxPct: 10, holdMs: 0, reanchor: true };
 
 /**
  * Real depth of `pct` percent of b* on each side of 50%: a bid at 49 and an ask at 51, each of the size whose depth as a
@@ -561,7 +569,7 @@ describe('F-219-fade: the rule', () => {
   it('F-219-fade-consolidate: after more re-anchors than maxLayers allows, the market maker still re-quotes, within K', () => {
     // Each round: real orders cover the book at its price (every level pulled), then thin out around a price 20 points
     // away (the pulled levels are stale, the market maker re-anchors there), then a trader buys from the new layer.
-    const rule: FadeRule = { ...FADE_RULE_DEFAULTS, holdMs: 0 };
+    const rule: FadeRule = { ...FADE_RULE_DEFAULTS, holdMs: 0, reanchor: true };
     const around = (centre: number, size: bigint): RealDepth => ({
       bid: new Map([[centre - 1, size]]),
       ask: new Map([[centre + 1, size]]),
@@ -714,7 +722,7 @@ describe('F-219-fade: random sequences', () => {
       let steps = NO_STEPS;
       let now = 1_000_000;
       let off = false;
-      // The default rule (the whole side, re-anchor on any stale cost), or a band of 5 that keeps the tails.
+      // The default rule (the whole side, stale levels back at the old state), or a band of 5 that keeps the tails and re-anchors.
       const rule: FadeRule = defaults ? { ...FADE_RULE_DEFAULTS, holdMs: 30_000 } : { ...RULE, holdMs: 30_000 };
       for (const op of ops) {
         if (op.kind === 'trade') {

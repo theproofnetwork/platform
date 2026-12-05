@@ -41,7 +41,7 @@ export function matchView(row: RestingRow): RestingOrder {
 
 /**
  * A market's open orders that can trade, oldest first. Read under the market's lock: nothing else writes them. An
- * order whose owner may not trade (banned, deleted or asked to be, an admin's) is left out (#219 review): its orders
+ * order whose owner may not trade (banned, deleted or asked to be, or official) is left out (#219 review): its orders
  * are cancelled when that happens (`cancelOrdersOfBarred`), and this is the second guard, so no order meets one.
  */
 export async function openOrdersOf(ex: Executor, marketId: string): Promise<RestingRow[]> {
@@ -54,7 +54,7 @@ export async function openOrdersOf(ex: Executor, marketId: string): Promise<Rest
         eq(restingOrders.marketId, marketId),
         eq(restingOrders.status, 'open'),
         sql`${accounts.bannedAt} is null and ${accounts.deletedAt} is null and ${accounts.deletionRequestedAt} is null
-          and not (${accounts.isAdmin} and not ${accounts.isPlatform})`,
+          and not ${accounts.isAdmin} and not ${accounts.isPlatform}`,
       ),
     )
     .orderBy(asc(restingOrders.seq));
@@ -106,7 +106,10 @@ export async function cancelAllOpen(
   market: Pick<Market, 'id' | 'makerAccountId'>,
   reason: 'resolved' | 'voided',
 ): Promise<number> {
-  const open = await openOrdersOf(tx, market.id);
+  const open = await tx
+    .select()
+    .from(restingOrders)
+    .where(and(eq(restingOrders.marketId, market.id), eq(restingOrders.status, 'open')));
   if (open.length === 0) return 0;
   const owed = new Map<string, bigint>();
   for (const row of open) owed.set(row.accountId, (owed.get(row.accountId) ?? 0n) + row.escrowMicro);
