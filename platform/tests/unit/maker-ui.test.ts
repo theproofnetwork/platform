@@ -226,7 +226,7 @@ describe('the pages follow the maker type (issue #408)', () => {
     const quote: QuoteJson = {
       marketId: 'm1',
       outcome: 'yes',
-      sharesMicro: '10000000',
+      sharesMicro: '30000000',
       costMicro: '5000000',
       feeMicro: '50000',
       priceBefore: 0.5,
@@ -248,15 +248,19 @@ describe('the pages follow the maker type (issue #408)', () => {
     const limitLine = /<p[^>]*data-testid="trade-limit">.*?<\/p>/;
     expect(buy.replace(limitLine, '')).toBe(extras({ ...quote, maxSharesMicro: null }, makerUi('lmsr')));
     // What the book still takes, in shares, a sale as a size without its sign; the LMSR has no such line.
-    expect(buy).toMatch(/data-testid="trade-limit"><span>Most in one order<\/span><span[^>]*>48\.5 shares<\/span>/);
+    expect(buy).toMatch(
+      /data-testid="trade-limit"><span>Max size<button[^>]*aria-label="About the max size"[^>]*>.*?<\/button><\/span><span[^>]*>48\.5 shares<\/span>/,
+    );
     const sell = extras(
-      { ...quote, sharesMicro: '-10000000', costMicro: '-5000000', maxSharesMicro: '-30250000' },
+      { ...quote, sharesMicro: '-20000000', costMicro: '-5000000', maxSharesMicro: '-30250000' },
       bookUi,
       'sell',
     );
     expect(sell).toMatch(/>Fee<button[^>]*aria-label="About the fee"/);
     expect(sell).toContain('30.25 shares');
     expect(extras({ ...quote, maxSharesMicro: null }, makerUi('lmsr'))).not.toContain('trade-limit');
+    // A small order says nothing of the limit.
+    expect(extras({ ...quote, sharesMicro: '10000000' }, bookUi)).not.toContain('trade-limit');
     // No fee set, no fee line, on the book as on the LMSR.
     expect(extras({ ...quote, feeMicro: '0' }, bookUi)).not.toContain('Fee');
 

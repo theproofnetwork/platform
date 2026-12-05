@@ -100,6 +100,15 @@ export async function cancelAllOpen(
   return open.length;
 }
 
+/** The cash an account has held for its open buys, over every market. */
+export async function heldEscrowMicro(ex: Executor, accountId: string): Promise<bigint> {
+  const [row] = await ex
+    .select({ total: sql<string>`coalesce(sum(${restingOrders.escrowMicro}), 0)` })
+    .from(restingOrders)
+    .where(and(eq(restingOrders.accountId, accountId), eq(restingOrders.status, 'open')));
+  return BigInt(row?.total ?? '0');
+}
+
 /** The cash each account has held for its open buys in a market, by account: to count with its balance when a void takes back gains. */
 export async function escrowByAccount(ex: Executor, marketId: string): Promise<Map<string, bigint>> {
   const rows = await ex

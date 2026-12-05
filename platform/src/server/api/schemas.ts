@@ -543,6 +543,21 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #219). The market’s reference price after its latest fill, with what it was made of: the price the pages show as its YES price. `null` or absent for a market that has not traded since it was added, and for one that ended. `outcomes[].price` keeps its meaning, the market maker’s own price; they are equal while no resting order is near it, which is every market today.',
     }),
+    bestBid: Price.nullable().optional().meta({
+      description:
+        'Added 2026-12-05 (issue #219). Only on a market with a book that has traded and is open: the best YES bid, the maker’s and the resting orders’ together, as of its latest fill (the same as `reference.bid`); `null` where nothing is bid.',
+    }),
+    bestAsk: Price.nullable()
+      .optional()
+      .meta({ description: 'Added 2026-12-05 (issue #219). The best YES ask, as `bestBid`.' }),
+    spread: z.number().min(0).nullable().optional().meta({
+      description:
+        'Added 2026-12-05 (issue #219). `bestAsk - bestBid`, in price (0.02 is two points); `null` when a side is empty.',
+    }),
+    mid: Price.nullable().optional().meta({
+      description:
+        'Added 2026-12-05 (issue #219). Halfway between `bestBid` and `bestAsk`; `null` when a side is empty.',
+    }),
     volumeMicro: Micro,
     orderCount: z.number().int(),
     lastTradeAt: TimestampOrNull,
@@ -1095,6 +1110,14 @@ export const LimitOrderRequest = z
         'How many shares, positive for a sale too: any positive number, as for a market order (at most 2^53 − 1 micro-shares, what the market maker can price exactly). A sale needs the shares free: held, and not in another open sale.',
     }),
     limitLevel: LimitLevel,
+    timeInForce: z.enum(['GTC', 'IOC', 'FOK']).default('GTC').meta({
+      description:
+        'Added 2026-12-05 (issue #219). `GTC` (the default): what does not cross rests until filled, cancelled or the market ends. `IOC`: fills what crosses now and cancels the rest without resting it (the order comes back `cancelled`, `remainingMicro` the part not filled). `FOK`: fills all of it now or nothing: refused with `fok_unfilled`, and nothing is written.',
+    }),
+    postOnly: z.boolean().default(false).meta({
+      description:
+        'Added 2026-12-05 (issue #219). Refuse an order that would trade now (`would_cross`), so it only ever rests. Cannot be combined with `IOC` or `FOK`.',
+    }),
     idempotencyKey: IdempotencyKey.optional().meta({
       description: 'Retrying with the same key returns the original order. The header `Idempotency-Key` works too.',
     }),
@@ -1120,7 +1143,7 @@ export const LimitOrder = z
     status: z.enum(['open', 'filled', 'cancelled']),
     closedFor: z.enum(['user', 'resolved', 'voided']).nullable().meta({
       description:
-        'Once `cancelled`: `user` (you cancelled it), `resolved` or `voided` (the market ended; the escrow came back). `null` otherwise.',
+        'Once `cancelled`: `user` (you cancelled it, or it was `IOC` and what did not cross was cancelled), `resolved` or `voided` (the market ended; the escrow came back). `null` otherwise.',
     }),
     createdAt: Timestamp,
     closedAt: TimestampOrNull,
@@ -1156,6 +1179,21 @@ export const MyLimitOrderQuery = PageQuery.extend({
   }),
   market: Ref.optional().meta({ description: 'Only this market’s orders: its id or slug.' }),
 });
+
+export const CancelLimitOrdersQuery = z.object({
+  market: Ref.optional().meta({
+    description: 'Only this market\u2019s orders: its id or slug. Without it, every market.',
+  }),
+});
+
+export const CancelledLimitOrders = z
+  .object({
+    cancelled: z.array(Id).meta({
+      description:
+        'The ids of the orders that were open and are now cancelled, market by market, oldest first. Empty when none was open.',
+    }),
+  })
+  .meta({ id: 'CancelledLimitOrders' });
 
 export const MyLimitOrders = z
   .object({ items: z.array(MyLimitOrder), nextCursor: Cursor })
@@ -1844,6 +1882,14 @@ export const Me = z
     displayName: z.string(),
     isBot: z.boolean(),
     balanceMicro: Micro,
+    availableMicro: Micro.meta({
+      description:
+        'Added 2026-12-05 (issue #219). What you can spend now: your balance. The cash of your open limit buys is not in it; it is held, see `heldMicro`.',
+    }),
+    heldMicro: Micro.meta({
+      description:
+        'Added 2026-12-05 (issue #219). The cash held for your open limit buys (the sum of their `escrowMicro`): it comes back when they fill at a better price, are cancelled, or the market ends. `availableMicro + heldMicro` is what you have, resting orders included.',
+    }),
     freeMarketCreations: z.number().int().nonnegative().meta({ description: 'Unused free market creations.' }),
     marketGiftAvailable: z
       .boolean()

@@ -14,6 +14,7 @@ import { changeHandle, checkHandle, formerHolderOf, handleChangeState, spendHand
 import { listProfileLinks, setProfileLinks } from '../profile-links';
 import { createInvite, findInvite, listInvites, revokeInvite, type InviteView } from '../invites';
 import * as limitOrders from '../limit-orders';
+import { heldEscrowMicro } from '../resting-orders';
 import {
   FADE_ALLOWED,
   acceptableRule,
@@ -501,6 +502,8 @@ export const postLimitOrder = route(async (req, params) => {
     side: body.side,
     sharesMicro: body.sharesMicro,
     limitLevel: body.limitLevel,
+    timeInForce: body.timeInForce,
+    postOnly: body.postOnly,
     idempotencyKey: idempotencyKeyOf(req, body.idempotencyKey),
     via: principal.method === 'token' ? 'api' : 'web',
   });
@@ -521,6 +524,22 @@ export const deleteLimitOrder = route(async (req, params) => {
   const principal = await requireAuth(req, 'trade');
   const order = await limitOrders.cancelLimitOrder(principal.account.id, parseParam(params.id, S.Id, 'id'));
   return respond(S.LimitOrder, order, { principal });
+});
+
+/** One limit order of the caller's, in any state; someone else's is a 404. */
+export const getLimitOrder = route(async (req, params) => {
+  const principal = await requireAuth(req, 'read');
+  const order = await limitOrders.getLimitOrder(principal.account.id, parseParam(params.id, S.Id, 'id'));
+  return respond(S.LimitOrder, order, { principal });
+});
+
+/** Cancels all of the caller's open limit orders, in one market (`market`) or in every market. */
+export const deleteMyLimitOrders = route(async (req) => {
+  const principal = await requireAuth(req, 'trade');
+  const q = parseQuery(req, S.CancelLimitOrdersQuery);
+  const market = q.market ? await marketOr404(q.market) : null;
+  const ids = await limitOrders.cancelAllLimitOrders(principal.account.id, market?.id ?? null);
+  return respond(S.CancelledLimitOrders, { cancelled: ids }, { principal });
 });
 
 /** The caller's limit orders, in one market or every market. */
@@ -975,6 +994,8 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     marketGiftAvailable: await engine.marketGiftAvailable(account),
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
+    availableMicro: account.balanceMicro,
+    heldMicro: await heldEscrowMicro(getDb(), account.id),
     institution: account.institution,
     institutionPublic: account.institution !== null && account.showInstitution,
     mentionMailOptIn: account.mentionMailOptIn,

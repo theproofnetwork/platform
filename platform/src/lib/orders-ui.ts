@@ -344,6 +344,8 @@ export const LIMIT_MESSAGES: Record<string, string> = {
   self_cross: 'This would trade with one of your own open orders. Cancel it first, or pick another price.',
   order_not_open: 'That order is already filled or cancelled.',
   too_many_fills: 'This would meet too many other orders at once. Try a smaller size.',
+  would_cross: 'This would trade right away, and a post-only order only rests. Pick a price away from the book.',
+  fok_unfilled: 'The book cannot fill all of this right now, so nothing was done.',
   market_closed: 'This market has stopped trading.',
 };
 

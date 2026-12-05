@@ -328,6 +328,22 @@ function referenceOf(m: Market): ReferenceJson | null {
   return { price: m.headline, bid: m.bestBid, ask: m.bestAsk, realDepth: m.realDepth, makerDepth: m.makerDepth };
 }
 
+/**
+ * A book market's ticker (issue #219): the best bid and ask, the spread and the mid, YES, read from the columns the
+ * latest fill stored; `null` where a side is empty. Absent on a market without a book or that has not traded since.
+ */
+function tickerOf(m: Market): {
+  bestBid?: number | null;
+  bestAsk?: number | null;
+  spread?: number | null;
+  mid?: number | null;
+} {
+  if (!makerHasBook(m.maker) || referenceOf(m) === null) return {};
+  const { bestBid, bestAsk } = m;
+  const both = bestBid !== null && bestAsk !== null;
+  return { bestBid, bestAsk, spread: both ? bestAsk - bestBid : null, mid: both ? (bestAsk + bestBid) / 2 : null };
+}
+
 function presentMarket(
   m: Market,
   p: Problem,
@@ -376,6 +392,7 @@ function presentMarket(
       price: m.status === 'resolved' ? (r.id === m.resolvedOutcomeId ? 1 : 0) : ps[i],
     })),
     reference: referenceOf(m),
+    ...tickerOf(m),
     volumeMicro: m.volumeMicro,
     orderCount: m.orderCount,
     lastTradeAt: m.lastTradeAt,

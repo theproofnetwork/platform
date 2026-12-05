@@ -37,6 +37,8 @@ export const API_ERROR_CODES = [
   'self_cross',
   'order_not_open',
   'too_many_fills',
+  'would_cross',
+  'fok_unfilled',
   // from the HTTP layer
   'validation_error',
   'unauthorized',
@@ -154,6 +156,8 @@ const ENGINE_STATUS: Record<EngineErrorCode, number> = {
   self_cross: 409,
   order_not_open: 409,
   too_many_fills: 409,
+  would_cross: 409,
+  fok_unfilled: 409,
 };
 
 export function fromEngineError(err: EngineError): ApiError {
