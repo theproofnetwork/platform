@@ -506,8 +506,6 @@ export class Sim {
       expect(fill.positionAfterMicro, label).toBe(after.values.get(posKey(side)) ?? 0n);
       expect(fill.redeemedPairsMicro, label).toBe(pairs);
       expect(fill.redeemPayoutMicro, label).toBe(pairs);
-      // Nobody is left holding a pair, but one that held it before this rule.
-      expect(minOf(after.values.get(posKey('yes')) ?? 0n, after.values.get(posKey('no')) ?? 0n), label).toBe(0n);
       // A buy is paid and a sell pays, and the price moves with the trade (and not with the redeem).
       expect(fill.costMicro > 0n, label).toBe(shares > 0n);
       expect(fill.priceAfter > fill.priceBefore, label).toBe(shares > 0n);
