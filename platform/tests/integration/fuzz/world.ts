@@ -6,7 +6,6 @@ import { reconcileBalances } from '@/server/ledger';
 import { getMaker } from '@/server/makers';
 import { checkMoney } from '@/server/money-check';
 import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
-import { isFadeForm } from '@/lib/book-fade-params';
 import { cost as lmsrCost, prices as lmsrPrices } from '@/lib/lmsr';
 import { decodeFade, isFadeForm } from '@/lib/book-fade-params';
 import { db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from '../helpers';
