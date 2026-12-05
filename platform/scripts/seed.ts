@@ -367,7 +367,8 @@ async function seedDevAccounts() {
     { version: '2026-01-01-draft', how: 'confirm' },
     db,
   );
-  await db.transaction((tx) => credit(tx, admin.id, startingBalanceMicro(), 'grant'));
+  // The official account funds sample gift markets as well as the ones it opens itself.
+  await db.transaction((tx) => credit(tx, admin.id, 2n * startingBalanceMicro(), 'grant'));
   // A trader who sees the problem page in the pro layout (#211).
   const pro = await acceptTerms(
     await upsertSeedAccount('pro', password, db),
