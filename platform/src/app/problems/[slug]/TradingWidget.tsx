@@ -12,7 +12,8 @@ import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import { curveOf } from '@/lib/maker-ui';
-import { hasBook } from '@/lib/orders-ui';
+import { LEVELS } from '@/lib/orders-client';
+import { hasBook, startLevel } from '@/lib/orders-ui';
 import { shownYes } from '@/lib/reference-price';
 import {
   afterPlacing,
@@ -26,7 +27,6 @@ import {
   parseAmount,
   placeable,
   placementOrder,
-  stageForBelief,
   stageForTarget,
   stagedPrice,
   stagedShares,
@@ -52,6 +52,9 @@ function yesOf(m: MarketJson): number {
 function shownOf(m: MarketJson): number {
   return shownYes(yesOf(m), m.reference);
 }
+
+/** The size a limit order from the timeline starts with, until one is typed (#219). */
+const LIMIT_DEFAULT_MICRO = 10_000_000;
 
 /** Micro-units as a typed amount: 300000000 → "+300", −12500000 → "-12.5". */
 function amountText(micro: number): string {
@@ -130,6 +133,9 @@ export function TradingWidget({
   const [draft, setDraft] = useState<string | null>(null);
   // The Limit tab's beliefs (#219), by market: the YES price dragged to and the amount to spend on it.
   const [limitBeliefs, setLimitBeliefs] = useState<Map<string, LimitBelief>>(new Map());
+  // The size a new limit order starts with: the last amount typed, else $10 (#219). Never from the drag: in limit
+  // mode the dot is the limit price only, and the size is its own input.
+  const [lastAmount, setLastAmount] = useState(LIMIT_DEFAULT_MICRO);
   const limitMode = mode === 'limit';
   const setLimitBelief = (id: string, next: LimitBelief | null) =>
     setLimitBeliefs((all) => {
@@ -360,9 +366,11 @@ export function TradingWidget({
                 if (limitMode) {
                   // A limit order needs a book: an LMSR market is picked, never moved (#219).
                   if (!hasBook(m)) return;
-                  // Sized as the Market tab stages it: what moving the market to the belief would cost.
-                  const staged = stageForBelief(shownOf(m), q, curveOf(m));
-                  setLimitBelief(m.id, staged ? { q, amountMicro: staged.amountMicro } : null);
+                  // The dot is the limit price, on the book's tick; the size stays what it was (#219's sign-off).
+                  setLimitBelief(m.id, {
+                    q: startLevel(q) / LEVELS.perCredit,
+                    amountMicro: limitBeliefs.get(m.id)?.amountMicro ?? lastAmount,
+                  });
                   return;
                 }
                 if (busy || unresolved.has(m.id)) return;
@@ -383,9 +391,11 @@ export function TradingWidget({
           <TimelineLimitOrders
             markets={open}
             beliefs={limitBeliefs}
+            defaultAmountMicro={lastAmount}
             onAmount={(id, amountMicro) => {
               const b = limitBeliefs.get(id);
               if (b) setLimitBelief(id, { ...b, amountMicro });
+              setLastAmount(amountMicro);
             }}
             onRemove={(id) => setLimitBelief(id, null)}
             onPlaced={(ids) => setLimitBeliefs((all) => new Map([...all].filter(([id]) => !ids.includes(id))))}
