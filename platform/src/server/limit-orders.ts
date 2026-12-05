@@ -31,7 +31,7 @@ import { realLevelsOfBook } from '@/lib/reference-price';
 import { EngineError } from './errors';
 import * as events from './events';
 import { depthSource, fadeMarket, runFade } from './book-fade';
-import { currentReference, marketColumns, orderColumns, referenceAfter, setDepthSource, tradeYes } from './reference';
+import { marketColumns, orderColumns, referenceAfter, setDepthSource, storeReference, tradeYes } from './reference';
 import {
   heldOf,
   lockMarket,
@@ -808,10 +808,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
 }
 
 /** The reference price of the market as the book is now, on the market, for a change that is not a fill. */
-async function storeCurrentReference(tx: Executor, marketId: string): Promise<void> {
-  const reference = await currentReference(tx, marketId);
-  if (reference) await tx.update(markets).set(marketColumns(reference)).where(eq(markets.id, marketId));
-}
+const storeCurrentReference = storeReference;
 
 // The reference price reads the real depth of a book market from here: one line, where the book is defined.
 setDepthSource(async (ex, id) => realLevelsOfBook(await depthByLevel(ex, id)));

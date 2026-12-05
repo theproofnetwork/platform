@@ -622,7 +622,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             <DialogTitle className="mb-1 font-serif text-xl font-normal">Estimate the timeline</DialogTitle>
             <p className="mb-4 font-sans text-sm text-muted">
               {timelineKind === 'limit'
-                ? 'Drag each due date’s dot to how likely you think a proof is by then; each becomes a limit order at that price, listed on the right.'
+                ? 'Drag each due date’s dot to how likely you think a proof is by then; each becomes a limit order at that price, listed here.'
                 : 'Drag each due date’s dot to how likely you think a proof is by then; the trades to get there are staged on the right.'}
             </p>
             {tradingWidget}

@@ -25,6 +25,7 @@ import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
 import { getMaker, type MakerState } from './makers';
+import { storeReference } from './reference';
 
 /**
  * The reversible fade of the book, the part that touches the database (issue #219, `specs/market-maker.md` 7.1 and step
@@ -295,6 +296,7 @@ export async function fadeMarket(
     const params = await runFade(tx, market, state, market.orderCount, options);
     if (params === null || params === market.makerParams) return false;
     await tx.update(markets).set({ makerParams: params }).where(eq(markets.id, marketId));
+    await storeReference(tx, marketId);
     return true;
   };
   return 'transaction' in database ? (database as Db).transaction(run) : run(database);
@@ -327,6 +329,7 @@ export async function setMarketFade(
     if (market.status === 'open') {
       const params = await runFade(tx, market, { ...state, params: text }, market.orderCount, options);
       if (params !== null) await tx.update(markets).set({ makerParams: params }).where(eq(markets.id, marketId));
+      await storeReference(tx, marketId);
     }
   });
   events.log('settings.changed', { accountId: by.id, marketId });

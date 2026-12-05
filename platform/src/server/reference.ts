@@ -92,6 +92,12 @@ export function marketColumns(reference: Reference) {
   };
 }
 
+/** Reads the reference price as the book is now and keeps it on the market: after any change of the book that is not a fill. */
+export async function storeReference(ex: Executor, marketId: string): Promise<void> {
+  const reference = await currentReference(ex, marketId);
+  if (reference) await ex.update(markets).set(marketColumns(reference)).where(eq(markets.id, marketId));
+}
+
 /**
  * The reference price of an open market that has traded, from its present state and the real depth now: what a change of
  * the book that is not a fill (a resting order placed or cancelled) leaves it at. Read-only: the engine stores it
