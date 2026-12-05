@@ -21,7 +21,7 @@ export interface CreateVerifier {
   checks: boolean;
   /** `preparing`: its images are being copied, and it takes markets once they are. */
   state: 'ready' | 'preparing';
-  /** What its card shows, for picking it (#78). */
+  /** Verifier display metadata. */
   card: CardVerifier;
 }
 

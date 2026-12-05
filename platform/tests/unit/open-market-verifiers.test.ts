@@ -29,41 +29,35 @@ function verifier(slug: string, official: boolean, over: Partial<CreateVerifier>
   };
 }
 
-const render = (verifiers: CreateVerifier[], index = 0) =>
-  renderToStaticMarkup(createElement(VerifierChoice, { verifiers, index, onChange: () => {}, disabled: false }));
+const render = (verifiers: CreateVerifier[], index = 0, disabled = false) =>
+  renderToStaticMarkup(createElement(VerifierChoice, { verifiers, index, onChange: () => {}, disabled }));
 
-describe('the Open-market page picks the verifier from cards (#78)', () => {
-  it('I78: one radio card per verifier, the picked one checked', () => {
+describe('the Open-market verifier dropdown', () => {
+  it('shows just the selected verifier when closed', () => {
     const html = render([verifier('lean', true), verifier('community', false)], 1);
-    expect(html).toContain('role="radiogroup"');
-    expect(html).toContain('aria-label="Verifier"');
-    const radios = [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)].map((m) => m[0]);
-    expect(radios).toHaveLength(2);
-    expect(radios[0]).toContain('aria-checked="false"');
-    expect(radios[1]).toContain('aria-checked="true"');
+    expect(html).toMatch(/<button[^>]*role="combobox"[^>]*aria-expanded="false"[^>]*aria-label="Verifier"/);
+    expect(html).toContain('Community checker');
+    expect(html).toContain('Third-party');
+    expect(html).not.toContain('Lean 4 + Mathlib');
   });
 
-  it('I78: each card says what its verifier card says: official or third-party, what it checks with, the folder and commit', () => {
+  it('shows the selected verifier’s status and a one-line description', () => {
     const html = render([verifier('lean', true), verifier('community', false)]);
-    expect(html).toContain('aria-label="official verifier"');
-    expect(html).toContain('by qedmarket');
-    expect(html).toContain('Lean v4.34.0-rc2');
-    expect(html).toContain('verifiers/lean · c25d06c');
-    expect(html).toContain('third-party');
-    expect(html).toContain('Lean 4 with a prebuilt Mathlib.');
+    expect(html).toContain('Official');
+    expect(html).toMatch(/<span class="[^"]*\btruncate\b[^"]*">Lean 4 with a prebuilt Mathlib\.<\/span>/);
   });
 
-  it('I78: each card links to its verifier’s page, outside the radio button', () => {
+  it('links to the selected verifier’s details outside the dropdown', () => {
     const html = render([verifier('lean', true), verifier('community', false)]);
     expect(html).toMatch(/<a [^>]*href="\/verifiers\/lean"/);
-    expect(html).toMatch(/<a [^>]*href="\/verifiers\/community"/);
-    // No link inside a radio button: a button can't hold another control.
-    for (const button of html.match(/<button[^>]*role="radio"[\s\S]*?<\/button>/g) ?? [])
-      expect(button).not.toContain('<a ');
+    expect(html).not.toContain('href="/verifiers/community"');
+    expect(html.match(/<button[^>]*role="combobox"[\s\S]*?<\/button>/)?.[0]).not.toContain('<a ');
   });
 
-  it('I78: a verifier being prepared says so on its card', () => {
-    expect(render([verifier('lean', true, { state: 'preparing' })])).toContain('Being prepared');
+  it('indicates when the selected verifier is preparing and disables the selector while busy', () => {
+    const html = render([verifier('lean', true, { state: 'preparing' })], 0, true);
+    expect(html).toContain('Preparing');
+    expect(html).toMatch(/<button[^>]*role="combobox"[^>]*disabled=""/);
   });
 
   it('I78: the official verifiers come first, then those ready, each kept in the listed order', () => {
