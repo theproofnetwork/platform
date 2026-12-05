@@ -4,6 +4,7 @@ import { bookForCollateral, maxLossMicro, reserveMicro, type Book, type Level } 
 import { orderCostMicro } from '@/lib/book-order';
 import {
   FADE_RULE_DEFAULTS,
+  MIN_MAX_LAYERS,
   NO_DEPTH,
   NO_STEPS,
   effectiveRule,
@@ -301,6 +302,17 @@ describe('F-219-fade: what a stale return costs', () => {
 });
 
 describe('F-219-fade: the rule', () => {
+  it('F-219-fade-min-layers: maxLayers is at least 3, so a consolidation leaves room for a fresh layer', () => {
+    expect(MIN_MAX_LAYERS).toBe(3);
+    for (const maxLayers of [0, 1, 2, 2.5]) {
+      expect(validRule({ ...FADE_RULE_DEFAULTS, maxLayers }), String(maxLayers)).toBe(false);
+      expect(effectiveRule({ maxLayers }).maxLayers).toBe(3);
+    }
+    expect(validRule({ ...FADE_RULE_DEFAULTS, maxLayers: 3 })).toBe(true);
+    expect(effectiveRule({ maxLayers: 6 }).maxLayers).toBe(6);
+    expect(effectiveRule().maxLayers).toBe(FADE_RULE_DEFAULTS.maxLayers);
+  });
+
   it('a book with no real orders never fades, and never comes back from nothing', () => {
     const step = stepOf([layerZero()], NO_DEPTH);
     expect(step.events).toEqual([]);

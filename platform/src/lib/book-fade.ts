@@ -113,6 +113,12 @@ export const FADE_RULE_DEFAULTS: FadeRule = {
   maxLayers: 4,
 };
 
+/**
+ * The fewest layers the rule may allow: a consolidation can leave two frozen layers and needs one fresh layer to re-quote
+ * (#219). A smaller `maxLayers` is refused by {@link validRule} and raised to this by {@link effectiveRule}.
+ */
+export const MIN_MAX_LAYERS = 3;
+
 /** The part of the rule an admin sets (the settings and the per-market override); the rest are constants of the rule. */
 export const FADE_RULE_LIMITS = {
   bandTicks: { min: 1, max: WHOLE_SIDE_TICKS },
@@ -124,7 +130,10 @@ export const FADE_RULE_LIMITS = {
 export type FadeRuleKey = keyof typeof FADE_RULE_LIMITS;
 
 /** Whether `rule` is a valid setting: in range, and `inPct` strictly below `outPct` (the hysteresis). */
-export function validRule(rule: Pick<FadeRule, FadeRuleKey>): boolean {
+export function validRule(rule: Pick<FadeRule, FadeRuleKey> & { maxLayers?: number }): boolean {
+  if (rule.maxLayers !== undefined && !(Number.isInteger(rule.maxLayers) && rule.maxLayers >= MIN_MAX_LAYERS)) {
+    return false;
+  }
   return (
     (Object.keys(FADE_RULE_LIMITS) as FadeRuleKey[]).every((key) => {
       const value = rule[key];
@@ -404,6 +413,8 @@ export function effectiveRule(...layersOfRule: (Partial<FadeRule> | null | undef
     if (!part) continue;
     for (const [key, value] of Object.entries(part)) if (typeof value === 'number') merged[key] = value;
   }
+  // Whatever a stored rule or a caller says, the market maker can always re-quote (#219).
+  if (!(merged.maxLayers >= MIN_MAX_LAYERS)) merged.maxLayers = MIN_MAX_LAYERS;
   return merged as unknown as FadeRule;
 }
 
