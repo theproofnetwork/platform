@@ -55,6 +55,8 @@ import {
  *   else is using; its worst loss is `R` and its depth `b'` ({@link layerForReserve}). It replaces every pulled level of
  *   the older layers, which are retired (else each later step back would re-anchor once more), and is itself pulled
  *   at once to the steps the sides are at.
+ * - **Off by default** (`reanchor`, #219 review): the reference is a mid a 0.01-share order sets once a side's quotes
+ *   are pulled, so every return is at the old state. What follows is the re-anchor as it works with `reanchor` on.
  * - **Which:** the old state when the stale cost is at most `staleCostMaxPct` of `R` (the value of the threshold is the
  *   open question 11 of the spec; the spec suggests 10%, the simulation of `scripts/book-fade-sim.ts` re-enters at the anchor, so 0%), else a re-anchor, if there is room for a layer
  *   (`maxLayers`) and it holds at least `minDepthPct` of `b`.
@@ -97,6 +99,14 @@ export interface FadeRule {
   readonly minDepthPct: number;
   /** How many layers the maker may have. */
   readonly maxLayers: number;
+  /**
+   * Whether stale levels may come back as a fresh layer anchored at the reference price. Off (the default): they come
+   * back at the old state, and the maker's price moves only by trades against its own curve. The reference is the mid of
+   * the whole book, which one 0.01-share order far from the price sets once the maker's quotes on that side are pulled:
+   * a layer anchored there sold NO at 27% in a market at 50% (#219 review, `tests/integration/book-fade-anchor.test.ts`).
+   * On only in the tests of the re-anchor itself, until it has an anchor nobody can set for nothing.
+   */
+  readonly reanchor: boolean;
 }
 
 /** 99 for `bandTicks`: every level of a side (the reference price is at least 1%, every level at most 99%). */
@@ -111,6 +121,7 @@ export const FADE_RULE_DEFAULTS: FadeRule = {
   staleCostMaxPct: 0,
   minDepthPct: 5,
   maxLayers: 4,
+  reanchor: false,
 };
 
 /**
@@ -416,13 +427,14 @@ function shelfWithout(shelf: Shelf, side: Side, at: number): Shelf {
 
 /** What the rule is for a market: the defaults, then the setting, then the market's own. */
 export function effectiveRule(...layersOfRule: (Partial<FadeRule> | null | undefined)[]): FadeRule {
-  const merged: Record<string, number> = { ...FADE_RULE_DEFAULTS };
+  // Only numbers come from a setting or a stored rule: `reanchor` stays the default's (off) whatever they say.
+  const merged: Record<string, number | boolean> = { ...FADE_RULE_DEFAULTS };
   for (const part of layersOfRule) {
     if (!part) continue;
     for (const [key, value] of Object.entries(part)) if (typeof value === 'number') merged[key] = value;
   }
   // Whatever a stored rule or a caller says, the market maker can always re-quote (#219).
-  if (!(merged.maxLayers >= MIN_MAX_LAYERS)) merged.maxLayers = MIN_MAX_LAYERS;
+  if (!((merged.maxLayers as number) >= MIN_MAX_LAYERS)) merged.maxLayers = MIN_MAX_LAYERS;
   return merged as unknown as FadeRule;
 }
 
@@ -579,7 +591,7 @@ export function stepFade(input: StepInput): FadeStep {
       (sum, i) => sum + staleCostMicro(layers[i].b, reference / 100, layerCurvePrice(layers[i])),
       0,
     );
-    if (staleCost > (Number(free) * rule.staleCostMaxPct) / 100) {
+    if (rule.reanchor && staleCost > (Number(free) * rule.staleCostMaxPct) / 100) {
       returnStale = false;
       const next = layers.reduce((id, layer) => Math.max(id, layer.id + 1), 0);
       if (layers.length < rule.maxLayers) {

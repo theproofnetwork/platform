@@ -357,8 +357,10 @@ and an open LMSR market moves to the book only by an admin's move.
   `k/4` of 125% of `b*` and goes below `k/4` of 75% (hysteresis). At 125% the whole side is pulled, tails too; an admin can
   keep the tails with a band (`bandTicks` below 99). Each step out waits out 12 hours of depth (the hold advances at events, not by
   a timer); a step back in is taken at once. The step of each side is kept in the state (`"steps":{"up":…,"down":…}`). A return to a state the
-  market has left costs `b·KL(book ‖ maker)`; if that is more than `staleCostMaxPct` (0 by default) of the free reserve, the maker
-  re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
+  market has left costs `b·KL(book ‖ maker)`. The pulled levels always come back at the old state: re-anchoring is off
+  (`reanchor: false`, not a setting), since the mid it would anchor at is set by a 0.01-share order once a side's quotes are
+  pulled (`tests/integration/book-fade-anchor.test.ts`). With it on (the unit tests of it), if the cost is more than
+  `staleCostMaxPct` (0 by default) of the free reserve, the maker re-anchors instead: a new layer with its own `b` (at least 5% of `b`, up to 4 layers), every pulled level of the older layers
   retires, and the new layer is pulled at once to the steps the sides are at. With no room for a layer, or one too thin, the
   maker consolidates (`residualLayers`): the inventory of all layers becomes at most two `frozen` layers that offer nothing,
   every unfilled level retires, and one fresh layer takes what is left of `K`, so the maker always quotes again. The reference
