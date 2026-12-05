@@ -113,64 +113,71 @@ function report(): string {
     .join(', ');
 }
 
+/** A long run (`npm run fuzz:book -- --runs=N`) takes about a second a run here: its timeout grows with N; a hang still ends. */
+const LONG_RUN_TIMEOUT_MS = Math.max(900_000, (env('FUZZ_RUNS') ?? 0) * 3_000);
+
 describe('F-219-fuzz: the money of the whole book market', () => {
-  it('F-219-fuzz-runs: random sequences hold every rule of MONEY.md after every step', async () => {
-    const types = makerTypes();
-    const seed = env('FUZZ_SEED');
-    const path = process.env.FUZZ_PATH?.trim() || undefined;
-    const plan =
-      seed !== undefined
-        ? [{ seed, numRuns: env('FUZZ_RUNS') ?? 100 }]
-        : [
-            ...FIXED_SEEDS.map((s) => ({ seed: s, numRuns: RUNS_PER_FIXED_SEED })),
-            { seed: Math.floor(Math.random() * 2 ** 31), numRuns: RANDOM_RUNS },
-          ];
-    const started = Date.now();
-    console.log(
-      [
-        `fuzz: makers ${types.join(', ')}; seeds ${plan.map((p) => `${p.seed} x${p.numRuns}`).join(', ')}; up to ${MAX_COMMANDS} commands a run`,
-        `fuzz: in this build: ${features.active.map((f) => f.name).join(', ') || 'none of the features to come'}`,
-        ...features.absent.map((a) => `fuzz: skipped ${a.name}: ${a.why}`),
-        ...features.unwired.map((f) => `fuzz: NOT WIRED ${f.name}`),
-        `fuzz: to run a seed again: npm run fuzz:book -- --seed=<seed> --runs=<runs>`,
-      ].join('\n'),
-    );
-    for (const { seed: s, numRuns } of plan) {
-      try {
-        await fc.assert(property(types), {
-          seed: s,
-          numRuns,
-          path,
-          // A run can take a while on a slow machine; a hang is a finding too (a deadlock), and is cut by the test's timeout.
-          verbose: fc.VerbosityLevel.None,
-          // The shrunk list is printed by fast-check; the log of the failing run is in the error.
-          reporter: undefined,
-        });
-      } catch (error) {
-        console.log(
-          `fuzz: FAILED on seed ${s} (${numRuns} runs). Run it again: npm run fuzz:book -- --seed=${s} --runs=${numRuns}${path ? ` (path ${path})` : ''}`,
-        );
-        throw error;
+  it(
+    'F-219-fuzz-runs: random sequences hold every rule of MONEY.md after every step',
+    async () => {
+      const types = makerTypes();
+      const seed = env('FUZZ_SEED');
+      const path = process.env.FUZZ_PATH?.trim() || undefined;
+      const plan =
+        seed !== undefined
+          ? [{ seed, numRuns: env('FUZZ_RUNS') ?? 100 }]
+          : [
+              ...FIXED_SEEDS.map((s) => ({ seed: s, numRuns: RUNS_PER_FIXED_SEED })),
+              { seed: Math.floor(Math.random() * 2 ** 31), numRuns: RANDOM_RUNS },
+            ];
+      const started = Date.now();
+      console.log(
+        [
+          `fuzz: makers ${types.join(', ')}; seeds ${plan.map((p) => `${p.seed} x${p.numRuns}`).join(', ')}; up to ${MAX_COMMANDS} commands a run`,
+          `fuzz: in this build: ${features.active.map((f) => f.name).join(', ') || 'none of the features to come'}`,
+          ...features.absent.map((a) => `fuzz: skipped ${a.name}: ${a.why}`),
+          ...features.unwired.map((f) => `fuzz: NOT WIRED ${f.name}`),
+          `fuzz: to run a seed again: npm run fuzz:book -- --seed=<seed> --runs=<runs>`,
+        ].join('\n'),
+      );
+      for (const { seed: s, numRuns } of plan) {
+        try {
+          await fc.assert(property(types), {
+            seed: s,
+            numRuns,
+            path,
+            // A run can take a while on a slow machine; a hang is a finding too (a deadlock), and is cut by the test's timeout.
+            verbose: fc.VerbosityLevel.None,
+            // The shrunk list is printed by fast-check; the log of the failing run is in the error.
+            reporter: undefined,
+          });
+        } catch (error) {
+          console.log(
+            `fuzz: FAILED on seed ${s} (${numRuns} runs). Run it again: npm run fuzz:book -- --seed=${s} --runs=${numRuns}${path ? ` (path ${path})` : ''}`,
+          );
+          throw error;
+        }
       }
-    }
-    console.log(
-      `fuzz: ${((Date.now() - started) / 1000).toFixed(1)} s (${[...times].map(([phase, ms]) => `${phase} ${(ms / 1000).toFixed(1)}`).join(', ')}). Covered: ${report()}`,
-    );
-    if (seed === undefined) {
-      // The run is quiet if it covers nothing: a floor of what the sequences must reach.
-      for (const tag of [
-        'trade filled',
-        'trade redeemed a pair',
-        'trade replayed',
-        'concurrent pair',
-        'resolve yes',
-        'resolve no',
-        'void done',
-      ]) {
-        expect(totals.get(tag) ?? 0, `the fuzz never reached "${tag}"`).toBeGreaterThan(0);
+      console.log(
+        `fuzz: ${((Date.now() - started) / 1000).toFixed(1)} s (${[...times].map(([phase, ms]) => `${phase} ${(ms / 1000).toFixed(1)}`).join(', ')}). Covered: ${report()}`,
+      );
+      if (seed === undefined) {
+        // The run is quiet if it covers nothing: a floor of what the sequences must reach.
+        for (const tag of [
+          'trade filled',
+          'trade redeemed a pair',
+          'trade replayed',
+          'concurrent pair',
+          'resolve yes',
+          'resolve no',
+          'void done',
+        ]) {
+          expect(totals.get(tag) ?? 0, `the fuzz never reached "${tag}"`).toBeGreaterThan(0);
+        }
       }
-    }
-  }, 900_000);
+    },
+    LONG_RUN_TIMEOUT_MS,
+  );
 
   it('F-219-fuzz-fade: with the gradual fade and no hold, pulls and re-quotes keep every rule of MONEY.md', async () => {
     // The scenario of the gradual fade (#219, owner Dec 5): resting orders pull the book maker's quotes a quarter at a
