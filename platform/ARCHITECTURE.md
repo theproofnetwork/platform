@@ -44,7 +44,8 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   Cookies hold only what belongs to a browser, not a person (the headline's A/B arm).
 - **The pro layout groups trading in two places** (#211). History, Prediction, Trades, Book and Holders are market data,
   so they share the chart tabs and follow the market selection. Book is available on problems with a book market
-  and shows every level in a scrollable pane that opens at the spread.
+  and shows every level in a scrollable pane that opens at the spread. The pro tabs share a 24 rem panel,
+  including controls and notes, so the trading widget stays in place. Lists scroll in the space that remains.
   Trades and Holders span all markets until a market is picked. The Holders table lists each account separately for
   each market so its shares and realised profit stay attached to that market. The outcome filter and share-column sort
   apply to the accounts in that market selection.

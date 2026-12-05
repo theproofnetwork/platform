@@ -114,8 +114,8 @@ export function BookDepthView({
   const toggle = <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />;
 
   return (
-    <section className={inTab ? undefined : 'mt-8'} aria-label="The book">
-      <div className={cn('flex items-center gap-3', inTab ? 'justify-end' : 'justify-between')}>
+    <section className={inTab ? 'flex min-h-0 flex-1 flex-col' : 'mt-8'} aria-label="The book">
+      <div className={cn('flex items-center gap-3', inTab ? 'shrink-0 justify-end' : 'justify-between')}>
         {!inTab && <SectionHeading>Book</SectionHeading>}
         <div className="flex items-center gap-3">
           {view && !inTab && (
@@ -142,7 +142,7 @@ export function BookDepthView({
           {toggle}
         </div>
       </div>
-      {view && <MakerState state={maker} className="mt-1" />}
+      {view && <MakerState state={maker} className="mt-1 shrink-0" />}
       {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
       {view &&
@@ -156,7 +156,7 @@ export function BookDepthView({
             pickRow
             stickyHeader
             label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
-            className="max-h-[22rem] focus-visible:outline-1 focus-visible:outline-ink"
+            className="min-h-0 max-h-none flex-1 focus-visible:outline-1 focus-visible:outline-ink"
             tabIndex={0}
           />
         ) : (

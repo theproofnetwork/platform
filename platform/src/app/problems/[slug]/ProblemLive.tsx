@@ -314,7 +314,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       pickedId={picked?.id ?? null}
       onHover={setHoveredId}
       onPick={(id) => select(id === picked?.id && several ? null : id)}
-      scrollClassName={pro ? 'max-h-[22rem]' : undefined}
+      inTab={pro}
     />
   );
   const book =
@@ -862,6 +862,31 @@ function DataSection({
   const last = f?.curve.at(-1)?.at;
   const predictionRange = ahead && last !== undefined && ahead[1] > now && ahead[1] <= last ? ahead : undefined;
 
+  const panelClassName = cn('pt-4', aside && 'h-96 overflow-y-auto');
+  const historyScale = charted && (
+    <div className="flex items-center gap-2 font-sans text-xs text-muted">
+      scale
+      {/* Underline the active scale. */}
+      <ToggleGroup.Root
+        type="single"
+        value={linear ? 'time' : 'trades'}
+        onValueChange={(v) => v && setLinear(v === 'time')}
+        aria-label="Space the history by trade or by time"
+        className="flex gap-2"
+      >
+        {(['trades', 'time'] as const).map((v) => (
+          <ToggleGroup.Item
+            key={v}
+            value={v}
+            className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
+          >
+            {v}
+          </ToggleGroup.Item>
+        ))}
+      </ToggleGroup.Root>
+    </div>
+  );
+
   return (
     <section
       aria-label="Markets"
@@ -883,31 +908,10 @@ function DataSection({
               </TabsTrigger>
             ))}
           </TabsList>
-          {tab === 'history' && charted && (
-            <div className="flex items-center gap-2 font-sans text-xs text-muted">
-              scale
-              {/* Plain words, the chosen one underlined: a quiet switch beside the tabs. */}
-              <ToggleGroup.Root
-                type="single"
-                value={linear ? 'time' : 'trades'}
-                onValueChange={(v) => v && setLinear(v === 'time')}
-                aria-label="Space the history by trade or by time"
-                className="flex gap-2"
-              >
-                {(['trades', 'time'] as const).map((v) => (
-                  <ToggleGroup.Item
-                    key={v}
-                    value={v}
-                    className="cursor-pointer underline-offset-4 hover:text-ink data-[state=on]:text-ink data-[state=on]:underline max-sm:-my-3 max-sm:px-1.5 max-sm:py-3"
-                  >
-                    {v}
-                  </ToggleGroup.Item>
-                ))}
-              </ToggleGroup.Root>
-            </div>
-          )}
+          {!aside && tab === 'history' && historyScale}
         </div>
-        <TabsContent value="history" className="pt-4">
+        <TabsContent value="history" className={panelClassName}>
+          {aside && historyScale && <div className="mb-1 flex justify-end">{historyScale}</div>}
           {charted ? (
             <>
               <PriceChart
@@ -933,7 +937,7 @@ function DataSection({
             <p className="py-10 text-center text-muted">No trades yet.</p>
           )}
         </TabsContent>
-        <TabsContent value="prediction" className="pt-4">
+        <TabsContent value="prediction" className={panelClassName}>
           {groups.length > 1 && (
             <label className="mb-3 inline-flex flex-wrap items-baseline gap-2 font-sans text-sm text-muted">
               Forecast for
@@ -993,7 +997,11 @@ function DataSection({
           )}
         </TabsContent>
         {extraTabs.map((name) => (
-          <TabsContent key={name} value={name} className="pt-4">
+          <TabsContent
+            key={name}
+            value={name}
+            className={cn(panelClassName, aside && 'flex flex-col data-[state=inactive]:hidden')}
+          >
             {panels[name]}
           </TabsContent>
         ))}
@@ -1016,7 +1024,7 @@ function Activity({
   pickedId,
   onHover,
   onPick,
-  scrollClassName = 'max-h-[32rem]',
+  inTab = false,
 }: {
   markets: MarketJson[];
   fills: Record<string, FillJson[]>;
@@ -1025,8 +1033,8 @@ function Activity({
   pickedId: string | null;
   onHover: (id: string | null) => void;
   onPick: (id: string) => void;
-  /** The scroll box's height. */
-  scrollClassName?: string;
+  /** Fills the space left by the controls in a pro market data tab. */
+  inTab?: boolean;
 }) {
   const [shown, setShown] = useState(TAPE_SHOWN);
   const several = markets.length > 1;
@@ -1039,7 +1047,7 @@ function Activity({
     <>
       {/* Picking a due date in "Solved by" shows its trades only (#78). */}
       {picked && several && (
-        <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
+        <p className="mb-2 flex shrink-0 items-center gap-2 font-sans text-[13px] text-muted">
           <span aria-hidden="true" className="size-2 rounded-full" style={{ background: colorOf(picked.id) }} />
           Trades {picked.label}
           <Button type="button" variant="link" onClick={() => onPick(picked.id)}>
@@ -1048,7 +1056,11 @@ function Activity({
         </p>
       )}
       {/* A box of its own height that loads older trades as it is scrolled to the end (#78). */}
-      <ScrollArea axis="y" scrollClassName={cn(scrollClassName, 'overflow-x-auto')}>
+      <ScrollArea
+        axis="y"
+        className={inTab && tape.length > 0 ? 'flex min-h-0 flex-1 flex-col' : undefined}
+        scrollClassName={cn('overflow-x-auto', inTab ? 'min-h-0 flex-1' : 'max-h-[32rem]')}
+      >
         <TapeTable
           fills={tape.slice(0, shown)}
           n={2}
@@ -1065,7 +1077,7 @@ function Activity({
         />
         {tape.length > shown && <LoadMore onVisible={() => setShown((n) => n + 30)} />}
       </ScrollArea>
-      {tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
+      {!inTab && tape.length === 0 && <p className="py-6 text-center text-muted">No trades yet.</p>}
     </>
   );
 }

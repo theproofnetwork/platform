@@ -149,7 +149,7 @@ export function ProblemHolders({
   const current = results?.scope === scope ? results : null;
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
         {picked && markets.length > 1 && (
           <p className="flex items-center gap-2 font-sans text-[13px] text-muted">
             <MarketDot color={colorOf(picked.id)} />
@@ -173,7 +173,7 @@ export function ProblemHolders({
       </div>
       {current ? (
         <>
-          {current.failed && <Fine>Some market holders could not be loaded.</Fine>}
+          {current.failed && <Fine className="shrink-0">Some market holders could not be loaded.</Fine>}
           {(current.markets.size > 0 || !current.failed) && (
             <MarketHoldersTable
               key={`${scope}:${filter}`}
@@ -246,7 +246,11 @@ export function MarketHoldersTable({
   const total = markets.reduce((count, market) => count + market.data.total, 0);
   return (
     <>
-      <ScrollArea axis="y" scrollClassName="max-h-[22rem] overflow-x-auto">
+      <ScrollArea
+        axis="y"
+        className={visible.length > 0 ? 'flex min-h-0 flex-1 flex-col' : undefined}
+        scrollClassName="min-h-0 flex-1 overflow-x-auto"
+      >
         <Table aria-label="Market holders">
           <thead className="sticky top-0 z-10 bg-bg">
             <tr>
@@ -316,7 +320,7 @@ export function MarketHoldersTable({
           Load more
         </Button>
       )}
-      <Fine>
+      <Fine className="shrink-0">
         {total > rows.length && `The first ${rows.length} of ${total} entries were loaded. `}
         {hasResults
           ? 'Resolved markets show shares held at resolution and what each account made.'
