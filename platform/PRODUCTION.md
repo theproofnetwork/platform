@@ -154,7 +154,7 @@ From [theproofnetwork/lean-verifier](https://github.com/theproofnetwork/lean-ver
    ```json
    {
      "slug": "lean-v2-9",
-     "name": "Lean 4 + Mathlib",
+     "name": "Lean 4",
      "description": "Checks a Lean 4 proof of the challenge’s theorem, with any Mathlib and dependencies that build with its Lean version. The statement must be unchanged, the proof may use only the standard axioms (propext, Quot.sound, Classical.choice), and three kernels (Lean’s own, nanoda and eink0rn) must each accept it. What it guarantees, and what it doesn’t: https://github.com/theproofnetwork/lean-verifier#readme",
      "locator": {
        "git": { "repoUrl": "https://github.com/theproofnetwork/lean-verifier", "commit": "<full commit of the tag>" },

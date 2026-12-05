@@ -414,7 +414,7 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
       .onConflictDoUpdate({ target: images.digest, set: { status: 'done', error: null } });
   }
   const lean = (commit: string, versions: Record<string, string>) => ({
-    name: 'Lean 4 + Mathlib',
+    name: 'Lean 4',
     description: LEAN_DESCRIPTION,
     locator: {
       git: { repoUrl, commit: sha1(commit), sha256: sha256(commit) },
