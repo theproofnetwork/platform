@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { orders, restingOrders, settings } from '@/db/schema';
 import { TRADE_FEE_BPS_KEY } from '@/server/settings';
+import { previewTimelineOrder } from '@/server/timeline-preview';
 import { api, personWithToken } from './api-client';
 import { balanceOf, closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
@@ -63,17 +64,25 @@ describe('timeline order tickets', () => {
     const belief = await api('POST', `${path}/order-preview`, { token, body: { kind: 'belief', belief: 0.5 } });
     expect(belief.status).toBe(200);
     expect(belief.body.filledMicro).toBe('0');
-    const order = { kind: 'limit', outcome: 'yes', side: 'buy', sharesMicro: quantity, limitLevel: 49 };
-    const resting = await api('POST', `${path}/order-preview`, { token, body: order });
+    const order = { outcome: 'yes', side: 'buy', sharesMicro: quantity, limitLevel: 50 };
+    const resting = await api('POST', `${path}/order-preview`, { token, body: { ...order, kind: 'limit' } });
     expect(resting.status).toBe(200);
-    expect(resting.body).toMatchObject({ filledMicro: '0', restingMicro: quantity, escrowMicro: '4900000' });
+    expect(resting.body).toMatchObject({ filledMicro: '0', restingMicro: quantity, escrowMicro: '5000000' });
     expect(await db.select().from(restingOrders).where(eq(restingOrders.accountId, trader.account.id))).toHaveLength(0);
 
-    const split = await api('POST', `${path}/order-preview`, { token, body: { ...order, limitLevel: 51 } });
+    const split = await api('POST', `${path}/order-preview`, {
+      token,
+      body: { ...order, limitLevel: 51, kind: 'limit' },
+    });
     expect(split.status).toBe(200);
     expect(BigInt(split.body.filledMicro)).toBeGreaterThan(0n);
     expect(BigInt(split.body.restingMicro)).toBeGreaterThan(0n);
     expect(BigInt(split.body.filledMicro) + BigInt(split.body.restingMicro)).toBe(BigInt(quantity));
+
+    const placed = await api('POST', `${path}/limit-orders`, { token, body: order });
+    expect(placed.status).toBe(201);
+    expect(placed.body.fill).toBeNull();
+    expect(placed.body.order).toMatchObject({ remainingMicro: quantity, escrowMicro: '5000000', status: 'open' });
   });
 
   it('sizes a belief quote within a cap including its fees', async () => {
@@ -90,5 +99,13 @@ describe('timeline order tickets', () => {
     expect(BigInt(result.body.feeMicro)).toBeGreaterThan(0n);
     expect(BigInt(total(result.body))).toBeLessThanOrEqual(1_000_000n);
     expect(result.body.positionAfter).toEqual({ yes: result.body.filledMicro, no: '0' });
+
+    const traderWithLessCash = await makeTrader('low-balance', 500_000n);
+    const balanceLimited = await previewTimelineOrder(market.marketId, traderWithLessCash.id, {
+      kind: 'belief',
+      belief: 0.9,
+    });
+    expect(balanceLimited.limitedBy).toContain('balance');
+    expect(BigInt(total(balanceLimited))).toBeLessThanOrEqual(500_000n);
   });
 });
