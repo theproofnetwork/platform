@@ -1,7 +1,7 @@
-import { and, asc, eq, sql } from 'drizzle-orm';
-import { restingOrders, type Market, type RestingOrder as RestingRow } from '@/db/schema';
+import { and, asc, eq, getTableColumns, sql } from 'drizzle-orm';
+import { accounts, restingOrders, type Market, type RestingOrder as RestingRow } from '@/db/schema';
 import type { RestingOrder } from '@/lib/matching';
-import { credit, type Executor } from './ledger';
+import { credit, type Db, type Executor } from './ledger';
 
 /**
  * The resting orders of a market, read and closed (issue #219, `lib/matching.ts`, `MONEY.md`). The rules of matching
@@ -16,6 +16,16 @@ import { credit, type Executor } from './ledger';
 
 export type { RestingRow };
 
+/**
+ * Cancels every open limit order of an account that may no longer trade (banned, asked to be deleted, made an admin),
+ * in every market, each buy's funds on hold given back (#219 review). Loaded when called: `limit-orders.ts` imports
+ * much of the engine, and the account modules that call this are imported by it.
+ */
+export async function cancelOrdersOfBarred(accountId: string, database: Db): Promise<string[]> {
+  const { cancelAllLimitOrders } = await import('./limit-orders');
+  return cancelAllLimitOrders(accountId, null, database);
+}
+
 /** A resting row as `lib/matching.ts` reads it. */
 export function matchView(row: RestingRow): RestingOrder {
   return {
@@ -29,12 +39,24 @@ export function matchView(row: RestingRow): RestingOrder {
   };
 }
 
-/** A market's open orders, oldest first. Read under the market's lock: nothing else writes them. */
+/**
+ * A market's open orders that can trade, oldest first. Read under the market's lock: nothing else writes them. An
+ * order whose owner may not trade (banned, deleted or asked to be, an admin's) is left out (#219 review): its orders
+ * are cancelled when that happens (`cancelOrdersOfBarred`), and this is the second guard, so no order meets one.
+ */
 export async function openOrdersOf(ex: Executor, marketId: string): Promise<RestingRow[]> {
   return ex
-    .select()
+    .select(getTableColumns(restingOrders))
     .from(restingOrders)
-    .where(and(eq(restingOrders.marketId, marketId), eq(restingOrders.status, 'open')))
+    .innerJoin(accounts, eq(accounts.id, restingOrders.accountId))
+    .where(
+      and(
+        eq(restingOrders.marketId, marketId),
+        eq(restingOrders.status, 'open'),
+        sql`${accounts.bannedAt} is null and ${accounts.deletedAt} is null and ${accounts.deletionRequestedAt} is null
+          and not (${accounts.isAdmin} and not ${accounts.isPlatform})`,
+      ),
+    )
     .orderBy(asc(restingOrders.seq));
 }
 

@@ -6,6 +6,7 @@ import { reconcileBalances } from '@/server/ledger';
 import { getMaker } from '@/server/makers';
 import { checkMoney } from '@/server/money-check';
 import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
+import { isFadeForm } from '@/lib/book-fade-params';
 import { cost as lmsrCost, prices as lmsrPrices } from '@/lib/lmsr';
 import { db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from '../helpers';
 import { COLLATERAL_UNITS, GRANT_UNITS, makerOf, Model, stateOf, type MMarket } from './model';
@@ -223,6 +224,9 @@ export class World {
       if (row) {
         m.status = row.status as MMarket['status'];
         m.paused = row.paused;
+        // The fade (MONEY.md 12) keeps the book's state in `maker_params`: an order near the price may change it, and the
+        // model prices from what is stored. `b` stays frozen (invariant 4); the fade's own tests hold the rest.
+        if (m.maker === 'book' && isFadeForm(row.params)) m.params = row.params;
       }
       m.held = new Map();
       for (const [key, value] of snap.values) {
