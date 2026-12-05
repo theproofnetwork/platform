@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { forecastGroups, forecastLabel } from '@/lib/forecast';
+import { forecastGroups, forecastLabel, forecastPair } from '@/lib/forecast';
 import { useEffect, useState } from 'react';
 import { listen, say } from '@/lib/ticket-link';
 import type { MarketJson, OutcomeLabel, PositionJson, QuoteJson } from '@/components/market-types';
@@ -291,7 +291,14 @@ export function TradeBox({
               {markets.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.label.replace(/^by /, '')}
-                  {mixed && ` · ${forecastLabel(m, markets)}`}
+                  {mixed &&
+                    ` · ${
+                      markets.some(
+                        (other) => other.verifier.name === m.verifier.name && forecastPair(other) !== forecastPair(m),
+                      )
+                        ? forecastLabel(m, markets)
+                        : m.verifier.name
+                    }`}
                 </option>
               ))}
             </select>

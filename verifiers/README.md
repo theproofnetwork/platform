@@ -96,7 +96,9 @@ Say what it checks with in `versions`, e.g. `"versions": {"lean": "v4.34.0-rc2"}
 ## Challenge presentation
 
 Put challenge presentation in `presentation.challenge`. Use `titleFrom` to suggest the editable market
-title from a declared string field. Use `rules.text` for what traders should know and `rules.docsPath`
+title from a declared string field. Set `titleStyle` to `identifier` to turn a dotted identifier into a readable title.
+Use `moduleFromLink` with a `field` and an `extension` to turn a pinned file link into a dotted module name.
+Use `rules.text` for what traders should know and `rules.docsPath`
 for a file in the verifier repository, linked at the registered commit. Any declared field can have an
 `example` that passes that field's validation.
 

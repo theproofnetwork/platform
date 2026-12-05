@@ -181,6 +181,13 @@ export const SubmissionMethodPresentation = z.strictObject({
 export type SubmissionMethodPresentation = z.infer<typeof SubmissionMethodPresentation>;
 export const ChallengePresentation = z.strictObject({
   titleFrom: FieldName.optional(),
+  titleStyle: z.enum(['text', 'identifier']).optional(),
+  moduleFromLink: z
+    .strictObject({
+      field: FieldName,
+      extension: z.string().regex(/^\.[a-z0-9][a-z0-9.+-]{0,20}$/),
+    })
+    .optional(),
   rules: z
     .strictObject({
       text: z.string().trim().min(1).max(4000),
@@ -267,6 +274,13 @@ export const Manifest = z
       (!Object.hasOwn(fields, display.titleFrom) || fields[display.titleFrom].type !== 'string')
     ) {
       fail('presentation.challenge.titleFrom must name a challenge string field');
+    }
+    if (display?.titleStyle && !display.titleFrom) fail('titleStyle needs titleFrom');
+    if (display?.moduleFromLink) {
+      const field = display.moduleFromLink.field;
+      if (source.length === 0 || !Object.hasOwn(fields, field) || fields[field].type !== 'string') {
+        fail('moduleFromLink needs a challenge repository and a string field');
+      }
     }
     const preview = display?.statement?.source;
     if (preview?.kind === 'snapshotFile') {

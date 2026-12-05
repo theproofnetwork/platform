@@ -1,6 +1,6 @@
 'use client';
 
-import { RepositoryPath } from '@/lib/contract/parameters';
+import { FORMATS, RepositoryPath } from '@/lib/contract/parameters';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -376,13 +376,18 @@ export function NewForm({
   const fields = Object.entries(verifier?.fields ?? {});
   const display = verifier?.presentation;
   const snapshot = display?.statement?.source;
-  const path = snapshot?.kind === 'snapshotFile' ? pinnedFilePath(repo) : null;
+  const moduleLink = display?.moduleFromLink;
+  const path = pinnedFilePath(repo);
+  const localPath = RepositoryPath.safeParse(path).data;
+  const moduleName =
+    moduleLink && localPath?.endsWith(moduleLink.extension)
+      ? localPath.slice(0, -moduleLink.extension.length).replaceAll('/', '.')
+      : null;
   const moduleField = display?.statement
     ? undefined
     : fields.find(([, field]) => field.type === 'string' && field.format === 'lean_module');
-  const sourceField = snapshot?.kind === 'snapshotFile' ? snapshot.pathField : moduleField?.[0];
-  const suggested =
-    snapshot?.kind === 'snapshotFile' ? (RepositoryPath.safeParse(path).success ? path : null) : source.module;
+  const sourceField = snapshot?.kind === 'snapshotFile' ? snapshot.pathField : (moduleLink?.field ?? moduleField?.[0]);
+  const suggested = snapshot?.kind === 'snapshotFile' ? localPath : moduleLink ? moduleName : source.module;
   const field = sourceField ? verifier?.fields[sourceField] : undefined;
   const sourceSuggestion =
     verifier?.source === 'required' &&
@@ -390,19 +395,28 @@ export function NewForm({
     field?.type === 'string' &&
     suggested &&
     suggested.length <= field.maxLength &&
+    FORMATS[field.format].test(suggested) &&
     inputs[sourceField] === undefined
       ? suggested
       : null;
   const values = sourceField && sourceSuggestion ? { ...inputs, [sourceField]: sourceSuggestion } : inputs;
   const theoremField = fields.find(([, spec]) => spec.type === 'string' && spec.format === 'lean_name');
   const titleField = display?.titleFrom ? verifier?.fields[display.titleFrom] : undefined;
+  const pathExample =
+    field?.type === 'string' && typeof field.example === 'string' && snapshot?.kind === 'snapshotFile'
+      ? field.example
+      : moduleField || moduleLink
+        ? 'File.lean'
+        : 'challenge.txt';
   const suggestedTitle = display?.titleFrom ? values[display.titleFrom] : undefined;
   const title =
     editedTitle ??
     (display?.titleFrom
-      ? typeof suggestedTitle === 'string' && suggestedTitle.trim().length <= 300
-        ? suggestedTitle.trim()
-        : ''
+      ? display.titleStyle === 'identifier'
+        ? suggestedMarketTitle(suggestedTitle)
+        : typeof suggestedTitle === 'string' && suggestedTitle.trim().length <= 300
+          ? suggestedTitle.trim()
+          : ''
       : suggestedMarketTitle(theoremField ? inputs[theoremField[0]] : undefined));
 
   function changeRepo(text: string) {
@@ -458,7 +472,7 @@ export function NewForm({
                   name="repository"
                   value={repo}
                   onChange={(e) => changeRepo(e.target.value)}
-                  placeholder="https://github.com/you/repo/blob/<commit>/File.lean"
+                  placeholder={`https://github.com/you/repo/blob/<commit>/${pathExample}`}
                   autoComplete="off"
                   spellCheck={false}
                   disabled={disabled}
@@ -508,7 +522,7 @@ export function NewForm({
           name="title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          placeholder="There are infinitely many twin primes"
+          placeholder={typeof titleField?.example === 'string' ? titleField.example : 'A short title for the challenge'}
           maxLength={300}
           disabled={disabled}
           required
