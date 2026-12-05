@@ -20,8 +20,6 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 
 ## 2026-12-04 Votes, institutions, profiles and more
 
-> **From the team:** (placeholder, the owner writes this line)
-
 - Comments can be voted up and down, and the discussion has a Top sort. A comment far below zero starts folded, and any comment and its replies fold with the [–] at its left.
 - You can change your handle, once every 30 days, and delete your account, both on the account page. A deleted account is removed after 7 days; signing in before that cancels it.
 - Institutions have pages: a ranking of institutions at `/institutions`, a page for each one, and a comparison of up to four side by side. The rankings and an institution's page have a share button and show a preview picture when the link is pasted.
