@@ -15,6 +15,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   its shorthand label ("by 31 Jan 2027", so a position reads "NO @ by 31 Jan 2027"), its question, and the problem's question.
   The only kind is `solved_by` (challenge, verifier, due date); a new kind is an entry there plus how it resolves.
   Comments live on the problem, so they outlive every market's due date.
+- **Linked problems and discussions share the problem page's scrollable preview rows** (#18, #78).
+  Description links preview the problem card. Discussion links preview the author's comment excerpt and open that
+  comment directly, so the boxes stay compact and readers can see why a discussion is linked before opening it.
 - **A verifier is a manifest and the container images it names.**
   The platform runs each of its steps in a sandbox of its own.
   Lean is the default, and for now the only one.
