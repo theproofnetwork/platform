@@ -45,7 +45,7 @@ import {
   STARTING_MICRO,
   totalBalance,
 } from './helpers';
-import { personWithSession, signIn } from './sessions';
+import { expectSignedIn, personWithSession, signIn } from './sessions';
 
 // Transfers are paused (#285); the page of a deleted account is looked at as it is when they are on.
 vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
@@ -143,7 +143,7 @@ describe('POST /me/delete: asking (#360)', () => {
   it('F-360-AC14: not the platform’s account, an admin’s, the house’s, or one with no sign-in', async () => {
     const site = await personWithSession('site');
     const platform = await setPlatformAccount(site.account, db);
-    const res = await ask(site.cookie, platform.handle);
+    const res = await ask(await expectSignedIn(site.email), platform.handle);
     expect(res.status).toBe(403);
 
     const boss = await personWithSession('boss');

@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, comments, markets, orders, submissions } from '@/db/schema';
 import { setAdmin } from '@/server/admins';
-import { createAccount, setPlatformAccount } from '@/server/accounts';
+import { createAccount, platformAccount } from '@/server/accounts';
 import { postComment } from '@/server/comments';
 import { resolve } from '@/server/engine';
 import { resetLiveVisitorsCache } from '@/server/live-visitors';
@@ -40,7 +40,7 @@ async function buy(who: Person, marketId: string, shares = '2000000') {
  *
  * - people: alice (made 40 days ago), bob (3 days ago), six from "Big U" (now), the platform's own account, an
  *   admin and a team member (not counted); one agent made now; every market's maker is the house (not counted);
- * - fills: bob now, the platform now, alice 10 days ago, a Big U person 40 days ago;
+ * - fills: bob now, a fill the platform account placed before it became official, alice 10 days ago, a Big U person 40 days ago;
  * - markets: m1 open, m2 solved by a proof now, m3 opened 40 days ago and resolved NO then;
  * - proofs: a passed one 2 days ago (the solution), a rejected one now, a passed one 40 days ago;
  * - comments: two now, one removed, one 40 days ago.
@@ -55,7 +55,6 @@ async function aSite() {
     bigU.push(p);
   }
   const site = await personWithToken('site');
-  await setPlatformAccount(site.account, db);
   const staff = await personWithToken('staff');
   await db.update(accounts).set({ institution: 'qedmarket' }).where(eq(accounts.id, staff.account.id));
   const boss = await personWithToken('boss');
@@ -82,6 +81,12 @@ async function aSite() {
 
   await buy(bob, m1.marketId);
   await buy(site, m1.marketId);
+  const currentPlatform = await platformAccount(db);
+  await db
+    .update(accounts)
+    .set({ isPlatform: false, handle: 'retired-site-fixture', isHouse: true })
+    .where(eq(accounts.id, currentPlatform.id));
+  await db.update(accounts).set({ isPlatform: true, handle: 'qedmarket' }).where(eq(accounts.id, site.account.id));
   const aliceFill = await buy(alice, m2.marketId, '1000000');
   const uniFill = await buy(bigU[0], m2.marketId, '3000000');
   await db
@@ -265,7 +270,7 @@ describe('the site’s numbers (#372)', () => {
 describe('AI agents that trade (#372)', () => {
   it('F-372-AC12: agents active in each period are the agents among the active traders, not the platform’s own', async () => {
     const { bob, bigU, site } = await aSite();
-    // Fills: bob now, the platform now, alice 10 days ago, a Big U person 40 days ago. None of them is an agent yet.
+    // Fills: bob now, a fill the platform account placed before it became official, alice 10 days ago, a Big U person 40 days ago. None of them is an agent yet.
     for (const period of STATS_PERIODS) expect((await computeSiteStats(period, db)).trading.activeAgents).toBe(0);
 
     // Bob (a fill now) and the platform account (a fill now, but never counted) become agents; so does a Big U

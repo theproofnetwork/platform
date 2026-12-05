@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts } from '@/db/schema';
 import { setAdmin } from '@/server/admins';
-import { setPlatformAccount } from '@/server/accounts';
+import { platformAccount } from '@/server/accounts';
 import { ranking } from '@/server/views';
 import { api, personWithToken } from './api-client';
 import { asStaff, closePool, db, makeMarket, resetDatabase } from './helpers';
@@ -28,22 +28,31 @@ async function buy(token: string, marketId: string) {
 const handles = async (path: string) => (await api('GET', path)).body.items.map((i: { handle: string }) => i.handle);
 
 describe('the platform account on the ranking (#299)', () => {
-  it('F-299-AC1: the platform’s own account is on no ranking and no board, though it trades', async () => {
+  it('F-299-AC1: the platform’s own account is on no ranking and no board, even with a historical trade', async () => {
     const alice = await personWithToken('alice');
     const house = await personWithToken('site');
-    const platform = await setPlatformAccount(house.account, db);
-    await db.update(accounts).set({ institution: 'Site Institute' }).where(eq(accounts.id, platform.id));
+    const platform = await platformAccount(db);
     const m = await makeMarket(alice.account.id, 'open', 'Still open');
     await buy(house.token, m.marketId);
+    // The trade predates the platform designation. Keep its original ledger and position.
+    await db
+      .update(accounts)
+      .set({ isPlatform: false, handle: 'retired-site-fixture' })
+      .where(eq(accounts.id, platform.id));
+    const [historical] = await db
+      .update(accounts)
+      .set({ isPlatform: true, handle: 'qedmarket', institution: 'Site Institute' })
+      .where(eq(accounts.id, house.account.id))
+      .returning();
 
-    expect(await handles('/ranking')).not.toContain(platform.handle);
+    expect(await handles('/ranking')).not.toContain(historical.handle);
     expect(await handles('/ranking?institution=Site%20Institute')).toEqual([]);
     expect((await api('GET', '/ranking/institutions')).body.items.map((i: { name: string }) => i.name)).not.toContain(
       'Site Institute',
     );
     // Not even its own view of the ranking has a row for it.
-    expect((await ranking({ limit: 100, agents: true, viewer: platform.id })).map((r) => r.handle)).not.toContain(
-      platform.handle,
+    expect((await ranking({ limit: 100, agents: true, viewer: historical.id })).map((r) => r.handle)).not.toContain(
+      historical.handle,
     );
   });
 

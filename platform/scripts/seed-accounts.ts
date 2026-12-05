@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { user } from '@/db/auth-schema';
 import { accounts, type Account } from '@/db/schema';
-import { ensureAccountForUser } from '@/server/accounts';
+import { ensureAccountForUser, platformAccount } from '@/server/accounts';
 import { getAuth } from '@/server/better-auth';
 import type { Db } from '@/server/ledger';
 
@@ -43,8 +43,12 @@ export async function upsertSeedAccount(
   } else {
     await ctx.internalAdapter.updatePassword(u.id, hash);
   }
-  await ensureAccountForUser({ id: u.id, name: u.name, email: u.email }, database);
-  if (kind === 'admin') await database.update(accounts).set({ isAdmin: true }).where(eq(accounts.userId, u.id));
+  if (kind === 'admin') {
+    const platform = await platformAccount(database);
+    await database.update(accounts).set({ isAdmin: true, userId: u.id }).where(eq(accounts.id, platform.id));
+  } else {
+    await ensureAccountForUser({ id: u.id, name: u.name, email: u.email }, database);
+  }
   const [account] = await database.select().from(accounts).where(eq(accounts.userId, u.id));
   return account;
 }

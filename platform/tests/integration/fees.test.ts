@@ -51,7 +51,7 @@ function feeOf(shares: bigint, cost: bigint, bps: bigint): bigint {
 
 const marketRow = async (id: string) => (await db.select().from(markets).where(eq(markets.id, id)))[0];
 const treasuryBalance = async () =>
-  (await db.select().from(accounts).where(eq(accounts.handle, 'house:treasury')))[0]?.balanceMicro ?? 0n;
+  (await db.select().from(accounts).where(eq(accounts.isPlatform, true)))[0]?.balanceMicro ?? 0n;
 
 async function expectBooksAdd(granted: bigint): Promise<void> {
   const report = await checkMoney(db);
@@ -248,7 +248,7 @@ describe('the trade fee (issue #408)', () => {
   });
 
   it('F-408-fee-gift: a market the treasury funded (a free creation, #381) pays its remainder and its fees to the treasury, not to its creator; a void gives every fee back', async () => {
-    const creator = await makeTrader('creator');
+    const creator = await makeTrader('creator', undefined, 1);
     const alice = await makeTrader('alice');
     await givenGiftTreasury(2n);
     await configure(500, 5000);
@@ -273,7 +273,7 @@ describe('the trade fee (issue #408)', () => {
   });
 
   it('F-408-fee-gift-void: voiding a market the treasury funded gives the treasury its collateral and every trader its fees back', async () => {
-    const creator = await makeTrader('creator');
+    const creator = await makeTrader('creator', undefined, 1);
     const alice = await makeTrader('alice');
     const admin = await makeTrader('admin', 0n);
     await db.update(accounts).set({ isAdmin: true }).where(eq(accounts.id, admin.id));

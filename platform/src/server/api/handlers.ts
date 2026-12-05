@@ -6,7 +6,7 @@ import { accounts } from '@/db/schema';
 import { redeemAgentCode, requestAgentCode, issueAgentCode } from '../agent-codes';
 import { answerAgentLink, pollAgentLink, startAgentLink } from '../agent-links';
 import { acceptTerms, requireCurrentTerms, setDisplayName } from '../accounts';
-import { requireCanTrade } from '../admins';
+import { requireCanOpenMarket, requireCanTrade } from '../admins';
 import { authenticate, requireAuth, requireSession, type Principal } from '../auth';
 import { banAccount, findBan, liftBan } from '../bans';
 import { requestDeletion } from '../deletion';
@@ -327,7 +327,7 @@ export const getMarket = route(async (req, params) => {
 
 export const postMarket = route(async (req) => {
   const principal = await requireAuth(req, 'trade');
-  requireCanTrade(principal.account);
+  requireCanOpenMarket(principal.account);
   const body = await parseBody(req, S.CreateMarketRequest);
   // Before a new challenge is made for it: a collateral outside the limits (issue #386) opens nothing.
   engine.chosenCollateralMicro(body.collateralMicro);
@@ -992,7 +992,7 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
   return {
     ...views.presentAccount(account),
     freeMarketCreations: account.freeMarketCreations,
-    marketGiftAvailable: await engine.marketGiftAvailable(account),
+    marketGiftAvailable: engine.marketGiftAvailable(account),
     // Nothing can be sent while transfers are paused (issue #285).
     sendableMicro: TRANSFERS_ENABLED ? await sendableMicro(account) : 0n,
     availableMicro: account.balanceMicro,

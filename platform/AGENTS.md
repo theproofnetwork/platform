@@ -111,9 +111,9 @@ The money model (sources, sinks, stores, rounding) is written out in `MONEY.md`.
 9. **Verification can't touch markets or play money.** Its Worker's database role writes only the schema `verify`
    (`src/db/grants.ts`), and a node never sends a verdict (`src/lib/contract/verdict.ts` decides it).
 10. **The client IP is read in one place only:** from `Cf-Connecting-Ip`, by `clientIp()`.
-11. **QED has a fixed supply, and the platform can never run out.**
-    Nothing mints after the genesis mint: grants come from the treasury, and fees go back to it.
-    Every payout is covered by tokens already locked in its market.
+11. **Changes in supply are recorded as ledger grants.**
+    New accounts get a starting grant. When a gift market opens, the treasury mints only the shortfall in its
+    collateral contribution. Market payouts are covered by tokens locked in the market.
 
 ## Working together
 

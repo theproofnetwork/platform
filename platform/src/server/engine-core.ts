@@ -2,7 +2,7 @@ import { and, asc, eq, lte } from 'drizzle-orm';
 import * as schema from '@/db/schema';
 import { markets, outcomes, submissions } from '@/db/schema';
 import type { Held, Side } from '@/lib/redeem';
-import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
+import { MARKET_OPENING_BARRED_MESSAGE, marketOpeningBarred, TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
 import { EngineError } from './errors';
 import { getMaker, type MakerState, type MarketMaker } from './makers';
 import type { Executor } from './ledger';
@@ -97,10 +97,19 @@ export async function lockMarket(tx: Executor, marketId: string): Promise<schema
  * Check the trader or creator under the account lock. A ban takes the same lock (issue #80), so a request
  * already past the API check can't slip in after a ban commits. Admins are also refused (#335).
  */
-export function requireTradingAccount(account: schema.Account | undefined, accountId: string): schema.Account {
+export function requireTradingAccount(
+  account: schema.Account | undefined,
+  accountId: string,
+  action: 'trade' | 'open_market' = 'trade',
+): schema.Account {
   if (!account) throw new EngineError('not_found', `no account ${accountId}`);
   if (account.bannedAt) throw new EngineError('account_banned', 'this account is banned: it can read, but not write');
-  if (tradingBarred(account)) throw new EngineError('admin_cannot_trade', TRADING_BARRED_MESSAGE);
+  if (action === 'open_market' ? marketOpeningBarred(account) : tradingBarred(account)) {
+    throw new EngineError(
+      'admin_cannot_trade',
+      action === 'open_market' ? MARKET_OPENING_BARRED_MESSAGE : TRADING_BARRED_MESSAGE,
+    );
+  }
   return account;
 }
 

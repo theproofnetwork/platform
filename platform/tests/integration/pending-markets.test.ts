@@ -7,7 +7,17 @@ import { marketCollateralMicro } from '@/server/engine';
 import { settlePendingMarkets } from '@/server/pending-markets';
 import { decideCheck, standInChecking } from '../../scripts/stand-in';
 import { api, personWithToken } from './api-client';
-import { balanceOf, closePool, db, givenGiftTreasury, makeChallenge, makeVerifier, resetDatabase } from './helpers';
+import {
+  balanceOf,
+  closePool,
+  db,
+  givenGiftTreasury,
+  makeChallenge,
+  makeVerifier,
+  resetDatabase,
+  totalBalance,
+  clearMarketGift,
+} from './helpers';
 
 /**
  * Issue #72: a market asked for while the verifier still checks its challenge
@@ -36,10 +46,11 @@ async function checkingVerifier() {
   return verifier;
 }
 
-async function setup() {
+async function setup({ withGift = false } = {}) {
   const verifier = await checkingVerifier();
   const challenge = await makeChallenge('collatz', verifier.id);
   const alice = await personWithToken('alice');
+  if (!withGift) await clearMarketGift(alice.account.id);
   const pair = { challengeId: challenge.id, verifierId: verifier.id };
   return { verifier, challenge, alice, pair };
 }
@@ -111,11 +122,12 @@ describe('pending markets (issue #72)', () => {
   });
 
   it('uses a gift for a pending market’s standard collateral and only charges the excess', async () => {
-    const { challenge, alice, pair } = await setup();
+    const { challenge, alice, pair } = await setup({ withGift: true });
     const collateral = marketCollateralMicro();
     const extra = 50_000_000n;
-    const treasuryId = await givenGiftTreasury(2n);
+    const treasuryId = await givenGiftTreasury(0n);
     const before = await balanceOf(alice.account.id);
+    const supply = await totalBalance();
     const request = (days: number) =>
       api('POST', '/markets', {
         token: alice.token,
@@ -135,7 +147,7 @@ describe('pending markets (issue #72)', () => {
       freeMarketCreations: 1,
       marketGiftAvailable: true,
     });
-    expect(await balanceOf(treasuryId)).toBe(2n * collateral);
+    expect(await totalBalance()).toBe(supply);
     expect(await balanceOf(alice.account.id)).toBe(before);
 
     await decideCheck(db, pair, { verdict: 'passed', reason: 'ok' });
@@ -156,14 +168,15 @@ describe('pending markets (issue #72)', () => {
       gifted: true,
       sponsoredCollateralMicro: String(collateral),
     });
-    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await balanceOf(treasuryId)).toBe(0n);
     expect(await balanceOf(alice.account.id)).toBe(before - extra);
+    expect(await totalBalance()).toBe(supply + collateral);
   });
 
   it('keeps the gift when a pending market fails because the creator can no longer pay the excess', async () => {
-    const { challenge, alice, pair } = await setup();
+    const { challenge, alice, pair } = await setup({ withGift: true });
     const collateral = marketCollateralMicro();
-    const treasuryId = await givenGiftTreasury(1n);
+    const treasuryId = await givenGiftTreasury(0n);
     const extra = 50_000_000n;
     const pending = await api('POST', '/markets', {
       token: alice.token,
@@ -187,7 +200,7 @@ describe('pending markets (issue #72)', () => {
     });
     expect((await api('GET', '/me', { token: alice.token })).body.freeMarketCreations).toBe(1);
     expect(await balanceOf(alice.account.id)).toBe(extra - 1n);
-    expect(await balanceOf(treasuryId)).toBe(collateral);
+    expect(await balanceOf(treasuryId)).toBe(0n);
     expect(await db.select().from(markets)).toEqual([]);
   });
 
@@ -222,6 +235,7 @@ describe('pending markets (issue #72)', () => {
     const opening = (await ask(alice.token, challenge.slug)).body;
     const late = (await ask(alice.token, challenge.slug, inDays(1))).body;
     const broke = await personWithToken('carol');
+    await clearMarketGift(broke.account.id);
     const unpaid = (await ask(broke.token, challenge.slug, inDays(2))).body;
     // The due date passes, and carol spends her balance, while it is checked.
     await db
@@ -243,6 +257,7 @@ describe('pending markets (issue #72)', () => {
   it('I72-AC6: what can be refused at once is refused at once', async () => {
     const { challenge, alice } = await setup();
     const poor = await personWithToken('dave');
+    await clearMarketGift(poor.account.id);
     await db.update(accounts).set({ balanceMicro: 0n }).where(eq(accounts.id, poor.account.id));
     expect((await ask(poor.token, challenge.slug)).body.error.code).toBe('insufficient_balance');
     expect((await ask(alice.token, challenge.slug, new Date(Date.now() - 1000).toISOString())).body.error.code).toBe(

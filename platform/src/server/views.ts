@@ -1987,11 +1987,8 @@ export async function accountSettlements(
       const payouts = held.reduce((s, p) => s + p.payoutMicro, 0n);
       const sponsored = marketSponsoredCollateral(market);
       const funded =
-        market.collateralSponsorId === accountId
-          ? sponsored
-          : market.createdBy === accountId
-            ? market.collateralMicro - sponsored
-            : 0n;
+        (market.collateralSponsorId === accountId ? sponsored : 0n) +
+        (market.createdBy === accountId ? market.collateralMicro - sponsored : 0n);
       return {
         marketId: market.id,
         marketSlug: market.slug,

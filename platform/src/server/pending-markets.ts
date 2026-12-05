@@ -14,7 +14,7 @@ import {
 } from '@/db/schema';
 import { renderMail } from '@/lib/mail-html';
 import { marketPath, pendingMarketPath } from '@/lib/paths';
-import { TRADING_BARRED_MESSAGE, tradingBarred } from '@/lib/staff';
+import { MARKET_OPENING_BARRED_MESSAGE, marketOpeningBarred } from '@/lib/staff';
 import { ApiError } from './api/errors';
 import { checkState, requireChecked } from './compute/challenge';
 import {
@@ -91,7 +91,7 @@ export async function askForMarket(
   }
   const [creator] = await database.select().from(accounts).where(eq(accounts.id, input.creatorId));
   const collateral = chosenCollateralMicro(input.collateralMicro);
-  const giftAvailable = creator !== undefined && (await marketGiftAvailable(creator, database));
+  const giftAvailable = creator !== undefined && marketGiftAvailable(creator);
   if (input.requireGift) requireMarketGift(giftAvailable);
   const creatorCollateral = collateral - (giftAvailable ? marketCollateralMicro() : 0n);
   if (!creator || creator.balanceMicro < creatorCollateral) {
@@ -231,8 +231,8 @@ async function settleOne(row: PendingMarket, database: Db, now: Date): Promise<D
     return fail(row, 'account_banned', 'the account that asked for it was banned', database, now);
   }
   // Or made an admin since (#335): an admin's account opens no markets either.
-  if (creator && tradingBarred(creator)) {
-    return fail(row, 'admin_cannot_trade', TRADING_BARRED_MESSAGE, database, now);
+  if (creator && marketOpeningBarred(creator)) {
+    return fail(row, 'admin_cannot_trade', MARKET_OPENING_BARRED_MESSAGE, database, now);
   }
   const check = await checkState(challenge, verifier, database, now, true);
   if (check.state === 'running') return null;

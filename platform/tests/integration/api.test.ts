@@ -31,7 +31,7 @@ describe('the API, as an agent uses it', () => {
       body: { challenge: challenge.slug, verifier: 'lean', dueAt: IN_30_DAYS() },
     });
     expect(created.status).toBe(201);
-    expect(created.body.status).toBe('open');
+    expect(created.body).toMatchObject({ status: 'open', gifted: true });
     const id = created.body.id;
 
     const market = await api('GET', `/markets/${created.body.slug}`);
@@ -100,7 +100,8 @@ describe('the API, as an agent uses it', () => {
 
     const me = await api('GET', '/me', { token: alice.token });
     expect(me.body.handle).toBe('alice');
-    expect(BigInt(me.body.balanceMicro)).toBeLessThan(1_000_000_000n);
+    expect(me.body.balanceMicro).toBe(alice.account.balanceMicro.toString());
+    expect(me.body.freeMarketCreations).toBe(0);
   });
 
   it('answers errors in the one shape', async () => {

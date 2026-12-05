@@ -50,7 +50,7 @@ const yesPrice = (q0: number, q1: number) => (1 + (q0 - q1) / Math.hypot(q0 - q1
 
 const marketRow = async (id: string) => (await db.select().from(markets).where(eq(markets.id, id)))[0];
 const treasuryBalance = async () =>
-  (await db.select().from(accounts).where(eq(accounts.handle, 'house:treasury')))[0]?.balanceMicro ?? 0n;
+  (await db.select().from(accounts).where(eq(accounts.isPlatform, true)))[0]?.balanceMicro ?? 0n;
 
 async function expectBooksAdd(granted: bigint): Promise<void> {
   expect((await checkMoney(db)).problems).toEqual([]);

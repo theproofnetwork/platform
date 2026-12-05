@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { accounts, ledgerEntries, markets } from '@/db/schema';
 import { createMarket, resolve } from '@/server/engine';
 import { api, personWithToken } from './api-client';
-import { balanceOf, closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
+import { balanceOf, clearMarketGift, closePool, db, makeChallenge, makeVerifier, resetDatabase } from './helpers';
 
 /**
  * Issue #121: when a market resolves, the engine zeroes its positions, so they
@@ -66,6 +66,7 @@ const settlementsOf = async (token: string, query = '') =>
 describe('settlements (issue #121)', () => {
   it('I121: a YES resolution pays each winning share, nothing for a losing one, and returns the rest to the creator', async () => {
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     const bob = await personWithToken('bob');
     const carol = await personWithToken('carol');
     await makeVerifier('lean');
@@ -177,6 +178,7 @@ describe('settlements (issue #121)', () => {
 
   it('I121: the portfolio shows each payout and the collateral returned, in money', async () => {
     const alice = await personWithToken('alice');
+    await clearMarketGift(alice.account.id);
     const bob = await personWithToken('bob');
     await makeVerifier('lean');
     const market = await openMarket(alice.token, 'on-the-page');
@@ -218,6 +220,7 @@ describe('settlements (issue #121)', () => {
     vi.stubEnv('MARKET_COLLATERAL_MICRO', '1000000');
     try {
       const alice = await personWithToken('alice');
+      await clearMarketGift(alice.account.id);
       await makeVerifier('lean');
       const made = [];
       for (let i = 0; i < 26; i++) {

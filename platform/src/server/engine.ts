@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { getDb } from '@/db';
 import { isUniqueViolation, pgConstraint } from '@/db/errors';
 import * as schema from '@/db/schema';
@@ -22,6 +22,7 @@ import * as events from './events';
 import { runFade } from './book-fade';
 import { bookQuote, bookTrade } from './limit-orders';
 import { getMaker } from './makers';
+import { platformAccount as treasuryAccount } from './accounts';
 import { queueResolutionMail } from './market-mails';
 import { participate, takenPartAt } from './participants';
 import { credit, lockAccounts, type Db, type Executor } from './ledger';
@@ -86,9 +87,10 @@ export type { Fill, OrderVia, Quote, Verdict } from './engine-core';
  *     funders' collateral, takes back realised gains, and the treasury covers
  *     what can't be taken back. No fee survives.
  *
- * `b` is fixed at creation and never changes. Every movement is a balanced
- * pair of ledger rows, so the sum of all balances is exactly what was granted
- * and never moves, and the maker never goes negative.
+ * `b` is fixed at creation and never changes. Before paying for a gift, the
+ * treasury mints any missing collateral as a grant. All movements are balanced
+ * pairs of ledger rows, so total balances equal total grants and the maker
+ * never goes negative.
  *
  * ## Lock order
  *
@@ -121,24 +123,18 @@ export function marketCollateralMicro(): bigint {
   return raw ? BigInt(raw) : unitsToMicro(100);
 }
 
-function giftEligible(account: schema.Account): boolean {
+/** Whether the account has a usable gift. Opening checks again under the locks. */
+export function marketGiftAvailable(account: schema.Account): boolean {
   return (
-    account.freeMarketCreations > 0 && !account.isHouse && !account.isPlatform && !account.isAdmin && !account.bannedAt
+    marketCollateralMicro() > 0n &&
+    account.freeMarketCreations > 0 &&
+    !account.isHouse &&
+    !account.isPlatform &&
+    !account.isAdmin &&
+    !account.bannedAt &&
+    !account.deletionRequestedAt &&
+    !account.deletedAt
   );
-}
-
-async function fundedGiftTreasury(database: Executor, collateralMicro: bigint) {
-  const [treasury] = await database
-    .select({ id: accounts.id })
-    .from(accounts)
-    .where(and(eq(accounts.handle, TREASURY_HANDLE), gte(accounts.balanceMicro, collateralMicro)));
-  return treasury;
-}
-
-/** Whether the treasury can cover the standard collateral for this account. Opening checks again under the locks. */
-export async function marketGiftAvailable(account: schema.Account, database: Executor = getDb()): Promise<boolean> {
-  const giftMicro = marketCollateralMicro();
-  return giftMicro > 0n && giftEligible(account) && (await fundedGiftTreasury(database, giftMicro)) !== undefined;
 }
 
 /** Older sponsored markets were funded in full. */
@@ -306,15 +302,14 @@ async function insertMarket(
 ) {
   return database.transaction(async (tx) => {
     const giftMicro = marketCollateralMicro();
-    const treasury = giftMicro > 0n ? await fundedGiftTreasury(tx, giftMicro) : undefined;
+    const treasury = giftMicro > 0n ? await treasuryAccount(tx) : undefined;
     const locked = await lockAccounts(tx, treasury ? [input.creatorId, treasury.id] : [input.creatorId]);
     const creator = requireTradingAccount(
       locked.find((account) => account.id === input.creatorId),
       input.creatorId,
+      'open_market',
     );
-    const sponsor = giftEligible(creator)
-      ? locked.find((account) => account.id === treasury?.id && account.balanceMicro >= giftMicro)
-      : undefined;
+    const sponsor = marketGiftAvailable(creator) ? locked.find((account) => account.id === treasury?.id) : undefined;
     if (input.requireGift) requireMarketGift(sponsor !== undefined);
     const creatorCollateralMicro = input.collateralMicro - (sponsor ? giftMicro : 0n);
     requireBalance(creator, creatorCollateralMicro);
@@ -357,6 +352,9 @@ async function insertMarket(
         .update(accounts)
         .set({ freeMarketCreations: creator.freeMarketCreations - 1 })
         .where(eq(accounts.id, creator.id));
+      if (sponsor.balanceMicro < giftMicro) {
+        await credit(tx, sponsor.id, giftMicro - sponsor.balanceMicro, 'grant', { marketId: market.id });
+      }
       await credit(tx, sponsor.id, -giftMicro, 'collateral', { marketId: market.id });
     }
     if (creatorCollateralMicro > 0n) {
@@ -995,20 +993,8 @@ export async function repause(
   return row !== undefined;
 }
 
-/** The house's account that covers what a void can't take back (issue #16). Its handle can't be a person's. */
-export const TREASURY_HANDLE = 'house:treasury';
-
-/** The treasury's account, made the first time it is needed. */
-export async function treasuryAccount(database: Executor = getDb()): Promise<schema.Account> {
-  const find = () => database.select().from(accounts).where(eq(accounts.handle, TREASURY_HANDLE));
-  const [known] = await find();
-  if (known) return known;
-  await database
-    .insert(accounts)
-    .values({ handle: TREASURY_HANDLE, displayName: 'Treasury', isHouse: true })
-    .onConflictDoNothing();
-  return (await find())[0];
-}
+export { platformAccount as treasuryAccount } from './accounts';
+export { PLATFORM_HANDLE as TREASURY_HANDLE } from '@/lib/names';
 
 /**
  * What a void moves, account by account. A void reverses every order of the
@@ -1096,9 +1082,9 @@ function max0(x: bigint): bigint {
   return x > 0n ? x : 0n;
 }
 
-/** An admin who traded in a market, or opened it, must leave voiding it to another admin. */
+/** An admin who traded in, opened or sponsored a market must leave voiding it to another admin. */
 async function hasStake(ex: Executor, market: schema.Market, actorId: string): Promise<boolean> {
-  if (market.createdBy === actorId) return true;
+  if (market.createdBy === actorId || market.collateralSponsorId === actorId) return true;
   const [traded] = await ex
     .select({ id: orders.id })
     .from(orders)
@@ -1128,7 +1114,7 @@ export interface Voided extends VoidPlan {
  * outcome, reversing every order (`VoidPlan`). Irreversible. Paused or not,
  * before or after its due date; not once resolved.
  *
- * Refused with `admin_has_stake` when the admin traded in it or opened it:
+ * Refused with `admin_has_stake` when the admin traded in, opened or sponsored the market:
  * another admin must void it, and the attempt is recorded (`void_refused`).
  * Refused with `void_shortfall` when the treasury would have to pay more than
  * `maxShortfallMicro`, the shortfall the admin was shown and accepted.
@@ -1151,7 +1137,7 @@ export async function voidMarket(
       const market = await lockMarket(tx, marketId);
       requireNotEnded(market);
       if (await hasStake(tx, market, actorId)) {
-        throw new EngineError('admin_has_stake', 'you traded in this market or opened it: another admin must void it');
+        throw new EngineError('admin_has_stake', 'another admin must void a market you traded in, opened or sponsored');
       }
       const board = await readBoard(tx, market);
       const outcomeIds = board.rows.map((r) => r.id);

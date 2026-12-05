@@ -359,13 +359,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Void a market',
       description:
-        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and whoever funded the market gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and whoever funded the market gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in, opened or sponsored the market is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
       scope: 'admin',
       request: { params: idParam, ...body(S.VoidRequest) },
       ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },
       errors: {
         404: 'not_found',
-        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in it or opened it.',
+        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in, opened or sponsored it.',
       },
     }),
   );
@@ -571,7 +571,7 @@ export function buildRegistry(): OpenAPIRegistry {
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
       errors: {
         400: 'validation_error, or invalid_size: zero shares, so few that the trade would cost `0 $𝕚`, or (a `book` market) past the end of the book at 99% or 1%: the message and `details.maxSharesMicro` say the largest order that works.',
-        403: 'admin_cannot_trade: admin accounts run the platform and don’t trade (the platform’s own account excepted).',
+        403: 'admin_cannot_trade: official accounts cannot trade.',
         404: 'not_found',
         409: 'market_not_open (also once a submission that counts for it has passed, before it resolves), market_closed, market_paused (an admin paused it), slippage_exceeded, insufficient_balance or insufficient_shares.',
       },
@@ -608,7 +608,7 @@ export function buildRegistry(): OpenAPIRegistry {
       },
       errors: {
         400: 'validation_error (also a `limitLevel` outside 1 to 99), or invalid_size: not a positive size.',
-        403: 'admin_cannot_trade: admin accounts run the platform and don’t trade.',
+        403: 'admin_cannot_trade: official accounts cannot trade.',
         404: 'not_found',
         409: 'limit_orders_unsupported (the market has no book), market_not_open, market_closed, market_paused, insufficient_balance (the cash of a buy, or of the part that crosses), insufficient_shares (a sale of shares you do not hold free), self_cross, too_many_fills, would_cross (`postOnly`, and it would trade now), fok_unfilled (`timeInForce` is `FOK` and the book cannot fill all of it now).',
       },
