@@ -5,6 +5,7 @@ import { orderCostMicro } from '@/lib/book-order';
 import {
   FADE_RULE_DEFAULTS,
   NO_DEPTH,
+  NO_STEPS,
   effectiveRule,
   fadeNumbers,
   levelKey,
@@ -55,6 +56,17 @@ const BUDGET = budgetOf(B);
 const layerZero = (): Layer => stateOfBook(book).layers[0];
 const NO_REST: Record<string, number> = {};
 const RULE: FadeRule = { ...FADE_RULE_DEFAULTS, bandTicks: 5, inPct: 50, staleCostMaxPct: 10, holdMs: 0 };
+/** The default rule (the whole side, out at 125% and in at 75%), with no hold. */
+const GRADUAL: FadeRule = { ...FADE_RULE_DEFAULTS, staleCostMaxPct: 10, holdMs: 0 };
+
+/**
+ * Real depth of `pct` percent of b* on each side of 50%: a bid at 49 and an ask at 51, each of the size whose depth as a
+ * `b` over the 10 percent the rule looks at (`depthAsB`, p(1-p) = 1/4 at 50%) is that share of b*.
+ */
+function pctDepth(pct: number): RealDepth {
+  const size = BigInt(Math.round(((pct / 100) * B * 0.1) / 0.25));
+  return { bid: new Map([[49, size]]), ask: new Map([[51, size]]) };
+}
 
 /** Real depth of `mult` times a level's size on both sides, at every whole percent from `from` to `to`. */
 function depthOf(mult: number, from: number, to: number, size: bigint = book.up[0].size): RealDepth {
@@ -295,72 +307,143 @@ describe('F-219-fade: the rule', () => {
     expect(step.layers[0].down).toEqual(book.down);
   });
 
-  it('fades the unfilled levels near the price when real depth is there, and only after it has rested', () => {
-    const real = depthOf(1.5, 44, 56);
-    const first = stepOf([layerZero()], real, { rule: { ...RULE, holdMs: 60_000 } });
-    expect(first.events).toEqual([]);
-    expect(Object.keys(first.rested).length).toBeGreaterThan(0);
-    // Not yet, 30 seconds later; yes at 60.
-    const early = stepOf([layerZero()], real, {
-      rule: { ...RULE, holdMs: 60_000 },
-      rested: first.rested,
-      now: 1_030_000,
-    });
-    expect(early.events).toEqual([]);
-    const later = stepOf([layerZero()], real, {
-      rule: { ...RULE, holdMs: 60_000 },
-      rested: first.rested,
-      now: 1_000_000 + 60_000,
-    });
-    expect(later.events.map((e) => e.kind)).toEqual(['out']);
-    const faded = later.events[0].levels;
-    // Only levels inside the band (45 to 55 here) went; none of the tails.
-    expect(faded.length).toBeGreaterThan(0);
-    for (const level of faded) {
-      expect(level.hi).toBeGreaterThan(45);
-      expect(level.lo).toBeLessThan(55);
+  it('F-219-fade-gradual: the quoted size steps down a quarter at a time as the depth grows, and back up as it falls', () => {
+    // Real depth of `pct` percent of b* on each side, the thresholds 31/62/94/125% out and 19/38/56/75% in.
+    let layers: Layer[] = [layerZero()];
+    let steps = NO_STEPS;
+    const quoted = (side: 'up' | 'down') => layers.reduce((n, l) => n + l[side].length, 0) / book[side].length;
+    const walk: [number, number][] = [
+      [10, 0],
+      [40, 1],
+      [70, 2],
+      [100, 3],
+      [130, 4],
+      // Down: nothing moves until the depth is under a step's share of inPct (hysteresis), then one step at a time.
+      [80, 4],
+      [70, 3],
+      [57, 3],
+      [50, 2],
+      [30, 1],
+      [10, 0],
+    ];
+    for (const [pct, want] of walk) {
+      const before = poolOf(layers, ZERO);
+      const step = stepOf(layers, pctDepth(pct), { rule: GRADUAL, steps });
+      layers = step.layers;
+      steps = step.steps;
+      expect(steps, `at ${pct}%`).toEqual({ up: want, down: want });
+      // 100%, 75%, 50%, 25%, 0% of the levels quoted on each side, to a level.
+      for (const side of ['up', 'down'] as const) {
+        expect(Math.abs(quoted(side) - (1 - want / 4)), `${side} at ${pct}%`).toBeLessThanOrEqual(1.5 / 49);
+      }
+      // A pull moves no money, and the budget holds.
+      expect(poolOf(layers, ZERO)).toBe(before);
+      expect(withinBudget(B, layers)).toBe(true);
     }
-    expect(later.layers[0].up.length).toBeLessThan(book.up.length);
-    expect(later.layers[0].shelf.up.length + later.layers[0].shelf.down.length).toBe(faded.length);
-    // The reserve falls, the pool does not move: no early refund.
-    expect(worstLoss(later.layers)).toBeLessThan(worstLoss([layerZero()]));
-    expect(poolOf(later.layers, ZERO)).toBe(poolOf([layerZero()], ZERO));
+    // Back to the book as it was, level for level.
+    expect(layers[0].up).toEqual(book.up);
+    expect(layers[0].down).toEqual(book.down);
   });
 
-  it('keeps the tails: nothing at or beyond 90% or at or below 10% fades, however deep the real book is', () => {
-    const step = stepOf([layerZero()], depthOf(5, 1, 99));
-    const kept = step.layers[0];
+  it('F-219-fade-gradual-spread: each step pulls levels spread over the side, not a block next to the price', () => {
+    const step = stepOf([layerZero()], pctDepth(70), { rule: GRADUAL });
+    expect(step.steps).toEqual({ up: 2, down: 2 });
+    // Every other whole percent is still quoted: no gap in the asks wider than two percent.
+    const ticks = step.layers[0].up.map((l) => levelTicks(l, 'up').lo);
+    for (let i = 1; i < ticks.length; i += 1) expect(ticks[i] - ticks[i - 1]).toBeLessThanOrEqual(2);
+    expect(step.layers[0].up.length).toBeGreaterThan(20);
+  });
+
+  it('F-219-fade-whole-side: at full depth every unfilled level of the side is pulled, the tails too', () => {
+    const step = stepOf([layerZero()], pctDepth(200), { rule: GRADUAL });
+    expect(step.steps).toEqual({ up: 4, down: 4 });
+    expect(step.layers[0].up).toEqual([]);
+    expect(step.layers[0].down).toEqual([]);
+    expect(step.layers[0].shelf.up.length).toBe(book.up.length);
+    expect(step.layers[0].shelf.down.length).toBe(book.down.length);
+    // Nothing is posted, so nothing more can be lost; the money stays where it was.
+    expect(worstLoss(step.layers)).toBe(0n);
+    expect(poolOf(step.layers, ZERO)).toBe(poolOf([layerZero()], ZERO));
+  });
+
+  it('F-219-fade-keep-tails: with a band, only the levels near the price are pulled and the tails stay quoted', () => {
+    const step = stepOf([layerZero()], pctDepth(200), { rule: { ...GRADUAL, bandTicks: 10 } });
+    expect(step.steps).toEqual({ up: 4, down: 4 });
     const faded = step.events.flatMap((e) => e.levels);
+    expect(faded.length).toBeGreaterThan(0);
     for (const level of faded) {
-      expect(level.lo).toBeLessThan(90);
-      expect(level.hi).toBeGreaterThan(10);
+      expect(level.hi).toBeGreaterThan(40);
+      expect(level.lo).toBeLessThan(60);
     }
-    expect(kept.up.some((l) => levelTicks(l, 'up').lo >= 90)).toBe(true);
-    expect(kept.down.some((l) => levelTicks(l, 'down').hi <= 10)).toBe(true);
+    expect(step.layers[0].up.every((l) => levelTicks(l, 'up').lo >= 59)).toBe(true);
+    expect(step.layers[0].down.every((l) => levelTicks(l, 'down').hi <= 41)).toBe(true);
+    expect(step.layers[0].up.some((l) => levelTicks(l, 'up').lo >= 90)).toBe(true);
+  });
+
+  it('each step waits out its own hold before it is taken', () => {
+    const rule = { ...GRADUAL, holdMs: 60_000 };
+    const first = stepOf([layerZero()], pctDepth(130), { rule });
+    expect(first.events).toEqual([]);
+    expect(first.steps).toEqual({ up: 0, down: 0 });
+    expect(Object.keys(first.rested).sort()).toEqual([
+      'down:1',
+      'down:2',
+      'down:3',
+      'down:4',
+      'up:1',
+      'up:2',
+      'up:3',
+      'up:4',
+    ]);
+    // Not yet, 30 seconds later; yes at 60, all four steps at once since the depth was there for all of them.
+    const early = stepOf([layerZero()], pctDepth(130), { rule, rested: first.rested, now: 1_030_000 });
+    expect(early.events).toEqual([]);
+    const later = stepOf([layerZero()], pctDepth(130), { rule, rested: first.rested, now: 1_060_000 });
+    expect(later.steps).toEqual({ up: 4, down: 4 });
+    expect(later.events.map((e) => e.kind)).toEqual(['out']);
+    expect(later.rested).toEqual({});
+    // A step reached later waits from when its depth was first seen: at 70% (step 2) for a while, then 100% (step 3).
+    const two = stepOf([layerZero()], pctDepth(70), { rule, now: 0 });
+    const twoDone = stepOf([layerZero()], pctDepth(70), { rule, rested: two.rested, now: 60_000 });
+    expect(twoDone.steps.up).toBe(2);
+    const three = stepOf(twoDone.layers, pctDepth(100), {
+      rule,
+      steps: twoDone.steps,
+      rested: twoDone.rested,
+      now: 70_000,
+    });
+    expect(three.steps.up).toBe(2);
+    expect(three.rested['up:3']).toBe(70_000);
+    // The way back has no hold: the depth goes, the levels are quoted again at once.
+    const gone = stepOf(three.layers, pctDepth(5), { rule, steps: three.steps, rested: three.rested, now: 70_001 });
+    expect(gone.steps).toEqual({ up: 0, down: 0 });
+    expect(gone.layers[0].up).toEqual(book.up);
   });
 
   it('needs real depth on both sides of the price', () => {
-    const asks = depthOf(2, 44, 56);
+    const asks = depthOf(30, 44, 56);
     const oneSided: RealDepth = { bid: new Map(), ask: asks.ask };
     expect(stepOf([layerZero()], oneSided).events).toEqual([]);
   });
 
-  it('leaves a level alone when the depth is between the two thresholds (hysteresis)', () => {
-    const l = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
-    expect(l[0].shelf.up.length).toBeGreaterThan(0);
-    // 75% of a level's size on each tick: above the in-threshold of 50%, below the out-threshold of 100%: nothing changes.
-    const between = stepOf(l, depthOf(0.75, 44, 56));
+  it('leaves the levels alone when the depth is between the two thresholds of a step (hysteresis)', () => {
+    const out = stepOf([layerZero()], pctDepth(130), { rule: GRADUAL });
+    expect(out.steps.up).toBe(4);
+    // 100%: below the out-threshold of step 4 coming up, above its in-threshold of 75% going down: nothing changes.
+    const between = stepOf(out.layers, pctDepth(100), { rule: GRADUAL, steps: out.steps });
     expect(between.events).toEqual([]);
-    expect(between.layers).toEqual(l);
-    // Below 50%: they come back.
-    const dropped = stepOf(l, depthOf(0.2, 44, 56));
+    expect(between.layers).toEqual(out.layers);
+    expect(between.steps).toEqual(out.steps);
+    // Below 75%: a quarter comes back.
+    const dropped = stepOf(out.layers, pctDepth(60), { rule: GRADUAL, steps: out.steps });
     expect(dropped.events.some((e) => e.kind === 'in')).toBe(true);
+    expect(dropped.steps).toEqual({ up: 3, down: 3 });
   });
 
   it('a filled level never fades, and a partly filled one neither', () => {
     const moved = quoteLayers(BUDGET, [layerZero()], ZERO, 0, book.up[0].size * 2n + book.up[2].size / 2n);
     const layers = positionLayerZero(moved.layers, moved.q);
-    const step = stepOf(layers, depthOf(3, 44, 56));
+    const step = stepOf(layers, depthOf(30, 44, 56));
     // The first three levels (two filled, one partly) are still posted, in order.
     expect(step.layers[0].up.slice(0, 3)).toEqual(book.up.slice(0, 3));
     expect(layerCash(step.layers[0])).toEqual(layerCash(layers[0]));
@@ -368,9 +451,9 @@ describe('F-219-fade: the rule', () => {
   });
 
   it('kills the fade: mode off brings everything back at the old state, whatever the depth', () => {
-    const out = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
+    const out = stepOf([layerZero()], depthOf(15, 44, 56)).layers;
     expect(out[0].up.length).toBeLessThan(book.up.length);
-    const back = stepOf(out, depthOf(3, 44, 56), { mode: 'off' });
+    const back = stepOf(out, depthOf(30, 44, 56), { mode: 'off' });
     expect(back.events.map((e) => e.kind)).toEqual(['restore']);
     expect(back.layers[0].up).toEqual(book.up);
     expect(back.layers[0].down).toEqual(book.down);
@@ -378,8 +461,8 @@ describe('F-219-fade: the rule', () => {
   });
 
   it('a round trip through fade out and fade in is the book as it was', () => {
-    const out = stepOf([layerZero()], depthOf(1.5, 44, 56)).layers;
-    const back = stepOf(out, depthOf(0.1, 44, 56)).layers;
+    const out = stepOf([layerZero()], depthOf(15, 44, 56)).layers;
+    const back = stepOf(out, depthOf(1, 44, 56)).layers;
     expect(back[0].up).toEqual(book.up);
     expect(back[0].down).toEqual(book.down);
     expect(back[0].shelf).toEqual({ up: [], down: [] });
@@ -513,15 +596,18 @@ describe('F-219-fade: random sequences', () => {
   }
 
   it('the worst loss of everything held and posted stays within K, the pool covers the claim, the positions add up, over every sequence', () => {
+    const seen = new Set<string>();
     fc.assert(
-      fc.property(fc.array(opArb, { minLength: 5, maxLength: 60 }), (ops) => {
+      fc.property(fc.array(opArb, { minLength: 5, maxLength: 60 }), fc.boolean(), (ops, defaults) => {
         let layers: Layer[] = [layerZero()];
         let q: Shares = ZERO;
         let real: RealDepth = NO_DEPTH;
         let rested: Record<string, number> = {};
+        let steps = NO_STEPS;
         let now = 1_000_000;
         let off = false;
-        const rule: FadeRule = { ...RULE, holdMs: 30_000 };
+        // The default rule (the whole side, re-anchor on any stale cost), or a band of 5 that keeps the tails.
+        const rule: FadeRule = defaults ? { ...FADE_RULE_DEFAULTS, holdMs: 30_000 } : { ...RULE, holdMs: 30_000 };
         for (const op of ops) {
           if (op.kind === 'trade') {
             const held = op.index === 0 ? q.yes : q.no;
@@ -542,7 +628,7 @@ describe('F-219-fade: random sequences', () => {
               if (!(err instanceof BeyondBookError)) throw err;
             }
           } else if (op.kind === 'real') {
-            real = depthOf(op.mult, op.centre - op.width, op.centre + op.width);
+            real = depthOf(op.mult * 10, op.centre - op.width, op.centre + op.width);
           } else if (op.kind === 'wait') {
             now += op.ms;
           } else {
@@ -557,9 +643,14 @@ describe('F-219-fade: random sequences', () => {
             mode: off ? 'off' : 'auto',
             now,
             rested,
+            steps,
           });
           layers = step.layers;
           rested = step.rested;
+          steps = step.steps;
+          for (const e of step.events) seen.add(e.kind);
+          if ((step.steps.up > 0 && step.steps.up < 4) || (step.steps.down > 0 && step.steps.down < 4))
+            seen.add('partial');
           // The fade moves no money: the pool is what it was.
           expect(poolOf(layers, q)).toBe(before);
           expect(positionsConsistent(layers, q)).toBe(true);
@@ -589,6 +680,9 @@ describe('F-219-fade: random sequences', () => {
       }),
       { numRuns: NUM_RUNS },
     );
+    // The sequences reach the gradual rule: a pull, a re-quote, and a side part pulled (#219). Re-anchors are rarer and
+    // have their own tests above.
+    for (const kind of ['out', 'in', 'partial']) expect(seen.has(kind), kind).toBe(true);
   });
 
   it('a round trip across fades never profits the trader, and fading and returning never moves the pool', () => {
@@ -606,7 +700,7 @@ describe('F-219-fade: random sequences', () => {
           const faded = stepFade({
             b: B,
             layers,
-            real: uncrossed(depthOf(mult, 30, 70), layers),
+            real: uncrossed(depthOf(mult * 10, 30, 70), layers),
             rule: RULE,
             mode: 'auto',
             now: 5,
@@ -623,6 +717,7 @@ describe('F-219-fade: random sequences', () => {
             mode: 'auto',
             now: 10,
             rested: faded.rested,
+            steps: faded.steps,
           });
           layers = back.layers;
           expect(poolOf(layers, bought.q)).toBe(poolBetween);
@@ -657,7 +752,8 @@ describe('F-219-fade: the stored form', () => {
     expect(gone.layers.length).toBeGreaterThan(1);
     const state = {
       layers: gone.layers,
-      rested: { '0:up:1:1': 123 },
+      rested: { 'up:3': 123 },
+      steps: { up: 2, down: 4 },
       seq: 4,
       mode: 'auto' as const,
       rule: { bandTicks: 7 },
@@ -674,6 +770,7 @@ describe('F-219-fade: the stored form', () => {
       if (i > 0) expect(layer.d).toBe(state.layers[i].d);
     });
     expect(back.rested).toEqual(state.rested);
+    expect(back.steps).toEqual({ up: 2, down: 4 });
     expect(back.mode).toBe('auto');
     expect(back.rule).toEqual({ bandTicks: 7 });
     expect(encodeFade(back)).toBe(text);
@@ -686,15 +783,17 @@ describe('F-219-fade: the stored form', () => {
       '{"v":3}',
       '{"v":2,"layers":[],"seq":0}',
       '{"v":2,"seq":-1,"layers":[{"id":0,"anchor":50,"up":[],"down":[]}]}',
+      '{"v":2,"seq":0,"steps":{"up":5},"layers":[{"id":0,"anchor":50,"up":[],"down":[]}]}',
       '{"v":2,"seq":0,"mode":"maybe","layers":[{"id":0,"anchor":50,"up":[],"down":[]}]}',
     ]) {
       expect(() => decodeFade(text, B)).toThrow(RangeError);
     }
   });
 
-  it('has the defaults of the simulation (scripts/book-fade-sim.ts): a band of 10, hysteresis 0.25 (out at 125% and in at 75%), 12 hours, re-entry at the anchor', () => {
+  it('has the defaults of the simulation (scripts/book-fade-sim.ts): the whole side, depth within 10, hysteresis 0.25 (out at 125% and in at 75%), 12 hours, re-entry at the anchor', () => {
     expect(FADE_RULE_DEFAULTS).toMatchObject({
-      bandTicks: 10,
+      bandTicks: 99,
+      depthTicks: 10,
       outPct: 125,
       inPct: 75,
       holdMs: 12 * 3_600_000,

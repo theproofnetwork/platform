@@ -154,12 +154,19 @@ cashAt(P, remaining - t)`), so a resting buy never pays more than its escrow; on
     on a resting order. After the order every account it touched has its free pairs closed (clause 8), the resting owners
     too, on the row the fill wrote for them (`orders.resting_order_id`, left out of the tape and the price history). A
     resolve or a void closes every open order, returns every escrow to its owner, and then pays as before: afterwards the
-    market holds no open order and no escrow. A pause refuses a new order and allows a cancel.
+    market holds no open order and no escrow. A pause refuses a new order and allows a cancel. The resting orders are the
+    real depth of the fade (item 12): a place or a cancel runs it in the same transaction, after the fill, and the maker's
+    pulled or re-quoted levels change neither its pool nor any escrow.
 
-12. A fade moves no money (#219). A book market whose maker took levels back or re-anchored still holds its pool, and what
-    its posted and held levels can lose at the worst never exceeds the maker's collateral `K`: the shelf is not a store, so
-    no ledger row is written for a fade, and resolve and void pay out of the same pool as before. The audit of a fade is
-    `book_fade_events`, which no balance reads. `money:check` reads every layered book against `K`.
+12. A fade moves no money (#219). A book market whose maker pulled its quotes (all of a side, or a quarter of them a step
+    in the gradual fade) or re-anchored still holds its pool, and what its posted and held levels can lose at the worst
+    never exceeds the maker's collateral `K` (exposure plus posted reserve `≤ K`): the shelf is not a store, so no ledger
+    row is written for a fade, and resolve and void pay out of the same pool as before, whatever part of a side is
+    pulled. Only unfilled levels are pulled, always whole (a level is never cut), and the filled prefix of each side stays,
+    so a layer's position and cash are the same before and after a pull or a re-quote; nothing is refunded early. A
+    re-quote and a re-anchor are made only within `K`. The audit of a fade is `book_fade_events`, which no balance
+    reads. `money:check` reads every layered book against `K`; the fuzz runs a scenario with the gradual fade and no
+    hold (`F-219-fuzz-fade`).
 
 ## The money fuzz (#219)
 

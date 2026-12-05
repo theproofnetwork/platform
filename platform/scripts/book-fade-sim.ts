@@ -26,6 +26,10 @@
  *   `cap`). Re-entering after the price moved while it was out: `old` re-posts the stale levels (arbitrageurs take them to
  *   the book, `b·KL` in expectation), `anchor` posts a fresh layer at the book's price (no stale cost, depth from what
  *   is left of K), `hybrid θ` takes `old` while `b·KL ≤ θ · (K − exposure)`.
+ * - **The gradual rule** (`gradual`, owner Dec 5, what `src/lib/book-fade.ts` does): the maker quotes 100/75/50/25/0% of
+ *   its depth `b*`, the whole side. Step `k` is reached when the rested depth is at least `k/4` of `(1 + h)·b*`, and left
+ *   when the depth now falls below `k/4` of `(1 − h)·b*`, one step at a time. `flaps` counts the comebacks from all
+ *   pulled; `steps` counts every step back in (a quarter re-quoted).
  * - **Left out:** noise traders (an LMSR's cash depends on the end state alone, so noise adds nothing here), fees, the
  *   tails (kept in the real thing), real depth being used up, and the real orders' own losses.
  */
@@ -188,10 +192,13 @@ interface Policy {
   persist: number;
   h: number;
   reentry: 'old' | 'anchor' | number;
+  /** The gradual rule: steps of a quarter of b*, the whole side. */
+  gradual?: boolean;
 }
 
 interface Metrics {
   flaps: number; // re-entries a path
+  steps: number; // steps back in a path (gradual: a quarter each; in-or-out: a whole re-entry each)
   outShare: number; // of the time out
   stale: number; // expected cost of a stale re-entry, credits
   staleTotal: number; // a path, credits
@@ -214,6 +221,7 @@ function run(world: World, depth: Depth, p: Policy): Metrics {
   const ten = depth[WIDTHS.indexOf(10)][0];
   const m: Metrics = {
     flaps: 0,
+    steps: 0,
     outShare: 0,
     stale: 0,
     staleTotal: 0,
@@ -235,6 +243,7 @@ function run(world: World, depth: Depth, p: Policy): Metrics {
     let xm = 0;
     let inside = true;
     let prev = 0;
+    let step = 0;
     for (let t = 0; t < STEPS; t += 1) {
       const at = i * STEPS + t;
       const pr = sigmoid(xb);
@@ -243,7 +252,20 @@ function run(world: World, depth: Depth, p: Policy): Metrics {
       const bp = (pq * kept[at]) / p.w;
       let b = 0;
       if (!p.fade) b = Math.min(B_STAR, cap(sigma, cash, xb, xb));
-      else {
+      else if (p.gradual) {
+        // Down a step while the depth now is under the step's share of (1 − h)·b*; up to the highest step whose share of
+        // (1 + h)·b* the rested depth reaches. Re-entry at the book's price (a re-anchor), as `recommended`.
+        let next = step;
+        while (next > 0 && 4 * bn < (1 - p.h) * B_STAR * next) next -= 1;
+        while (next < 4 && 4 * bp >= (1 + p.h) * B_STAR * (next + 1)) next += 1;
+        if (next < step) {
+          m.steps += step - next;
+          if (step === 4) m.flaps += 1;
+        }
+        step = next;
+        inside = step < 4;
+        b = Math.min(((4 - step) / 4) * B_STAR, cap(sigma, cash, xb, xb));
+      } else {
         let enter = false;
         if (inside && bp >= (1 + p.h) * B_STAR) {
           inside = false;
@@ -252,6 +274,7 @@ function run(world: World, depth: Depth, p: Policy): Metrics {
           inside = true;
           enter = true;
           m.flaps += 1;
+          m.steps += 1;
         }
         if (inside) {
           const target = Math.min(B_STAR, Math.max(FLOOR * B_STAR, B_STAR - bn, Math.min(prev, B_STAR - bp)));
@@ -313,6 +336,7 @@ function run(world: World, depth: Depth, p: Policy): Metrics {
   }
   const steps = world.n * STEPS;
   m.flaps /= world.n;
+  m.steps /= world.n;
   m.staleTotal /= world.n;
   m.stale = staleN > 0 ? m.stale / staleN : 0;
   m.outShare /= steps;
@@ -334,6 +358,7 @@ const POLICIES: Policy[] = [
   policy('lmsr', { fade: false }),
   policy('no hysteresis', { persist: 0, h: 0, reentry: 'old' }),
   policy('recommended', { persist: 12, reentry: 'anchor' }),
+  policy('gradual', { persist: 12, reentry: 'anchor', gradual: true }),
   ...WIDTHS.map((w) => policy(`band ${w}`, { w })),
   ...[0, 0.1, 0.25, 0.5].map((h) => policy(`hysteresis ${h}`, { h })),
   ...PERSISTS.map((persist) => policy(`persist ${persist}h`, { persist })),
@@ -374,11 +399,13 @@ function main() {
   );
 
   const head =
-    'policy'.padEnd(20) + [' flaps', ' out', ' stale', ' staleΣ', ' posted', ' spent', ' depth', ' short'].join('');
+    'policy'.padEnd(20) +
+    [' flaps', ' steps', ' out', ' stale', ' staleΣ', ' posted', ' spent', ' depth', ' short'].join('');
   const row = (label: string, m: Metrics) =>
     label.padEnd(20) +
     [
       pad(m.flaps.toFixed(1), 6),
+      pad(m.steps.toFixed(1), 6),
       pad(pct(m.outShare), 6),
       pad(m.stale.toFixed(1), 6),
       pad(m.staleTotal.toFixed(1), 8),
@@ -388,7 +415,8 @@ function main() {
       pad(pct(m.shortfall), 7),
     ].join('');
   console.log(
-    '\ncolumns: flaps = re-entries a path in 30 days; out = time out; stale = expected cost of one stale re-entry (credits);\n' +
+    '\ncolumns: flaps = re-entries a path in 30 days (gradual: from all pulled); steps = steps back in a path;\n' +
+      'out = time out (all pulled); stale = expected cost of one stale re-entry (credits);\n' +
       'staleΣ = stale cost a path (credits); posted = mean posted reserve of K; spent = loss of K (the LMSR alone pays up to 100%);\n' +
       'depth = the maker’s mean depth of b*; short = time the depth for a 10-tick move was under 80% of b*.',
   );
@@ -396,7 +424,7 @@ function main() {
   for (const pop of withDepth) {
     console.log(`\n== ${pop.name} (real depth ${pop.rho} b* at 10 ticks, ${pop.shape}) ==`);
     console.log(head);
-    for (const name of ['lmsr', 'no hysteresis', 'recommended']) console.log(row(name, get(pop.name, name)));
+    for (const name of ['lmsr', 'no hysteresis', 'recommended', 'gradual']) console.log(row(name, get(pop.name, name)));
   }
 
   console.log('\n== one choice at a time, the mean of the populations with real depth ==');
@@ -404,6 +432,7 @@ function main() {
     ['band (ticks)', WIDTHS.map((w) => `band ${w}`)],
     ['hysteresis h', [0, 0.1, 0.25, 0.5].map((h) => `hysteresis ${h}`)],
     ['persistence', PERSISTS.map((p) => `persist ${p}h`)],
+    ['rule', ['recommended', 'gradual']],
     ['re-entry', ['reentry old', 'reentry anchor', 'reentry hybrid 0.05', 'reentry hybrid 0.1', 'reentry hybrid 0.25']],
   ];
   for (const [title, names] of rows) {
@@ -413,6 +442,7 @@ function main() {
       console.log(
         row(name, {
           flaps: mean(name, (m) => m.flaps),
+          steps: mean(name, (m) => m.steps),
           outShare: mean(name, (m) => m.outShare),
           stale: mean(name, (m) => m.stale),
           staleTotal: mean(name, (m) => m.staleTotal),
@@ -431,7 +461,7 @@ function main() {
   }
 
   console.log('\n== the posted reserve over a market’s life (tenths of 30 days, of K), `hover` ==');
-  for (const name of ['lmsr', 'no hysteresis', 'recommended']) {
+  for (const name of ['lmsr', 'no hysteresis', 'recommended', 'gradual']) {
     console.log(
       name.padEnd(16) +
         get('hover', name)
@@ -440,11 +470,18 @@ function main() {
     );
   }
   console.log('\n== subsidy spent and returned at resolution, of K, by population ==');
-  console.log('population'.padEnd(10) + ['lmsr spent', 'fade spent', 'fade returned'].map((s) => pad(s, 15)).join(''));
+  console.log(
+    'population'.padEnd(10) +
+      ['lmsr spent', 'in-or-out spent', 'gradual spent', 'gradual returned'].map((s) => pad(s, 17)).join(''),
+  );
   for (const pop of withDepth) {
     const a = get(pop.name, 'lmsr');
     const b = get(pop.name, 'recommended');
-    console.log(pop.name.padEnd(10) + [pct(a.spent), pct(b.spent), pct(1 - b.spent)].map((s) => pad(s, 15)).join(''));
+    const g = get(pop.name, 'gradual');
+    console.log(
+      pop.name.padEnd(10) +
+        [pct(a.spent), pct(b.spent), pct(g.spent), pct(1 - g.spent)].map((s) => pad(s, 17)).join(''),
+    );
   }
 }
 

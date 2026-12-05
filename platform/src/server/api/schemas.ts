@@ -2533,19 +2533,19 @@ export const BookFadeRule = z
       .number()
       .int()
       .meta({
-        description: `How far from the reference price a level's neighbourhood reaches, in whole percent. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 10 by default.`,
+        description: `Which levels the maker may pull: those within this many whole percent of the reference price. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 99, the whole side, by default. Less keeps the tails quoted.`,
       }),
     outPct: z
       .number()
       .int()
       .meta({
-        description: `A level fades out when the real depth next to it is at least this percent of its size. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
+        description: `The real depth of a side, within 10 percent of the price, in percent of \`b*\` at which the maker pulls all of that side's quotes; it pulls a quarter more at each quarter of it. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
       }),
     inPct: z
       .number()
       .int()
       .meta({
-        description: `A faded level comes back when the real depth next to it is below this percent of its size: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
+        description: `A side re-quotes a quarter each time its real depth falls below the matching quarter of this percent of \`b*\`: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
       }),
     holdSeconds: z
       .number()
@@ -2627,8 +2627,13 @@ export const BookFadePending = z
     sizeMicro: Micro,
     since: z
       .number()
-      .meta({ description: 'When real depth was first seen next to the level, in milliseconds since the epoch.' }),
-    dueAt: z.number().meta({ description: 'When the level fades if the depth is still there: `since` plus the hold.' }),
+      .meta({
+        description:
+          'When the depth for the step that pulls this level was first seen, in milliseconds since the epoch.',
+      }),
+    dueAt: z
+      .number()
+      .meta({ description: 'When the level is pulled if the depth is still there: `since` plus the hold.' }),
   })
   .meta({ id: 'BookFadePending', description: 'A level whose fade is waiting out the hold.' });
 

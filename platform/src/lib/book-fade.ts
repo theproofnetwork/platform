@@ -1,5 +1,6 @@
 import { maxLossMicro, type Level } from '@/lib/book';
 import {
+  EMPTY_SHELF,
   budgetOf,
   filledCount,
   layerForReserve,
@@ -19,19 +20,28 @@ import {
  * maker offers only the rest. This file decides, from the real depth near the price, which of the maker's unfilled
  * levels step aside and which come back, and keeps the budget of 7.1 whatever happens.
  *
- * ## The rule (7.1, Rule and Timing)
+ * ## The rule (7.1, Rule and Timing): gradual, the whole side
  *
- * The depth a level is worth is its size: a level of 1% holds `b·0.01 / (p(1−p))` shares, so real size within one tick
- * of it that is at least the level's own is a real depth of at least `b` there, and the maker's share
- * `b_maker = max(0, b* − b_real)` is nothing. That is the rule, one level at a time ({@link FadeRule}):
+ * One side of the book at a time (the asks, `up`, and the bids, `down`). The real depth of a side is the real size
+ * within `depthTicks` of the reference price, as a `b` ({@link depthAsB}), in percent of the market's `b*`: at 100% the
+ * real orders alone move the price as little as the maker does, and `b_maker = max(0, b* − b_real)` is nothing.
+ * The maker steps back in {@link FADE_STEPS} quarters (owner, Dec 5): it quotes 100%, 75%, 50%, 25% or 0% of its
+ * unfilled levels on that side ({@link FadeRule}):
  *
- * - **Out.** A level fades when it is unfilled (a filled level is a bid and stays, 3.4), near the price (within
- *   `bandTicks` of the reference price), not in a tail (the asks from 90% up and the bids to 10% stay as the backstop),
- *   the real depth on its side within one tick of it is at least `outPct` of its size, the real book has depth on both sides of
- *   the price, and all that has held for `holdMs` (a resting order can be cancelled, so only its persistence counts).
- * - **In.** A faded level comes back as soon as the real depth near it falls below `inPct` of its size. Between the two
- *   thresholds nothing changes: that is the band that keeps it from flapping.
- * - **No refund.** Nothing leaves the maker when a level fades. The reserve behind it stays in the maker's account to the
+ * - **Out.** Step `k` (1 to 4) is reached when the side's real depth is at least `k/4` of `outPct` (31%, 62%, 94%, 125%
+ *   of `b*` by default), the real book has depth on both sides of the price, and that depth has held for `holdMs` (a
+ *   resting order can be cancelled, so only its persistence counts; each step waits out its own hold).
+ * - **In.** The side drops from step `k` to `k − 1` as soon as its real depth falls below `k/4` of `inPct` (19%, 38%,
+ *   56%, 75%). Between the two thresholds of a step nothing changes: that is the band that keeps it from flapping. The
+ *   way back has no hold: a cancelled order must not leave the market without quotes for half a day.
+ * - **Which levels.** At step `k` the maker pulls the unfilled levels whose lower whole percent falls on `k` of every 4
+ *   ({@link stepRank}: every 4th level at step 1, every other at 2, three in 4 at 3, all at 4). So the quoted size near
+ *   any price shrinks by a quarter a step, and the levels stay whole: no level is cut, the stored integers are never
+ *   recomputed, and pulling or re-quoting one is exactly what it was when the rule went level by level. A filled or
+ *   partly filled level is the maker's own inventory and is never pulled (3.4).
+ * - **The whole side.** The levels pulled are all of the side's (`bandTicks` 99, the default), tails included. An admin
+ *   can keep the tails by setting a band: only levels within `bandTicks` of the reference price are pulled then.
+ * - **No refund.** Nothing leaves the maker when a level is pulled. The reserve behind it stays in the maker's account to the
  *   end of the market (the pool does not move), so a return at the old state needs no new money.
  *
  * ## Coming back (7.1, In)
@@ -41,7 +51,9 @@ import {
  *   has filled; a bid at or above it) and arbitrageurs take it until the maker's price meets the book's. That costs
  *   `b·KL(p_book ‖ p_maker)` ({@link staleCostMicro}).
  * - **By re-anchoring:** a new layer, anchored at the reference price, with the reserve `R = K − worst loss` that nothing
- *   else is using; its worst loss is `R` and its depth `b'` ({@link layerForReserve}). The stale levels it replaces are retired.
+ *   else is using; its worst loss is `R` and its depth `b'` ({@link layerForReserve}). It replaces every pulled level of
+ *   the older layers, which are retired (else each later step back would re-anchor once more), and is itself pulled
+ *   at once to the steps the sides are at.
  * - **Which:** the old state when the stale cost is at most `staleCostMaxPct` of `R` (the value of the threshold is the
  *   open question 11 of the spec; the spec suggests 10%, the simulation of `scripts/book-fade-sim.ts` re-enters at the anchor, so 0%), else a re-anchor, if there is room for a layer
  *   (`maxLayers`) and it holds at least `minDepthPct` of `b`; otherwise the stale levels stay out.
@@ -55,42 +67,49 @@ import {
 
 export type FadeMode = 'off' | 'auto';
 
+/** How many steps the maker steps back in: a quarter of its quotes each (owner, Dec 5). */
+export const FADE_STEPS = 4;
+
 /** The parameters of the rule. Whole numbers, as the settings keep them. */
 export interface FadeRule {
-  /** The half-width of the band around the reference price, in whole percent. */
+  /**
+   * Which levels may be pulled: those within this many whole percent of the reference price. 99, the default, is the
+   * whole side; less keeps the tails quoted (an admin's option).
+   */
   readonly bandTicks: number;
-  /** A level fades out when the real depth near it is at least this percent of its size. */
+  /** A side is pulled whole when its real depth is at least this percent of `b*`; step `k` at `k/4` of it. */
   readonly outPct: number;
-  /** A faded level returns when the real depth near it is below this percent of its size. Below `outPct`. */
+  /** A side at step `k` drops a step when its real depth is below `k/4` of this percent of `b*`. Below `outPct`. */
   readonly inPct: number;
-  /** The real depth must have been there this long before a level fades, in milliseconds. */
+  /** The real depth must have been there this long before a side steps back, in milliseconds. */
   readonly holdMs: number;
+  /** How far from the reference price the real depth counts, in whole percent. */
+  readonly depthTicks: number;
   /** A stale return at the old state is taken when its cost is at most this percent of the free reserve `R`. */
   readonly staleCostMaxPct: number;
   /** A re-anchored layer must hold at least this percent of the market's `b`. */
   readonly minDepthPct: number;
   /** How many layers the maker may have. */
   readonly maxLayers: number;
-  /** The asks from `tailHighTicks` up and the bids down to `tailLowTicks` never fade, in whole percent. */
-  readonly tailLowTicks: number;
-  readonly tailHighTicks: number;
 }
 
+/** 99 for `bandTicks`: every level of a side (the reference price is at least 1%, every level at most 99%). */
+export const WHOLE_SIDE_TICKS = 99;
+
 export const FADE_RULE_DEFAULTS: FadeRule = {
-  bandTicks: 10,
+  bandTicks: WHOLE_SIDE_TICKS,
   outPct: 125,
   inPct: 75,
   holdMs: 43_200_000,
+  depthTicks: 10,
   staleCostMaxPct: 0,
   minDepthPct: 5,
   maxLayers: 4,
-  tailLowTicks: 10,
-  tailHighTicks: 90,
 };
 
 /** The part of the rule an admin sets (the settings and the per-market override); the rest are constants of the rule. */
 export const FADE_RULE_LIMITS = {
-  bandTicks: { min: 1, max: 25 },
+  bandTicks: { min: 1, max: WHOLE_SIDE_TICKS },
   outPct: { min: 50, max: 300 },
   inPct: { min: 5, max: 200 },
   holdMs: { min: 0, max: 86_400_000 },
@@ -111,8 +130,10 @@ export function validRule(rule: Pick<FadeRule, FadeRuleKey>): boolean {
 /** The state the fade keeps for a market: its layers and what is pending. Stored with the levels (`lib/book-fade-params.ts`). */
 export interface FadeState {
   readonly layers: readonly Layer[];
-  /** Fades that are waiting out the hold: the level's key and when real depth was first seen there (ms). */
+  /** Steps that are waiting out the hold: `side:k` ({@link stepKey}) and when the depth for it was first seen (ms). */
   readonly rested: Readonly<Record<string, number>>;
+  /** The step each side is at, 0 (every level quoted) to {@link FADE_STEPS} (all pulled); absent is 0 and 0. */
+  readonly steps?: SideSteps;
   /** How many events there have been (the next one is `seq + 1`); the audit rows are numbered by it. */
   readonly seq: number;
   /** When the last event happened, in milliseconds since the epoch; absent before the first. */
@@ -130,6 +151,24 @@ export interface RealDepth {
 }
 
 export const NO_DEPTH: RealDepth = { bid: new Map(), ask: new Map() };
+
+/** How far each side has stepped back: 0 to {@link FADE_STEPS}. `up` is the asks, `down` the bids. */
+export interface SideSteps {
+  readonly up: number;
+  readonly down: number;
+}
+
+export const NO_STEPS: SideSteps = { up: 0, down: 0 };
+
+/** The key a step's hold is kept under in `rested`. */
+export const stepKey = (side: Side, step: number): string => `${side}:${step}`;
+
+/**
+ * Which step pulls a level, by its lower whole percent: the level is pulled from that step on. 0, 2, 1, 3 for the
+ * percents 0, 1, 2, 3 (mod 4), so that step 2 pulls every other level and steps 1 and 3 spread evenly too.
+ */
+const STEP_ORDER = [0, 2, 1, 3] as const;
+export const stepRank = (loTicks: number): number => STEP_ORDER[((loTicks % FADE_STEPS) + FADE_STEPS) % FADE_STEPS];
 
 // ---------------------------------------------------------------------------
 // prices and ticks
@@ -184,12 +223,6 @@ function sumTicks(depth: ReadonlyMap<number, bigint>, from: number, to: number):
   return sum;
 }
 
-function supportOf(real: RealDepth, level: Level, side: Side): bigint {
-  const { lo, hi } = levelTicks(level, side);
-  const depth = side === 'up' ? real.ask : real.bid;
-  return (depth.get(lo) ?? 0n) + (hi !== lo ? (depth.get(hi) ?? 0n) : 0n);
-}
-
 // ---------------------------------------------------------------------------
 // the reference price and the numbers behind the rule
 // ---------------------------------------------------------------------------
@@ -230,7 +263,7 @@ export interface FadeNumbers {
   readonly referenceTicks: number | null;
   readonly bandLowTicks: number | null;
   readonly bandHighTicks: number | null;
-  /** The real bid depth below the reference price and ask depth above it, within the band, as a `b` (micro-units). */
+  /** The real bid depth below the reference price and ask depth above it, within `depthTicks`, as a `b` (micro-units). */
   readonly realBidB: number;
   readonly realAskB: number;
   /** The smaller of the two: `b_real`. */
@@ -254,14 +287,15 @@ export function fadeNumbers(input: RuleInput, rule: FadeRule): FadeNumbers {
   let realBidB = 0;
   let realAskB = 0;
   if (ref !== null) {
-    realBidB = depthAsB(sumTicks(input.real.bid, ref - rule.bandTicks, ref), ref, rule.bandTicks);
-    realAskB = depthAsB(sumTicks(input.real.ask, ref, ref + rule.bandTicks), ref, rule.bandTicks);
+    realBidB = depthAsB(sumTicks(input.real.bid, ref - rule.depthTicks, ref), ref, rule.depthTicks);
+    realAskB = depthAsB(sumTicks(input.real.ask, ref, ref + rule.depthTicks), ref, rule.depthTicks);
   }
   const realB = Math.min(realBidB, realAskB);
   return {
     referenceTicks: ref,
-    bandLowTicks: ref === null ? null : ref - rule.bandTicks,
-    bandHighTicks: ref === null ? null : ref + rule.bandTicks,
+    // Where levels may be pulled: the whole book (1% to 99%) by default.
+    bandLowTicks: ref === null ? null : Math.max(1, ref - rule.bandTicks),
+    bandHighTicks: ref === null ? null : Math.min(99, ref + rule.bandTicks),
     realBidB,
     realAskB,
     realB,
@@ -313,6 +347,8 @@ export interface FadeEvent {
 export interface FadeStep {
   readonly layers: Layer[];
   readonly rested: Record<string, number>;
+  /** The step each side is at after this one. */
+  readonly steps: SideSteps;
   readonly events: FadeEvent[];
   readonly numbers: FadeNumbers;
 }
@@ -372,11 +408,64 @@ export interface StepInput extends RuleInput {
   /** The time of the event, in milliseconds. */
   readonly now: number;
   readonly rested: Readonly<Record<string, number>>;
+  /** The step each side is at now; absent is 0 and 0 (a market that never faded, or faded under the old rule). */
+  readonly steps?: SideSteps;
+}
+
+/** A side's real depth in percent of the market's `b*`: what the thresholds of the rule are written in. */
+export function depthPct(numbers: Pick<FadeNumbers, 'realAskB' | 'realBidB' | 'bStar'>, side: Side): number {
+  const real = side === 'up' ? numbers.realAskB : numbers.realBidB;
+  return numbers.bStar > 0 ? (100 * real) / numbers.bStar : 0;
 }
 
 /**
- * One step of the rule: what fades, what returns and what is re-anchored, from the real depth now. Called after every
- * order and cancel of a market (`server/book-fade.ts`); it does a bounded amount of work (the levels of at most
+ * The step a side moves to (7.1, gradual): down a step at once each time the depth is below the step's share of
+ * `inPct`, up to the highest step whose share of `outPct` the depth reaches, a step at a time as each has rested for
+ * `holdMs`. Writes the holds still running into `restedOut`. Pure; a float only for this decision, never for money.
+ */
+export function nextStep(
+  side: Side,
+  current: number,
+  pct: number,
+  rule: FadeRule,
+  canPull: boolean,
+  now: number,
+  restedIn: Readonly<Record<string, number>>,
+  restedOut: Record<string, number>,
+): number {
+  let step = Math.max(0, Math.min(FADE_STEPS, Math.trunc(current)));
+  while (step > 0 && pct * FADE_STEPS < rule.inPct * step) step -= 1;
+  if (!canPull) return step;
+  let reach = step;
+  while (reach < FADE_STEPS && pct * FADE_STEPS >= rule.outPct * (reach + 1)) reach += 1;
+  let held = true;
+  for (let k = step + 1; k <= reach; k += 1) {
+    const key = stepKey(side, k);
+    const since = restedIn[key] ?? now;
+    if (held && now - since >= rule.holdMs) {
+      step = k;
+      continue;
+    }
+    held = false;
+    restedOut[key] = since;
+  }
+  return step;
+}
+
+/**
+ * Whether a side at `step` pulls a level: it is within the band around the reference price and its lower whole
+ * percent is one of the `step` in 4 that step pulls ({@link stepRank}). Filled levels are the caller's to leave alone.
+ */
+export function pulledAt(level: Level, side: Side, step: number, referenceTicks: number, rule: FadeRule): boolean {
+  if (step <= 0) return false;
+  const { lo, hi } = levelTicks(level, side);
+  if (!(hi > referenceTicks - rule.bandTicks && lo < referenceTicks + rule.bandTicks)) return false;
+  return stepRank(lo) < step;
+}
+
+/**
+ * One step of the rule: what is pulled, what is re-quoted and what is re-anchored, from the real depth now. Called after
+ * every order and cancel of a market (`server/book-fade.ts`); it does a bounded amount of work (the levels of at most
  * `maxLayers` layers) and touches no storage. The layers it returns are the new state; `events` are what to audit.
  */
 export function stepFade(input: StepInput): FadeStep {
@@ -388,9 +477,25 @@ export function stepFade(input: StepInput): FadeStep {
   const reference = numbers.referenceTicks;
   const rested: Record<string, number> = {};
   const reserve = () => worstLoss(layers);
+  const auto = input.mode === 'auto' && reference !== null;
+
+  // -- the steps --------------------------------------------------------------
+  // A side steps back only while the real book has depth on both sides of the price (else the reference price is the
+  // last trade's or the maker's own, and real orders on one side are no market yet); it comes back on its own depth.
+  const prior = input.steps ?? NO_STEPS;
+  let steps: SideSteps = NO_STEPS;
+  if (auto) {
+    const bothSides =
+      sumTicks(input.real.bid, reference - rule.depthTicks, reference) > 0n &&
+      sumTicks(input.real.ask, reference, reference + rule.depthTicks) > 0n;
+    const at = (side: Side) =>
+      nextStep(side, prior[side], depthPct(numbers, side), rule, bothSides, now, input.rested, rested);
+    steps = { up: at('up'), down: at('down') };
+  }
+  const wanted = (level: Level, side: Side): boolean => auto && pulledAt(level, side, steps[side], reference, rule);
 
   // -- coming back ----------------------------------------------------------
-  // The faded levels whose real depth has gone (all of them, when the fade is off), nearest to the price first.
+  // The pulled levels the steps no longer pull (all of them, when the fade is off), nearest to the price first.
   interface Candidate {
     layer: number;
     side: Side;
@@ -402,8 +507,7 @@ export function stepFade(input: StepInput): FadeStep {
   layers.forEach((layer, i) => {
     for (const side of ['up', 'down'] as const) {
       for (const level of layer.shelf[side]) {
-        if (input.mode !== 'off' && supportOf(input.real, level, side) * 100n >= BigInt(rule.inPct) * level.size)
-          continue;
+        if (wanted(level, side)) continue;
         const { lo, hi } = levelTicks(level, side);
         const stale = input.mode !== 'off' && reference !== null && isStale(layer, side, level, reference);
         candidates.push({ layer: i, side, level, stale, distance: Math.abs((lo + hi) / 2 - centre) });
@@ -425,10 +529,10 @@ export function stepFade(input: StepInput): FadeStep {
   };
 
   // The ones that are stale (an ask at or below the price, a bid at or above it, anything below what its layer has filled)
-  // would be sold at a loss until the maker's price meets the book's: the old state costs b·KL. If that is more than a
-  // tenth of the reserve nothing else is using, a new layer at the price of the day takes their place instead.
+  // would be sold at a loss until the maker's price meets the book's: the old state costs b·KL. If that is more than
+  // `staleCostMaxPct` of the reserve nothing else is using, a new layer at the price of the day takes their place instead.
   // Stale needs no trade: the reference is the mid of the whole book, so cancelling one side of the real depth moves it off
-  // the layer's price and the faded levels near it are then on the wrong side. The cost is b·KL(book ‖ maker), above 0.
+  // the layer's price and the pulled levels near it are then on the wrong side. The cost is b·KL(book ‖ maker), above 0.
   const stale = candidates.filter((c) => c.stale);
   let anchor: Layer | null = null;
   let staleCost: number | undefined;
@@ -451,15 +555,15 @@ export function stepFade(input: StepInput): FadeStep {
   }
   const eventBase = { referenceTicks: reference, reserveBeforeMicro: worstLoss(input.layers) };
   if (anchor) {
-    // The new layer replaces the book's faded levels: they leave the shelves, the reserve they stood for is its own.
+    // The new layer replaces every pulled level of the older layers, the ones the steps still pull too: they leave the
+    // shelves, and the reserve they stood for (never counted in the worst loss while they were pulled) is the new layer's.
+    // Retiring only the ones coming back now would leave the rest to re-anchor again at each later step back.
     const retired: FadedLevel[] = [];
-    for (const c of candidates) {
-      const layer = layers[c.layer];
-      const at = layer.shelf[c.side].indexOf(c.level);
-      if (at < 0) continue;
-      retired.push(ref(layer, c.side, c.level));
-      layers[c.layer] = { ...layer, shelf: shelfWithout(layer.shelf, c.side, at) };
-    }
+    layers.forEach((layer, i) => {
+      for (const side of ['up', 'down'] as const)
+        for (const level of layer.shelf[side]) retired.push(ref(layer, side, level));
+      layers[i] = { ...layer, shelf: EMPTY_SHELF };
+    });
     layers.push(anchor);
     events.push({
       kind: 'reanchor',
@@ -483,60 +587,43 @@ export function stepFade(input: StepInput): FadeStep {
     }
   }
 
-  // -- fading out -----------------------------------------------------------
-  if (input.mode === 'auto' && reference !== null) {
-    const bothSides =
-      sumTicks(input.real.bid, reference - rule.bandTicks, reference) > 0n &&
-      sumTicks(input.real.ask, reference, reference + rule.bandTicks) > 0n;
-    if (bothSides) {
-      const gone: FadedLevel[] = [];
-      const before = reserve();
-      layers.forEach((layer, i) => {
-        for (const side of ['up', 'down'] as const) {
-          const levels = side === 'up' ? layer.up : layer.down;
-          const filled = filledCount(levels, side === 'up' ? layer.d : -layer.d);
-          for (let at = levels.length - 1; at >= filled; at -= 1) {
-            const level = levels[at];
-            const { lo, hi } = levelTicks(level, side);
-            const inBand = hi > reference - rule.bandTicks && lo < reference + rule.bandTicks;
-            const inTail = lo >= rule.tailHighTicks || hi <= rule.tailLowTicks;
-            if (!inBand || inTail) continue;
-            if (supportOf(input.real, level, side) * 100n < BigInt(rule.outPct) * level.size) continue;
-            const key = levelKey(layer.id, side, level);
-            const since = input.rested[key] ?? now;
-            if (now - since < rule.holdMs) {
-              rested[key] = since;
-              continue;
-            }
-            const current = layers[i];
-            const posted = side === 'up' ? current.up : current.down;
-            const index = posted.indexOf(level);
-            if (index < 0) continue;
-            layers[i] = {
-              ...current,
-              [side]: without(posted, index),
-              shelf:
-                side === 'up'
-                  ? { up: [...current.shelf.up, level], down: current.shelf.down }
-                  : { up: current.shelf.up, down: [...current.shelf.down, level] },
-            };
-            gone.push(ref(layer, side, level));
-          }
-        }
-      });
-      if (gone.length > 0) {
-        events.push({
-          kind: 'out',
-          levels: gone,
-          referenceTicks: reference,
-          reserveBeforeMicro: before,
-          reserveAfterMicro: reserve(),
-        });
+  // -- pulling ----------------------------------------------------------------
+  // The unfilled levels the steps pull, on every layer (a layer added just now too). The filled prefix of a side never
+  // moves, so the position and the cash of every layer stay as they were: a pull moves no money.
+  if (auto && (steps.up > 0 || steps.down > 0)) {
+    const gone: FadedLevel[] = [];
+    const before = reserve();
+    layers.forEach((layer, i) => {
+      let next = layer;
+      for (const side of ['up', 'down'] as const) {
+        if (steps[side] === 0) continue;
+        const levels = next[side];
+        const filled = filledCount(levels, side === 'up' ? next.d : -next.d);
+        const keep = levels.slice(0, filled);
+        const pull: Level[] = [];
+        for (const level of levels.slice(filled)) (wanted(level, side) ? pull : keep).push(level);
+        if (pull.length === 0) continue;
+        next = {
+          ...next,
+          [side]: keep,
+          shelf: { ...next.shelf, [side]: [...next.shelf[side], ...pull] },
+        };
+        for (const level of pull) gone.push(ref(layer, side, level));
       }
+      layers[i] = next;
+    });
+    if (gone.length > 0) {
+      events.push({
+        kind: 'out',
+        levels: gone,
+        referenceTicks: reference,
+        reserveBeforeMicro: before,
+        reserveAfterMicro: reserve(),
+      });
     }
   }
 
-  return { layers, rested, events, numbers: fadeNumbers({ ...input, layers }, rule) };
+  return { layers, rested, steps, events, numbers: fadeNumbers({ ...input, layers }, rule) };
 }
 
 /** The most the maker can lose is `K`, whatever happened: the invariant 7.1 states, for a test or a check. */

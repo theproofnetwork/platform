@@ -304,9 +304,16 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   above `b*`: real depth costs the creator nothing and the subsidy grows with `b_maker` (water-filling).
 - **Depths add.** The inf-convolution of LMSRs with `b1` and `b2` is the LMSR with `b1 + b2` (checked on 2,000 random
   positions, largest difference 1e-5). A fade changes one number; it is not a new curve.
-- **Out.** Withdraw the unfilled levels in the band; filled levels keep their bids (3.4). The price stays continuous. The
-  collateral stays locked until resolve: no refund on withdrawal, so a later fade-in needs no new money (this replaces
-  the early refund in 3.4 and the first draft of step 10).
+- **Out, gradual and the whole side (owner, Dec 5).** Each side of the book (asks, bids) steps back on its own real
+  depth within 10 ticks of the reference price, in steps of a quarter: the market maker quotes 100 / 75 / 50 / 25 / 0%
+  of its unfilled levels on that side. Step `k` is reached when the side's `b_real` is at least `k/4` of `outPct`
+  (125% of `b*`: 31 / 62 / 94 / 125%) and left when it falls below `k/4` of `inPct` (75%: 19 / 38 / 56 / 75%). At
+  step `k` the maker pulls the unfilled levels whose lower whole percent is one of `k` in every 4 (every other one at
+  step 2), so the quoted size near any price shrinks by a quarter a step and no level is cut. At full depth it pulls
+  every unfilled level of the side, the tails too; an admin can keep the tails with a band (`bandTicks` below 99: only
+  levels that near the price are pulled). Filled levels keep their bids (3.4): they are the maker's own inventory. The
+  price stays continuous. The collateral stays locked until resolve: no refund on withdrawal, so a later fade-in needs
+  no new money (this replaces the early refund in 3.4 and the first draft of step 10).
 - **In, at the old state.** If real orders moved the price while the maker was out, the stale levels are taken by
   arbitrageurs until the maker's price meets the book's. The cost is `b·KL(p_book ‖ p_maker)`, the same formula as an
   informed trader's reward (7): book at 60 / 70 / 80 / 90% against a maker at 50% costs 2.9 / 11.9 / 27.8 / 53.1.
@@ -318,9 +325,14 @@ maker supplies only the rest. All numbers below are computed for `K = 100`, `b =
   much cheaper. Which of the two to use is a threshold on `b·KL` against `R` (open: the value).
 - **Budget.** At all times: the worst-case exposure of everything the maker holds plus the reserve of the levels it
   has posted is at most `K`. Each re-anchor is sized from `R = K − exposure`, so the bound is by construction.
-- **Timing.** Fade out only on depth that has rested for a time `T` (a resting order can be cancelled, so only its
-  persistence counts) and only on escrowed orders; fade in at once when real depth drops. With a switching cost
-  `b·KL`, a band between the two thresholds is the usual optimal shape (not proved here).
+- **Timing.** Each step out waits for depth that has rested for a time `T` (a resting order can be cancelled, so only
+  its persistence counts) and only on escrowed orders; each step in is taken at once when real depth drops (the same
+  hysteresis, no hold: a cancel must not leave the market without quotes for `T`). With a switching cost `b·KL`, a
+  band between the two thresholds is the usual optimal shape (not proved here). A re-anchor retires every pulled level
+  of the older layers and is pulled at once to the step each side is at, so one comeback re-anchors at most once.
+  `scripts/book-fade-sim.ts` (500 paths of 30 days, the mean of the populations with real depth): the gradual rule
+  comes back from all pulled as often as the in-or-out one (0.9 times a path) in 5.6 quarter steps, spends 29.9% of
+  `K` against 26.5% (it keeps more quotes up) and leaves the depth short of 80% of `b*` 12.1% of the time against 15.8%.
 - **The maker cannot run out of liquidity by trading.** At resolve it keeps exactly `b·ln(1/p_w)`, `p_w` the final price
   of the winner: 100 / 41.5 / 15.2 / 1.45 / 0.14 at 50 / 75 / 90 / 99 / 99.9%, zero only in the limit. Its depth is `b`,
   fixed; it quotes any size both ways, and its cash `C(q)` covers buying back every share it sold (in the book every

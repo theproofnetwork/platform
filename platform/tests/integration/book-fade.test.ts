@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, bookFadeEvents, markets } from '@/db/schema';
-import type { RealDepth } from '@/lib/book-fade';
+import type { RealDepth, SideSteps } from '@/lib/book-fade';
+import { decodeFade } from '@/lib/book-fade-params';
 import { depthSource, fadeMarket, getFadeSettings, makerState } from '@/server/book-fade';
 import { resolve, trade, voidMarket } from '@/server/engine';
 import { checkMoney } from '@/server/money-check';
@@ -51,6 +52,22 @@ async function bookMarket(slug = 'fade') {
 async function fadeOut(id: string, at = T0) {
   await fadeMarket(id, { depth: deep(), now: at });
   return fadeMarket(id, { depth: deep(), now: at + HOLD });
+}
+
+/**
+ * Real depth of about 70% of b* on each side of the price (a bid at the tick below it, an ask at the tick above), where
+ * the gradual fade (owner, Dec 5) pulls half of the maker's unfilled levels; then the hold, then the run that pulls them.
+ * Returns the steps the market is at.
+ */
+async function partOut(id: string, at = T0): Promise<SideSteps> {
+  const market = await row(id);
+  // The maker's price now, near enough to the reference price the rule computes (the mid of the whole book).
+  const ref = market.headline != null ? Math.round(market.headline * 100) : 50;
+  const size = BigInt(Math.round((0.7 * market.b * 0.1) / ((ref / 100) * (1 - ref / 100))));
+  const depth: RealDepth = { bid: new Map([[ref - 1, size]]), ask: new Map([[ref + 1, size]]) };
+  await fadeMarket(id, { depth, now: at });
+  await fadeMarket(id, { depth, now: at + HOLD });
+  return decodeFade((await row(id)).makerParams!, market.b).steps ?? { up: 0, down: 0 };
 }
 
 async function admin() {
@@ -178,6 +195,41 @@ describe('the fade of the book maker (issue #219)', () => {
     expect((await checkMoney(db)).problems).toEqual([]);
     expect(await totalBalance()).toBe(total);
     expect((await row(m.marketId)).status).toBe('voided');
+  });
+
+  it('F-219-fade-partial-resolve: a market with part of its levels pulled resolves with the money conserved', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t5', 5_000n * M);
+    const total = await totalBalance();
+    await trade(t.id, m.marketId, m.yes, 20n * M, MAX, null, db);
+    const steps = await partOut(m.marketId);
+    expect(steps.up + steps.down).toBeGreaterThan(0);
+    expect(steps.up < 4 || steps.down < 4).toBe(true);
+    // Some levels pulled, some still quoted: a trade between still fills against the quoted ones.
+    const layer = decodeFade((await row(m.marketId)).makerParams!, (await row(m.marketId)).b).layers[0];
+    expect(layer.shelf.up.length + layer.shelf.down.length).toBeGreaterThan(0);
+    expect(layer.up.length + layer.down.length).toBeGreaterThan(0);
+    await trade(t.id, m.marketId, m.no, 10n * M, MAX, null, db);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await resolve(m.marketId, 'no', null, db)).toBe(true);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-partial-void: a market with part of its levels pulled voids with the money conserved', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t6', 5_000n * M);
+    const root = await admin();
+    const total = await totalBalance();
+    await trade(t.id, m.marketId, m.no, 15n * M, MAX, null, db);
+    const steps = await partOut(m.marketId);
+    expect(steps.up + steps.down).toBeGreaterThan(0);
+    expect(steps.up < 4 || steps.down < 4).toBe(true);
+    await trade(t.id, m.marketId, m.yes, 5n * M, MAX, null, db);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
   });
 
   it('F-219-fade-hook: an order runs the rule in its transaction, and an unreadable depth never fails the order', async () => {

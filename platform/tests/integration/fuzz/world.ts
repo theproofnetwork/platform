@@ -7,6 +7,7 @@ import { getMaker } from '@/server/makers';
 import { checkMoney } from '@/server/money-check';
 import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { cost as lmsrCost, prices as lmsrPrices } from '@/lib/lmsr';
+import { decodeFade, isFadeForm } from '@/lib/book-fade-params';
 import { db, makeChallenge, makeTrader, makeVerifier, resetDatabase } from '../helpers';
 import { COLLATERAL_UNITS, GRANT_UNITS, makerOf, Model, stateOf, type MMarket } from './model';
 import { featureHoldsInMaker, featureInvariants, featureMarketsWithOrders, featureTables } from './features';
@@ -24,9 +25,38 @@ export interface RunConfig {
   shareBps: number;
   /** One entry for each market the run opens with: a registered maker type. */
   makers: string[];
+  /**
+   * The gradual fade of the book maker with no hold (#219, owner Dec 5): a resting order's depth pulls a quarter of the
+   * maker's quotes per step at once, and its cancel or fill re-quotes them. Absent: the default rule, whose 12-hour hold
+   * the fuzz never waits out.
+   */
+  fade?: boolean;
 }
 
+/** The setting the fade scenario writes (`server/book-fade.ts` `BOOK_FADE_RULE_KEY`): the default rule with no hold. */
+const FADE_RULE_KEY = 'book_fade_rule';
+const FADE_NO_HOLD = { bandTicks: 99, outPct: 125, inPct: 75, holdSeconds: 0 };
+
 export const DAY_MS = 86_400_000;
+
+/**
+ * Whether the first layer of a faded book holds only levels of the book it opened with, each at most once, posted or
+ * pulled (a re-anchor retires some, so fewer is fine): the stored integers are never recomputed (#219).
+ */
+function keepsOpeningLevels(opening: string, now: string, b: number): boolean {
+  const first = decodeFade(opening, b).layers[0];
+  const later = decodeFade(now, b).layers[0];
+  for (const side of ['up', 'down'] as const) {
+    const left = new Map<string, number>();
+    for (const l of first[side]) left.set(`${l.size}:${l.cost}`, (left.get(`${l.size}:${l.cost}`) ?? 0) + 1);
+    for (const l of [...later[side], ...later.shelf[side]]) {
+      const n = left.get(`${l.size}:${l.cost}`) ?? 0;
+      if (n === 0) return false;
+      left.set(`${l.size}:${l.cost}`, n - 1);
+    }
+  }
+  return true;
+}
 
 export class World {
   model = new Model();
@@ -51,10 +81,13 @@ export class World {
     const started = performance.now();
     await resetDatabase();
     const w = new World(config);
-    await db.insert(settings).values([
-      { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
-      { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
-    ]);
+    await db
+      .insert(settings)
+      .values([
+        { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
+        { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
+        ...(config.fade ? [{ key: FADE_RULE_KEY, value: FADE_NO_HOLD }] : []),
+      ]);
     w.model.feeBps = config.feeBps;
     w.model.nextShareBps = config.shareBps;
     for (const [i, units] of GRANT_UNITS.entries()) {
@@ -99,6 +132,29 @@ export class World {
 
   count(what: string): void {
     this.counts.set(what, (this.counts.get(what) ?? 0) + 1);
+  }
+
+  /**
+   * What the fade of the book did in this run, for the report and the floor of the fade scenario: its events by kind
+   * (`fade out`, `fade in`, ...) and `fade partial` for every pull that left part of a side quoted. Nothing in a build
+   * without the fade's table.
+   */
+  async countFades(): Promise<void> {
+    let rows: { kind: string; levels: unknown }[];
+    try {
+      rows = (await db.execute(sql`select kind, levels from book_fade_events`)).rows as typeof rows;
+    } catch {
+      return;
+    }
+    for (const row of rows) {
+      this.count(`fade ${row.kind}`);
+      // A pull of less than a whole step range: on some side, the levels pulled are of fewer than the four ranks a
+      // whole side has (`lib/book-fade.ts` `stepRank`, by the level's lower whole percent mod 4).
+      const levels = Array.isArray(row.levels) ? (row.levels as { side: string; lo: number }[]) : [];
+      const ranks = new Map<string, Set<number>>();
+      for (const l of levels) ranks.set(l.side, (ranks.get(l.side) ?? new Set()).add(((l.lo % 4) + 4) % 4));
+      if (row.kind === 'out' && [...ranks.values()].some((r) => r.size < 4)) this.count('fade partial');
+    }
   }
 
   id(name: string): string {
@@ -289,7 +345,11 @@ export class World {
       // Invariant 4: `b` never changes, and nor does what the maker froze or the share the market opened with.
       if (row.b !== m.b) out.push(`invariant 4: ${m.name}: b is ${row.b}, it opened with ${m.b}`);
       if (row.maker !== m.maker) out.push(`${m.name}: its maker is ${row.maker}, it opened with ${m.maker}`);
-      if (row.params !== m.params) out.push(`invariant 4: ${m.name}: its frozen parameters changed`);
+      // A book whose maker pulled quotes keeps the fade's state in its parameters (#219, `lib/book-fade-params.ts`): what
+      // stays frozen then is the levels it opened with, each still held once by the first layer, posted or pulled.
+      const faded = m.maker === 'book' && row.params !== m.params && isFadeForm(row.params) && m.params !== null;
+      if (faded ? !keepsOpeningLevels(m.params!, row.params!, m.b) : row.params !== m.params)
+        out.push(`invariant 4: ${m.name}: its frozen parameters changed`);
       if (row.collateral !== m.collateral) out.push(`${m.name}: its collateral changed`);
       if (row.shareBps !== m.shareBps) out.push(`${m.name}: its creator's fee share changed`);
     }

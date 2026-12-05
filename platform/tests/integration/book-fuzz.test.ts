@@ -6,6 +6,7 @@ import { makerTypes } from '@/server/makers';
 import { registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
 import { closePool, db } from './helpers';
 import { commandArbitraries } from './fuzz/commands';
+import { fadeCommands } from './fuzz/limit-orders';
 import { PauseEv, ResolveEv, TradeEv, VoidEv } from './fuzz/events';
 import { loadFeatures, type Loaded } from './fuzz/features';
 import { NO_LIMIT } from './fuzz/model';
@@ -73,6 +74,7 @@ const configs = (types: string[]): fc.Arbitrary<RunConfig> =>
 
 /** The end of every run: each market still open ends, some resolved and one voided, and everything is checked once more. */
 async function finish(w: World): Promise<void> {
+  await w.countFades();
   for (const [i, m] of w.model.markets.entries()) {
     if (m.status !== 'open') continue;
     if (m.paused) await step(w, [new PauseEv(i, false)]);
@@ -84,10 +86,13 @@ async function finish(w: World): Promise<void> {
   ).toBe(true);
 }
 
-function property(types: string[]) {
+function property(types: string[], fade = false) {
   return fc.asyncProperty(
-    configs(types),
-    fc.commands(commandArbitraries(), { maxCommands: MAX_COMMANDS, size: SIZE }),
+    configs(types).map((config) => ({ ...config, fade })),
+    fc.commands(fade ? [...commandArbitraries(), ...fadeCommands(), ...fadeCommands()] : commandArbitraries(), {
+      maxCommands: MAX_COMMANDS,
+      size: SIZE,
+    }),
     async (config, commands) => {
       const world = await World.create(config);
       try {
@@ -165,6 +170,35 @@ describe('F-219-fuzz: the money of the whole book market', () => {
         expect(totals.get(tag) ?? 0, `the fuzz never reached "${tag}"`).toBeGreaterThan(0);
       }
     }
+  }, 900_000);
+
+  it('F-219-fuzz-fade: with the gradual fade and no hold, pulls and re-quotes keep every rule of MONEY.md', async () => {
+    // The scenario of the gradual fade (#219, owner Dec 5): resting orders pull the book maker's quotes a quarter at a
+    // time, cancels and fills re-quote them, and markets with part of a side pulled trade, resolve and void. The fade
+    // moves no money, so every rule the main run holds holds here too; the floor makes sure the fade did happen.
+    if (!features.active.some((f) => f.name.startsWith('limit orders'))) return;
+    const types = makerTypes();
+    if (!types.includes('book')) return;
+    const before = new Map(totals);
+    const seeds = env('FUZZ_SEED') !== undefined ? [env('FUZZ_SEED')!] : [219, 4_242, 31_337];
+    for (const seed of seeds) {
+      try {
+        await fc.assert(property(types, true), {
+          seed,
+          numRuns: env('FUZZ_RUNS') ?? 8,
+          verbose: fc.VerbosityLevel.None,
+        });
+      } catch (error) {
+        console.log(`fuzz: the fade scenario FAILED on seed ${seed}`);
+        throw error;
+      }
+    }
+    const got = (tag: string) => (totals.get(tag) ?? 0) - (before.get(tag) ?? 0);
+    console.log(
+      `fuzz: the fade scenario: ${['fade out', 'fade partial', 'fade in', 'fade reanchor'].map((t) => `${t} ${got(t)}`).join(', ')}`,
+    );
+    for (const tag of ['fade out', 'fade partial', 'fade in'])
+      expect(got(tag), `the fade scenario never reached "${tag}"`).toBeGreaterThan(0);
   }, 900_000);
 
   it('F-219-fuzz-coverage: every feature of the book market that is in this build is wired into the fuzz', () => {

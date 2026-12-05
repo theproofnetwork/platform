@@ -6,10 +6,12 @@ import {
   FADE_RULE_LIMITS,
   NO_DEPTH,
   effectiveRule,
+  NO_STEPS,
   fadeNumbers,
-  levelKey,
   levelTicks,
   publicLevels,
+  pulledAt,
+  stepRank,
   stepFade,
   validRule,
   type FadeMode,
@@ -18,9 +20,10 @@ import {
   type FadeState,
   type PublicLevel,
   type RealDepth,
+  type SideSteps,
 } from '@/lib/book-fade';
 import { FADE_PREFIX, decodeFade, isFadeForm, encodeFade, positionLayerZero } from '@/lib/book-fade-params';
-import { budgetOf, layerReserve, worstLoss, type Layer, type Side } from '@/lib/book-layers';
+import { budgetOf, filledCount, layerReserve, worstLoss, type Layer, type Side } from '@/lib/book-layers';
 import { EngineError } from './errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
@@ -47,7 +50,8 @@ import { storeReference } from './reference';
  * ## Settings
  *
  * `book_fade`, `off` or `auto` (the default): `off` is the kill switch, nothing fades and everything that has faded
- * comes back at the old state. `book_fade_rule`: the band, the two thresholds and the hold of the rule. Both can be
+ * comes back at the old state. `book_fade_rule`: the band (99, the whole side, unless an admin keeps the tails), the two
+ * thresholds of the gradual steps and the hold of the rule. Both can be
  * overridden for one market (`setMarketFade`), which is kept with the market's state.
  */
 
@@ -167,6 +171,8 @@ const sameRested = (a: Readonly<Record<string, number>>, b: Readonly<Record<stri
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 };
 
+const sameSteps = (a: SideSteps, b: SideSteps): boolean => a.up === b.up && a.down === b.down;
+
 const hasShelf = (state: FadeState): boolean =>
   state.layers.some((l) => l.shelf.up.length > 0 || l.shelf.down.length > 0);
 
@@ -197,9 +203,11 @@ export async function runFade(
     const setting = await getFadeSettings(tx);
     const mode = fade.mode ?? setting.mode;
     const shelved = hasShelf(fade);
-    if (mode === 'off' && !shelved) return null;
+    const steps = fade.steps ?? NO_STEPS;
+    // A step left over is cleared too: else turning the fade back on would pull at that step with no hold.
+    if (mode === 'off' && !shelved && sameSteps(steps, NO_STEPS)) return null;
     const real = options.depth ?? (await realDepth(tx, market.id));
-    if (isEmpty(real) && !shelved && Object.keys(fade.rested).length === 0) return null;
+    if (isEmpty(real) && !shelved && Object.keys(fade.rested).length === 0 && sameSteps(steps, NO_STEPS)) return null;
     const q = shares(state);
     const layers = positionLayerZero(fade.layers, q);
     const step = stepFade({
@@ -210,9 +218,10 @@ export async function runFade(
       mode,
       now: options.now ?? Date.now(),
       rested: fade.rested,
+      steps,
       lastTicks: options.lastTicks ?? lastTicksOf(market),
     });
-    if (step.events.length === 0 && sameRested(step.rested, fade.rested)) return null;
+    if (step.events.length === 0 && sameRested(step.rested, fade.rested) && sameSteps(step.steps, steps)) return null;
     const rows = step.events.map((e, i) => ({
       marketId: market.id,
       seq: fade.seq + i + 1,
@@ -239,6 +248,7 @@ export async function runFade(
       ...fade,
       layers: step.layers,
       rested: step.rested,
+      steps: step.steps,
       seq: fade.seq + step.events.length,
       at: step.events.length > 0 ? (options.now ?? Date.now()) : (fade.at ?? null),
     });
@@ -532,13 +542,19 @@ export async function readBookFade(
   const rule = effectiveRule(setting.rule, fade.rule);
   const real = options.depth ?? (await realDepth(database, marketId));
   const numbers = fadeNumbers({ b: market.b, layers, real, lastTicks: lastTicksOf(market) }, rule);
+  // The steps waiting out their hold (`side:k`), as the levels each would pull: the unfilled ones of its rank.
   const pending: FadePending[] = [];
-  for (const layer of layers) {
-    for (const side of ['up', 'down'] as const satisfies readonly Side[]) {
-      for (const level of layer[side]) {
-        const since = fade.rested[levelKey(layer.id, side, level)];
-        if (since === undefined) continue;
+  const reference = numbers.referenceTicks;
+  for (const [key, since] of Object.entries(fade.rested)) {
+    const [side, k] = key.split(':') as [Side, string];
+    const step = Number(k);
+    if ((side !== 'up' && side !== 'down') || !Number.isInteger(step) || reference === null) continue;
+    for (const layer of layers) {
+      const levels = layer[side];
+      const filled = filledCount(levels, side === 'up' ? layer.d : -layer.d);
+      for (const level of levels.slice(filled)) {
         const { lo, hi } = levelTicks(level, side);
+        if (stepRank(lo) !== step - 1 || !pulledAt(level, side, step, reference, rule)) continue;
         pending.push({
           layer: layer.id,
           side: side === 'up' ? 'ask' : 'bid',

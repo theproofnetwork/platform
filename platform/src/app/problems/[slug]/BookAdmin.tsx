@@ -23,7 +23,7 @@ const makerName = (type: string) => MAKER_NAMES[type] ?? type;
 
 const STATE_WORDS = {
   whole: 'every level quoted',
-  faded: 'some quotes pulled',
+  faded: 'quotes pulled',
   layered: 'quoted again around today’s price',
 };
 
@@ -123,7 +123,10 @@ export function BookAdmin({
               { value: 'auto', label: 'When people’s orders cover it' },
             ]}
           />
-          <Fine>For every book market. It never re-quotes every level at once.</Fine>
+          <Fine>
+            For every book market. As people’s orders near the price grow, it pulls a quarter of its quotes at a time,
+            up to the whole side, and re-quotes them a quarter at a time as the orders go.
+          </Fine>
           {fade?.applies && (
             <>
               <div className="mt-3 text-muted">This market</div>
