@@ -12,8 +12,8 @@ import { carriedStakes, STAKE_PARAM, stakeParams } from '@/lib/carry-stake';
 import { incoherent } from '@/lib/forecast';
 import { CURRENCY, money, pct } from '@/lib/format';
 import { curveOf } from '@/lib/maker-ui';
-import { LEVELS } from '@/lib/orders-client';
-import { hasBook, startLevel } from '@/lib/orders-ui';
+import { hasBook } from '@/lib/orders-ui';
+import { dragTo, sizeTo } from '@/lib/timeline-limit';
 import { shownYes } from '@/lib/reference-price';
 import {
   afterPlacing,
@@ -367,10 +367,7 @@ export function TradingWidget({
                   // A limit order needs a book: an LMSR market is picked, never moved (#219).
                   if (!hasBook(m)) return;
                   // The dot is the limit price, on the book's tick; the size stays what it was (#219's sign-off).
-                  setLimitBelief(m.id, {
-                    q: startLevel(q) / LEVELS.perCredit,
-                    amountMicro: limitBeliefs.get(m.id)?.amountMicro ?? lastAmount,
-                  });
+                  setLimitBelief(m.id, dragTo(limitBeliefs.get(m.id), q, lastAmount));
                   return;
                 }
                 if (busy || unresolved.has(m.id)) return;
@@ -394,7 +391,7 @@ export function TradingWidget({
             defaultAmountMicro={lastAmount}
             onAmount={(id, amountMicro) => {
               const b = limitBeliefs.get(id);
-              if (b) setLimitBelief(id, { ...b, amountMicro });
+              if (b) setLimitBelief(id, sizeTo(b, amountMicro));
               setLastAmount(amountMicro);
             }}
             onRemove={(id) => setLimitBelief(id, null)}

@@ -1,7 +1,16 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { cashAt } from '@/lib/orders-client';
-import { keyFor, orderForBelief, planOrders, requestOf, touchOf, type BeliefOrder } from '@/lib/timeline-limit';
+import {
+  dragTo,
+  keyFor,
+  orderForBelief,
+  planOrders,
+  requestOf,
+  sizeTo,
+  touchOf,
+  type BeliefOrder,
+} from '@/lib/timeline-limit';
 
 /**
  * Issue #219: "Estimate the timeline" from the Limit tab turns each belief on a book market into a limit order at the
@@ -148,5 +157,50 @@ describe('F-219-timeline-limit-mixed: a problem with book and LMSR markets', () 
     // A book not read yet gives no order until it is.
     expect(e).toEqual({ none: 'Reading the book…' });
     expect(plan.totalHoldMicro).toBe(40_000_000n + 16_000_000n);
+  });
+});
+
+describe('F-219-timeline-limit-size: on the Limit tab the size never moves the limit price', () => {
+  const touch = { bid: 49, ask: 51 };
+
+  it('a drag sets the price on the tick and keeps the size; a new market starts at the last amount', () => {
+    const first = dragTo(undefined, 0.6234, 10 * M);
+    expect(first).toEqual({ q: 0.62, amountMicro: 10 * M });
+    const sized = sizeTo(first, 37 * M);
+    expect(sized).toEqual({ q: 0.62, amountMicro: 37 * M });
+    // Dragged again: the new price, the size typed before.
+    expect(dragTo(sized, 0.3, 10 * M)).toEqual({ q: 0.3, amountMicro: 37 * M });
+  });
+
+  it('for any size: the dot, the limit and the side stay put; only shares and hold follow the size', () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0.01, max: 0.99, noNaN: true }),
+        fc.integer({ min: 1, max: 10_000 * M }),
+        fc.integer({ min: 1, max: 10_000 * M }),
+        (q, a, b) => {
+          const belief = dragTo(undefined, q, a);
+          const resized = sizeTo(belief, b);
+          expect(resized.q).toBe(belief.q);
+          const one = orderForBelief(belief.q, touch, a);
+          const two = orderForBelief(resized.q, touch, b);
+          if ('order' in one && 'order' in two) {
+            expect([two.order.outcome, two.order.limitLevel, two.order.yesLevel]).toEqual([
+              one.order.outcome,
+              one.order.limitLevel,
+              one.order.yesLevel,
+            ]);
+            expect(two.order.sharesMicro >= one.order.sharesMicro).toBe(b >= a);
+            expect(two.order.holdMicro <= BigInt(b)).toBe(true);
+          } else if ('none' in one && 'none' in two) {
+            expect(one.none === 'Within the spread: no order.').toBe(two.none === 'Within the spread: no order.');
+          } else {
+            // Only a size too small for one micro-share changes whether there is an order, never at which price.
+            expect(['none' in one ? one.none : '', 'none' in two ? two.none : '']).toContain('Too small to trade.');
+          }
+        },
+      ),
+      { numRuns: 500 },
+    );
   });
 });
