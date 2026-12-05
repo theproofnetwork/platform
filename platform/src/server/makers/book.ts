@@ -213,7 +213,21 @@ export const book: MarketMaker = {
 
   levels(state, direction) {
     const layers = layersOf(state);
-    if (!layers) return levelsOf(bookOf(state), dOf(state), direction);
+    if (!layers) {
+      const all = levelsOf(bookOf(state), dOf(state), direction);
+      if (bookOf(state).maxLevels === undefined) return all;
+      // A book stored with a cap of levels for one order (#219 review): matching takes no level past what its pricing
+      // takes (`roomOf`), so an order meets resting orders beyond the cap instead of being refused by the price.
+      let left = roomOf(state, 0, direction === 'up' ? 'buy' : 'sell').room;
+      const cut: typeof all = [];
+      for (const level of all) {
+        if (left <= 0n) break;
+        const size = level.sizeMicro < left ? level.sizeMicro : left;
+        cut.push({ ...level, sizeMicro: size });
+        left -= size;
+      }
+      return cut;
+    }
     return offersOf(layers, direction).map(({ sizeMicro, priceNum, priceDen }) => ({ sizeMicro, priceNum, priceDen }));
   },
 

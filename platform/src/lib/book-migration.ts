@@ -18,6 +18,14 @@ import { costToMicro } from '@/lib/money';
  * holds the pool to the book's value from then on.
  */
 
+/**
+ * Below this, a piece the anchor cuts off next to 50% or the book's end is priced at the boundary's price, not at the
+ * LMSR's cash (#219 review): 0.01 share. A smaller piece holds a few micro-units of cash, and the LMSR's cash rounded up
+ * would give it any price from 0% to 100%. At the boundary's price, rounded in the maker's favour, the cash at the
+ * position is at most 1 micro-unit below the LMSR's, so the maker holds at least what the book needs.
+ */
+export const MIN_ANCHOR_PIECE_MICRO = 10_000n;
+
 /** The float slack of the money check (`server/money-check.ts`): the book's value may not be above the pool by more. */
 const SLACK_MICRO = 0.0005;
 
@@ -83,6 +91,15 @@ export function planBookMigration(b: number, shares: readonly [bigint, bigint], 
     // the position is on a boundary that has this cash already.
     const side = boundaries(d > 0n ? book.up : book.down);
     const { index, insert } = anchorPoint(side.at, x);
+    if (insert && x - side.at[index - 1] < MIN_ANCHOR_PIECE_MICRO && index - 1 === 0) {
+      // Next to 50%: the piece the maker buys back first, at 50%, rounded down.
+      cash = x / 2n;
+    } else if (insert && side.at[index] - x < MIN_ANCHOR_PIECE_MICRO && index === side.at.length - 1) {
+      // Next to the book's end: the last piece the maker sells, at the last level's price, rounded up.
+      const level = (d > 0n ? book.up : book.down).at(-1)!;
+      const piece = side.at[index] - x;
+      cash = side.cash[index] - (piece * level.cost + level.size - 1n) / level.size;
+    }
     if (insert || side.at[index] !== x || side.cash[index] !== cash) {
       anchor = { d, cash };
       anchored = anchorBook(book, anchor);

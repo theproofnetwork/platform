@@ -82,9 +82,10 @@ describe('F-408-imports: only the LMSR’s own files import the LMSR', () => {
     expect(importersOf('server/makers/lmsr.ts')).toEqual(['server/makers/index.ts']);
   });
 
-  it('no file names the type as a string except the registry, its own files, the column’s default and the API’s example', () => {
+  it('no file names the type as a string except the registry, its own files and the column’s default', () => {
     const named = FILES.filter((file) => /['"]lmsr['"]/.test(fs.readFileSync(file, 'utf8'))).map(rel);
-    expect(named.sort()).toEqual(['db/schema.ts', 'lib/maker-ui.ts', 'server/api/schemas.ts', 'server/makers/lmsr.ts']);
+    // The API's example is the book since it is the default (#219).
+    expect(named.sort()).toEqual(['db/schema.ts', 'lib/maker-ui.ts', 'server/makers/lmsr.ts']);
   });
 
   it('the maths a page computes from a market is behind the descriptor: pages and the forecast name no maker', () => {

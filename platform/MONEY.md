@@ -131,7 +131,7 @@ every order, and the pot is paid out with it.
 7. The same operations on a fresh database give the same balances.
 8. A redeem moves 1 micro-unit from the pool to the account for each micro-pair, and takes the pair out of both of the
    account's positions and out of both of the market's share counts. Nothing is rounded, the price does not move, and
-   the pool still holds `C(q)` plus the same dust (`C(q − (1, 1)) = C(q) − 1`). After an order no account holds a YES and
+   the pool still holds `C(q)` plus the same dust (`C(q − (1, 1)) = C(q) − 1`). After an order or a cancel no account holds a YES and
    a NO of one market together. Each order's `redeemed_micro` is what its `redeem` ledger rows paid.
 9. Buying the side opposite to one held and redeeming leaves the account with the cash that selling the shares held
    would (to within the micro-unit, which goes to the market), fee included. A redeem closes only shares that are free:

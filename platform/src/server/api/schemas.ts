@@ -1892,7 +1892,7 @@ export const Me = z
     }),
     heldMicro: Micro.meta({
       description:
-        'Added 2026-12-05 (issue #219). The cash held for your open limit buys (the sum of their `escrowMicro`): it comes back when they fill at a better price, are cancelled, or the market ends. `availableMicro + heldMicro` is what you have, resting orders included.',
+        'Added 2026-12-05 (issue #219). The cash held for your open limit buys (the sum of their `escrowMicro`): a buy that rests fills at its own limit price and spends it; what is not filled comes back when the order is cancelled or the market ends. `availableMicro + heldMicro` is what you have, resting orders included.',
     }),
     freeMarketCreations: z.number().int().nonnegative().meta({ description: 'Unused free market creations.' }),
     marketGiftAvailable: z
