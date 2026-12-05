@@ -317,12 +317,12 @@ describe('F-408-ui-second-maker: what a page computes follows the maker, not the
     });
     const lm = html(createElement(CollateralField, { depth: depth('lmsr'), disabled: false }));
     expect(lm).toContain('One share moves the odds 0.17 points at 50%');
-    expect(lm).toContain('you lose 85% of it');
+    expect(lm).toContain('85% of the collateral');
     const hy = html(createElement(CollateralField, { depth: depth(HYPERBOLIC_TYPE), disabled: false }));
     expect(hy).toContain('One share moves the odds 0.25 points at 50%');
     expect(hy).toContain('from 50% to 54.8%');
     // 1 − √((1 − 0.9)/0.9): a third of the collateral is kept at a winner on 90%, the LMSR keeps 15%.
-    expect(hy).toContain('you lose 67% of it');
+    expect(hy).toContain('67% of the collateral');
   });
 
   it('the market’s details name the size parameter this maker has', () => {
