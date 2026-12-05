@@ -359,13 +359,13 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['markets'],
       summary: 'Void a market',
       description:
-        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and whoever funded the market gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in the market or opened it is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
+        'Admins only, and irreversible. Ends the market without an outcome (status `voided`), paused or not, and reverses every order: each account that paid in net (buys minus sells) gets it back, each that took out more than it paid in pays that back as far as its balance goes, and whoever funded the market gets its collateral back. What can’t be collected is paid by the treasury, but only up to `maxShortfallMicro` (see `GET /markets/{id}/void/preview`); more is refused with `void_shortfall`. An admin who traded in, opened or sponsored the market is refused with `admin_has_stake`, and the attempt is recorded for the other admins. Submissions that only voided markets count end as `couldnt_finish` with reason `market_voided`: held ones without a run, running ones with their verdict ignored.',
       scope: 'admin',
       request: { params: idParam, ...body(S.VoidRequest) },
       ok: { status: 200, schema: S.VoidResult, description: 'The market, voided, and what the void moved.' },
       errors: {
         404: 'not_found',
-        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in it or opened it.',
+        409: 'market_already_resolved; market_not_open: already voided; void_shortfall: the treasury would pay more than `maxShortfallMicro`; admin_has_stake: you traded in, opened or sponsored it.',
       },
     }),
   );

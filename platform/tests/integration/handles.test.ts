@@ -13,7 +13,7 @@ import { setAdmin } from '@/server/admins';
 import { changeHandle, checkHandle, formerHolderOf, HandleUnavailableError } from '@/server/handles';
 import { api, personWithToken } from './api-client';
 import { asStaff, closePool, db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpers';
-import { personWithSession } from './sessions';
+import { expectSignedIn, personWithSession } from './sessions';
 
 // Transfers are paused (#285); the test of whom money may be sent to is of transfers as they work when on.
 vi.mock('@/lib/transfer-limits', async (importOriginal) => ({
@@ -275,9 +275,8 @@ describe('POST /me/handle: change the handle (#360)', () => {
 
   it('F-360-AC7: the platform’s account and admins keep their handle; house accounts have none to change', async () => {
     const root = await personWithSession('root-person');
-    await asStaff(root.account);
     const platform = await setPlatformAccount(root.account, db);
-    const platformRes = await post(root.cookie, 'something-else');
+    const platformRes = await post(await expectSignedIn(root.email), 'something-else');
     expect(platformRes.status).toBe(403);
     expect(await handleOf(platform.id)).toBe('qedmarket');
 

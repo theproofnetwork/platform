@@ -1,12 +1,9 @@
 /**
- * Make an existing account the platform's own (#78): handle `qedmarket`, shown with the official tick.
+ * Give a dedicated sign-in access to the permanent @qedmarket account.
  *
- *   npm run account:platform -- --handle <its handle now>
+ *   npm run account:platform -- --handle <login's current account> [--replace]
  *
- * One account only: whichever had it before loses it (`setPlatformAccount`). The seed does this for its admin.
- *
- * Use a fresh account (#78's review): the tick shows on everything an account ever wrote, and its name is
- * replaced. One that has commented, traded, submitted or opened a market is refused unless `--used` is given.
+ * A replacement revokes both sign-ins' sessions and keys. The new operator signs in again.
  */
 import 'dotenv/config';
 import { eq } from 'drizzle-orm';
@@ -17,10 +14,15 @@ import { setPlatformAccount } from '@/server/accounts';
 async function main() {
   const i = process.argv.indexOf('--handle');
   const handle = i >= 0 ? process.argv[i + 1] : undefined;
-  if (!handle) throw new Error('usage: npm run account:platform -- --handle <handle>');
+  if (!handle) throw new Error('usage: npm run account:platform -- --handle <handle> [--replace]');
   const db = getDb();
   const [account] = await db.select().from(accounts).where(eq(accounts.handle, handle));
   if (!account) throw new Error(`no account has the handle ${handle}`);
+  if (account.isPlatform) {
+    console.log(`@${handle} is already the platform account`);
+    await getPool().end();
+    return;
+  }
   const used = await Promise.all(
     [
       db.select({ id: comments.id }).from(comments).where(eq(comments.accountId, account.id)).limit(1),
@@ -29,12 +31,12 @@ async function main() {
       db.select({ id: markets.id }).from(markets).where(eq(markets.createdBy, account.id)).limit(1),
     ].map(async (q) => (await q).length > 0),
   );
-  if (used.some(Boolean) && !process.argv.includes('--used'))
+  if (used.some(Boolean))
     throw new Error(
-      `@${handle} has commented, traded, submitted or opened a market: the tick would show on all of it. Use a fresh account, or pass --used.`,
+      `@${handle} has commented, traded, submitted or opened a market: its activity and balance would stay on the old account. Use a dedicated fresh sign-in.`,
     );
-  const updated = await setPlatformAccount(account, db);
-  console.log(`@${handle} is now @${updated.handle}, the platform account`);
+  const updated = await setPlatformAccount(account, db, { replace: process.argv.includes('--replace') });
+  console.log(`The sign-in for @${handle} now operates @${updated.handle}. Sign in again to use it.`);
   await getPool().end();
 }
 

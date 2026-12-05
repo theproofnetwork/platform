@@ -9,10 +9,10 @@ import { CHECK_MARK_PROBLEM, cleanDisplayName, displayNameProblem, hasCheckMark,
 import { TERMS_VERSION } from '@/lib/terms';
 import { ApiError } from './api/errors';
 import * as events from './events';
-import { refuseDeletedAddress } from './deletion';
+import { endAccess, refuseDeletedAddress } from './deletion';
 import { assertHandleAvailable, isHandleUnavailable } from './handles';
 import { institutionFor, markInviteUsed } from './invites';
-import { credit, type Db, type Tx } from './ledger';
+import { credit, lockAccounts, type Db, type Executor, type Tx } from './ledger';
 import { cancelOrdersOfBarred } from './resting-orders';
 
 /**
@@ -72,32 +72,62 @@ export async function createAccount(input: CreateAccountInput, database: Db = ge
 // Moved to `lib/handles.ts` (#360), where the sign-up form reads it too.
 export { handleFrom };
 
-/**
- * Makes `account` the platform's own account (#78): handle `qedmarket`, shown with the official tick
- * (`accounts.is_platform`). One account only: whichever had it before loses it. The seed makes its admin the
- * platform account; in production an operator runs `npm run account:platform`. Whoever else holds the handle (the
- * previous platform account, or someone who signed up with it before it was kept) is renamed in the same
- * transaction (#78's review), to `former-qedmarket-<4 hex>`, so the move never fails on the handle.
- */
-export async function setPlatformAccount(account: Account, database: Db = getDb()): Promise<Account> {
+/** The permanent platform account. Migrations provision it; an empty test or seed database may recreate it. */
+export async function platformAccount(database: Executor = getDb()): Promise<Account> {
+  const find = () => database.select().from(accounts).where(eq(accounts.isPlatform, true));
+  const [known] = await find();
+  if (known) return known;
+  await database
+    .insert(accounts)
+    .values({
+      handle: PLATFORM_HANDLE,
+      displayName: PLATFORM_HANDLE,
+      isPlatform: true,
+      freeMarketCreations: 0,
+      maxOpenRuns: null,
+    })
+    .onConflictDoNothing();
+  const [created] = await find();
+  if (!created) throw new Error('the platform account has not been provisioned');
+  return created;
+}
+
+/** Give a confirmed sign-in access to the permanent account without moving its balance or market history. */
+export async function setPlatformAccount(
+  account: Account,
+  database: Db = getDb(),
+  { replace = false }: { replace?: boolean } = {},
+): Promise<Account> {
+  const platform = await platformAccount(database);
   const updated = await database.transaction(async (tx) => {
-    await tx.update(accounts).set({ isPlatform: false }).where(eq(accounts.isPlatform, true));
-    const [holder] = await tx.select().from(accounts).where(eq(accounts.handle, PLATFORM_HANDLE));
-    if (holder && holder.id !== account.id) {
-      const handle = `former-${PLATFORM_HANDLE}-${randomSuffix()}`;
-      await tx.update(accounts).set({ handle, displayName: handle }).where(eq(accounts.id, holder.id));
-      events.log('account.platform_handle_freed', { accountId: holder.id });
+    const locked = await lockAccounts(tx, [account.id, platform.id]);
+    const current = locked.find((row) => row.id === platform.id)!;
+    if (account.id === platform.id) return current;
+
+    const source = locked.find((row) => row.id === account.id);
+    if (!source?.userId || source.bannedAt || source.deletionRequestedAt || source.deletedAt) {
+      throw new Error('a platform login must come from an active account with a sign-in');
     }
+    const [operator] = await tx.select().from(authUser).where(eq(authUser.id, source.userId));
+    if (!operator?.emailVerified) throw new Error('confirm the platform login’s email first');
+    if (current.userId && !replace) {
+      throw new Error('the platform already has a login; pass --replace to revoke it and assign a new one');
+    }
+
+    if (current.userId) await endAccess(tx, current.userId);
+    await endAccess(tx, operator.id);
+    await tx.update(accounts).set({ userId: null, isAdmin: false }).where(eq(accounts.id, source.id));
     const [row] = await tx
       .update(accounts)
-      .set({ isPlatform: true, handle: PLATFORM_HANDLE, displayName: PLATFORM_HANDLE })
-      .where(eq(accounts.id, account.id))
+      .set({ userId: operator.id, isAdmin: source.isAdmin, termsVersion: null, termsAcceptedAt: null })
+      .where(eq(accounts.id, platform.id))
       .returning();
-    if (account.userId) await tx.update(authUser).set({ name: PLATFORM_HANDLE }).where(eq(authUser.id, account.userId));
+    await tx.update(authUser).set({ name: row.displayName }).where(eq(authUser.id, operator.id));
     return row;
   });
-  await cancelOrdersOfBarred(account.id, database);
-  events.log('account.platform', { accountId: account.id });
+  if (account.id !== updated.id) await cancelOrdersOfBarred(account.id, database);
+  await cancelOrdersOfBarred(updated.id, database);
+  events.log('account.platform', { accountId: updated.id });
   return updated;
 }
 

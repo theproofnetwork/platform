@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, comments, markets, orders, submissions } from '@/db/schema';
 import { setAdmin } from '@/server/admins';
-import { createAccount, setPlatformAccount } from '@/server/accounts';
+import { createAccount, platformAccount } from '@/server/accounts';
 import { postComment } from '@/server/comments';
 import { resolve } from '@/server/engine';
 import { resetLiveVisitorsCache } from '@/server/live-visitors';
@@ -81,7 +81,12 @@ async function aSite() {
 
   await buy(bob, m1.marketId);
   await buy(site, m1.marketId);
-  await setPlatformAccount(site.account, db);
+  const currentPlatform = await platformAccount(db);
+  await db
+    .update(accounts)
+    .set({ isPlatform: false, handle: 'retired-site-fixture', isHouse: true })
+    .where(eq(accounts.id, currentPlatform.id));
+  await db.update(accounts).set({ isPlatform: true, handle: 'qedmarket' }).where(eq(accounts.id, site.account.id));
   const aliceFill = await buy(alice, m2.marketId, '1000000');
   const uniFill = await buy(bigU[0], m2.marketId, '3000000');
   await db

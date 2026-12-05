@@ -51,7 +51,7 @@ function feeOf(shares: bigint, cost: bigint, bps: bigint): bigint {
 
 const marketRow = async (id: string) => (await db.select().from(markets).where(eq(markets.id, id)))[0];
 const treasuryBalance = async () =>
-  (await db.select().from(accounts).where(eq(accounts.handle, 'house:treasury')))[0]?.balanceMicro ?? 0n;
+  (await db.select().from(accounts).where(eq(accounts.isPlatform, true)))[0]?.balanceMicro ?? 0n;
 
 async function expectBooksAdd(granted: bigint): Promise<void> {
   const report = await checkMoney(db);

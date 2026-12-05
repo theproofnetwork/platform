@@ -53,7 +53,7 @@ import { unitsToMicro } from '@/lib/money';
 import { commentPath, problemPath } from '@/lib/paths';
 import { modulePath } from '@/lib/statement';
 import { TERMS_VERSION } from '@/lib/terms';
-import { acceptTerms, createAccount, setPlatformAccount } from '@/server/accounts';
+import { acceptTerms, createAccount, startingBalanceMicro } from '@/server/accounts';
 import { banAccount } from '@/server/bans';
 import { completeDeletion } from '@/server/deletion';
 import { changeHandle } from '@/server/handles';
@@ -362,16 +362,12 @@ async function seedDevAccounts() {
     db,
   );
   // The admin is also the platform's own account, @qedmarket with the official tick (#78).
-  const admin = await setPlatformAccount(
-    await acceptTerms(
-      await upsertSeedAccount('admin', password, db),
-      { version: '2026-01-01-draft', how: 'confirm' },
-      db,
-    ),
+  const admin = await acceptTerms(
+    await upsertSeedAccount('admin', password, db),
+    { version: '2026-01-01-draft', how: 'confirm' },
     db,
   );
-  // As the migration does for the real one: no limit on its open runs (#249).
-  await db.update(accounts).set({ maxOpenRuns: null }).where(eq(accounts.id, admin.id));
+  await db.transaction((tx) => credit(tx, admin.id, startingBalanceMicro(), 'grant'));
   // A trader who sees the problem page in the pro layout (#211).
   const pro = await acceptTerms(
     await upsertSeedAccount('pro', password, db),

@@ -157,7 +157,7 @@ export async function requestDeletion(
 }
 
 /** Every way back in for a Better Auth user: its sessions, its API keys, and the codes and links an agent could trade in. */
-async function endAccess(tx: Executor, userId: string): Promise<void> {
+export async function endAccess(tx: Executor, userId: string): Promise<void> {
   await tx.delete(session).where(eq(session.userId, userId));
   await tx.delete(apikey).where(eq(apikey.referenceId, userId));
   await tx.delete(agentCodes).where(eq(agentCodes.userId, userId));

@@ -67,7 +67,7 @@ export const accounts = pgTable(
     isHouse: boolean('is_house').notNull().default(false),
     /**
      * The platform's own account, `qedmarket` (#78): shown with the official tick wherever its handle is. At most
-     * one account has it (`accounts_one_platform_key`), set only by `setPlatformAccount`, never by the admin scope.
+     * one account has it (`accounts_one_platform_key`). The flag stays with the treasury when its sign-in changes.
      */
     isPlatform: boolean('is_platform').notNull().default(false),
     /**
