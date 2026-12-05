@@ -483,10 +483,13 @@ export function layerForReserve(id: number, r: bigint, anchorTicks: number, opti
  * pulled, is dropped. Layer 0 keeps its id and its place, so its position is still what the share counts leave
  * (`Σ d = q_yes − q_no`). Both stay as they are: frozen layers offer nothing.
  *
- * Money: the pool `K + Σ cash + q_yes − Σ max(d, 0)` is the same but for the cash, which is the layers' exact cash rounded
- * down once, by less than a micro-unit (in the maker's favour: it holds at least what the state says). The worst loss of
- * the two is at most the worst loss of the layers they replace: each side's reserve is `Σ |d_i| − cash` over the layers
- * on that side, at most the reserve of their filled levels, which those layers already counted.
+ * Money: the pool `K + Σ cash + q_yes − Σ max(d, 0)` is kept to the micro-unit. The folded cash is the layers' exact
+ * cash rounded up once: `K`, the share counts and `Σ max(d, 0)` are whole, so the new exact pool is the old one rounded
+ * up, which is what {@link poolMicro} said before and what the maker's account holds at least (every order rounds up in
+ * its favour). Rounded down, the pool would fall by a micro-unit whenever the cash had a fraction (#219, fuzz seed
+ * 654290037). The worst loss of the two is at most the worst loss of the layers they replace: each side's reserve is at
+ * most `ceil(Σ |d_i| − cash)` over the layers on that side, at most the reserve of their filled levels (whole numbers),
+ * which those layers already counted.
  */
 export function residualLayers(layers: readonly Layer[], id: number): Layer[] {
   let yes = 0n;
@@ -500,9 +503,11 @@ export function residualLayers(layers: readonly Layer[], id: number): Layer[] {
     cashAll = ratAdd(cashAll, cash);
     if (layer.d > 0n) cashYes = ratAdd(cashYes, cash);
   }
-  // The cash of a layer is at most its |d| (every level costs at most its size), so both costs fit their sizes.
-  const total = ratFloor(cashAll);
-  const costYes = ratFloor(cashYes);
+  // The cash of a layer is at most its |d| (every level costs at most its size), so, rounded up, both costs still fit
+  // their sizes (whole numbers): `ceil(cash of the YES side) ≤ yes`, and the rest, `ceil(all) − ceil(YES side)`, is
+  // between 0 and `ceil(cash of the NO side) ≤ no`.
+  const total = ratCeil(cashAll);
+  const costYes = ratCeil(cashYes);
   const costNo = total - costYes;
   const first = layers[0];
   const out: Layer[] = [

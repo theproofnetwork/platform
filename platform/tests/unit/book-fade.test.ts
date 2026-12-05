@@ -586,10 +586,12 @@ describe('F-219-fade: the rule', () => {
         expect(worstLoss(layers)).toBeLessThanOrEqual(BUDGET);
         expect(lossNow(layers)).toBeLessThanOrEqual(worstLoss(layers));
         expect(positionsConsistent(layers, q)).toBe(true);
-        // No money moves: the state's value is what it was, less under a micro-unit of rounding in the maker's favour.
-        const drop = ratSub(before, poolExact(BUDGET, layers, q));
-        expect(drop.n * drop.d >= 0n).toBe(true);
-        expect(ratCeil(drop)).toBeLessThanOrEqual(1n);
+        // No money moves: the pool is what it was, to the micro-unit. A consolidation folds the cash rounded up, so the
+        // exact value may rise by under a micro-unit, to the pool the maker already holds (it was rounded up too).
+        const rise = ratSub(poolExact(BUDGET, layers, q), before);
+        expect(rise.n * rise.d >= 0n).toBe(true);
+        expect(ratCeil(rise)).toBeLessThanOrEqual(1n);
+        expect(ratCeil(poolExact(BUDGET, layers, q))).toBe(ratCeil(before));
       }
       // The book thinned: the market maker quotes again on both sides, around the new price.
       expect(offersOf(layers, 'up').length).toBeGreaterThan(0);
@@ -631,8 +633,7 @@ describe('F-219-fade: the rule', () => {
     expect(thin.layers.length).toBeLessThanOrEqual(3);
     expect(withinBudget(B, thin.layers)).toBe(true);
     expect(positionsConsistent(positionLayerZero(thin.layers, spent.q), spent.q)).toBe(true);
-    expect(poolOf(thin.layers, spent.q)).toBeGreaterThanOrEqual(poolOf([poor], spent.q) - 1n);
-    expect(poolOf(thin.layers, spent.q)).toBeLessThanOrEqual(poolOf([poor], spent.q));
+    expect(poolOf(thin.layers, spent.q)).toBe(poolOf([poor], spent.q));
   });
 
   it('the numbers 7.1 shows: the reference price, the band, b_real and b_maker, the reserve and the budget', () => {
@@ -703,96 +704,107 @@ describe('F-219-fade: random sequences', () => {
     };
   }
 
+  /** The sequences of the property below, the kinds of events they reached added to `seen`. */
+  const sequences = (seen: Set<string>) =>
+    fc.property(fc.array(opArb, { minLength: 5, maxLength: 60 }), fc.boolean(), (ops, defaults) => {
+      let layers: Layer[] = [layerZero()];
+      let q: Shares = ZERO;
+      let real: RealDepth = NO_DEPTH;
+      let rested: Record<string, number> = {};
+      let steps = NO_STEPS;
+      let now = 1_000_000;
+      let off = false;
+      // The default rule (the whole side, re-anchor on any stale cost), or a band of 5 that keeps the tails.
+      const rule: FadeRule = defaults ? { ...FADE_RULE_DEFAULTS, holdMs: 30_000 } : { ...RULE, holdMs: 30_000 };
+      for (const op of ops) {
+        if (op.kind === 'trade') {
+          const held = op.index === 0 ? q.yes : q.no;
+          const level = book.up[0].size;
+          const wanted =
+            op.mode === 'small'
+              ? 1n + BigInt(Math.floor(op.at * 5_000))
+              : op.mode === 'level'
+                ? 1n + BigInt(Math.floor(op.at * Number(level)))
+                : 1n + BigInt(Math.floor(op.at * 60_000_000));
+          const shares = op.buy ? wanted : -(wanted < held ? wanted : held);
+          if (shares === 0n) continue;
+          try {
+            const quoted = quoteLayers(BUDGET, layers, q, op.index, shares);
+            layers = positionLayerZero(quoted.layers, quoted.q);
+            q = quoted.q;
+          } catch (err) {
+            if (!(err instanceof BeyondBookError)) throw err;
+          }
+        } else if (op.kind === 'real') {
+          real = depthOf(op.mult * 10, op.centre - op.width, op.centre + op.width);
+        } else if (op.kind === 'wait') {
+          now += op.ms;
+        } else {
+          off = op.off;
+        }
+        const before = poolOf(layers, q);
+        const step = stepFade({
+          b: B,
+          layers,
+          real: uncrossed(real, layers),
+          rule,
+          mode: off ? 'off' : 'auto',
+          now,
+          rested,
+          steps,
+        });
+        layers = step.layers;
+        rested = step.rested;
+        steps = step.steps;
+        for (const e of step.events) seen.add(e.kind);
+        if ((step.steps.up > 0 && step.steps.up < 4) || (step.steps.down > 0 && step.steps.down < 4))
+          seen.add('partial');
+        // The fade moves no money: the pool is what it was.
+        expect(poolOf(layers, q)).toBe(before);
+        expect(positionsConsistent(layers, q)).toBe(true);
+        // The budget: exposure plus posted reserve is at most K.
+        expect(worstLoss(layers)).toBeLessThanOrEqual(BUDGET);
+        expect(lossNow(layers)).toBeLessThanOrEqual(worstLoss(layers));
+        // The pool covers what the winners are owed, and the maker never goes below 0 on either outcome.
+        const owed = q.yes > q.no ? q.yes : q.no;
+        expect(poolOf(layers, q)).toBeGreaterThanOrEqual(owed);
+        // Every level the layers hold is a level the book built, or a level of a layer: no level is made up or counted twice.
+        const keys = new Set<string>();
+        for (const layer of layers) {
+          for (const side of ['up', 'down'] as const) {
+            for (const lv of [...layer[side], ...layer.shelf[side]]) {
+              const key = levelKey(layer.id, side, lv);
+              expect(keys.has(key)).toBe(false);
+              keys.add(key);
+            }
+          }
+        }
+        // Until a re-anchor, the first layer holds no level the book did not build (a level that could only come back
+        // out of order retires), and what a taker meets is best first, both ways (#219 review).
+        if (layers.length === 1) {
+          const posted = layers[0].up.length + layers[0].shelf.up.length;
+          expect(posted).toBeLessThanOrEqual(book.up.length);
+        }
+        expect(bestFirst(layers)).toBe(true);
+      }
+    });
+
   it('the worst loss of everything held and posted stays within K, the pool covers the claim, the positions add up, over every sequence', () => {
     const seen = new Set<string>();
-    fc.assert(
-      fc.property(fc.array(opArb, { minLength: 5, maxLength: 60 }), fc.boolean(), (ops, defaults) => {
-        let layers: Layer[] = [layerZero()];
-        let q: Shares = ZERO;
-        let real: RealDepth = NO_DEPTH;
-        let rested: Record<string, number> = {};
-        let steps = NO_STEPS;
-        let now = 1_000_000;
-        let off = false;
-        // The default rule (the whole side, re-anchor on any stale cost), or a band of 5 that keeps the tails.
-        const rule: FadeRule = defaults ? { ...FADE_RULE_DEFAULTS, holdMs: 30_000 } : { ...RULE, holdMs: 30_000 };
-        for (const op of ops) {
-          if (op.kind === 'trade') {
-            const held = op.index === 0 ? q.yes : q.no;
-            const level = book.up[0].size;
-            const wanted =
-              op.mode === 'small'
-                ? 1n + BigInt(Math.floor(op.at * 5_000))
-                : op.mode === 'level'
-                  ? 1n + BigInt(Math.floor(op.at * Number(level)))
-                  : 1n + BigInt(Math.floor(op.at * 60_000_000));
-            const shares = op.buy ? wanted : -(wanted < held ? wanted : held);
-            if (shares === 0n) continue;
-            try {
-              const quoted = quoteLayers(BUDGET, layers, q, op.index, shares);
-              layers = positionLayerZero(quoted.layers, quoted.q);
-              q = quoted.q;
-            } catch (err) {
-              if (!(err instanceof BeyondBookError)) throw err;
-            }
-          } else if (op.kind === 'real') {
-            real = depthOf(op.mult * 10, op.centre - op.width, op.centre + op.width);
-          } else if (op.kind === 'wait') {
-            now += op.ms;
-          } else {
-            off = op.off;
-          }
-          const before = poolOf(layers, q);
-          const step = stepFade({
-            b: B,
-            layers,
-            real: uncrossed(real, layers),
-            rule,
-            mode: off ? 'off' : 'auto',
-            now,
-            rested,
-            steps,
-          });
-          layers = step.layers;
-          rested = step.rested;
-          steps = step.steps;
-          for (const e of step.events) seen.add(e.kind);
-          if ((step.steps.up > 0 && step.steps.up < 4) || (step.steps.down > 0 && step.steps.down < 4))
-            seen.add('partial');
-          // The fade moves no money: the pool is what it was.
-          expect(poolOf(layers, q)).toBe(before);
-          expect(positionsConsistent(layers, q)).toBe(true);
-          // The budget: exposure plus posted reserve is at most K.
-          expect(worstLoss(layers)).toBeLessThanOrEqual(BUDGET);
-          expect(lossNow(layers)).toBeLessThanOrEqual(worstLoss(layers));
-          // The pool covers what the winners are owed, and the maker never goes below 0 on either outcome.
-          const owed = q.yes > q.no ? q.yes : q.no;
-          expect(poolOf(layers, q)).toBeGreaterThanOrEqual(owed);
-          // Every level the layers hold is a level the book built, or a level of a layer: no level is made up or counted twice.
-          const keys = new Set<string>();
-          for (const layer of layers) {
-            for (const side of ['up', 'down'] as const) {
-              for (const lv of [...layer[side], ...layer.shelf[side]]) {
-                const key = levelKey(layer.id, side, lv);
-                expect(keys.has(key)).toBe(false);
-                keys.add(key);
-              }
-            }
-          }
-          // Until a re-anchor, the first layer holds no level the book did not build (a level that could only come back
-          // out of order retires), and what a taker meets is best first, both ways (#219 review).
-          if (layers.length === 1) {
-            const posted = layers[0].up.length + layers[0].shelf.up.length;
-            expect(posted).toBeLessThanOrEqual(book.up.length);
-          }
-          expect(bestFirst(layers)).toBe(true);
-        }
-      }),
-      { numRuns: NUM_RUNS },
-    );
+    fc.assert(sequences(seen), { numRuns: NUM_RUNS });
     // The sequences reach the gradual rule: a pull, a re-quote, and a side part pulled (#219). Re-anchors are rarer and
     // have their own tests above.
     for (const kind of ['out', 'in', 'partial']) expect(seen.has(kind), kind).toBe(true);
+  });
+
+  it('F-219-fade-pool-seed: the sequence that once moved the pool by a micro-unit in a consolidation keeps it (seed 654290037)', () => {
+    // A consolidation rounded the folded cash down, so the state's value fell by under a micro-unit and the pool, rounded
+    // up, by one. It now rounds it up (`residualLayers`): the pool stays what it was, to the micro-unit.
+    fc.assert(sequences(new Set()), {
+      seed: 654290037,
+      path: '58:1:7:5:2:2:8:7:3:2:8:4:4:11:12:10:10:10:10:11:10:10:12:15:15:16:15:14:14:14:14:14:14:14:14:14:14',
+      endOnFailure: true,
+    });
   });
 
   it('a round trip across fades never profits the trader, and fading and returning never moves the pool', () => {
