@@ -60,6 +60,9 @@ describe('what the site tells crawlers (#450)', () => {
       'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)',
       'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)',
       'facebookexternalhit/1.1',
+      'Mastodon/4.3.0 (http.rb/5.2.0; +https://mastodon.social/) Bot',
+      'Synapse (bot; +https://github.com/matrix-org/synapse)',
+      'Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)',
     ])
       expect(bots.test(ua), ua).toBe(true);
     for (const ua of [

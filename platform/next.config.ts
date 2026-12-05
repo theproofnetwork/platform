@@ -14,6 +14,8 @@ const nextConfig: NextConfig = {
       'Googlebot',
       // AI search and agents: OpenAI, Anthropic, Perplexity, Common Crawl, Amazon, DuckDuckGo's assistant.
       'GPTBot|OAI-SearchBot|ChatGPT-User|ClaudeBot|Claude-User|Claude-SearchBot|PerplexityBot|Perplexity-User|CCBot|Amazonbot|DuckAssistBot',
+      // Link previews Next.js doesn't list: Mastodon, Matrix (Synapse), Bluesky, and the embed services many apps use.
+      'Mastodon|Synapse|Cardyb|Iframely|Embedly',
     ].join('|'),
     'i',
   ),
