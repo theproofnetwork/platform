@@ -636,13 +636,13 @@ export function TimelineTicketWidget({
                     style={{ borderInlineStartColor: color }}
                     aria-label={market ? `Trade ticket for ${shortDate(market.dueAt)}` : 'Trade ticket'}
                   >
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5">
                       <TicketDate date={market?.dueAt} color={color} />
                       {value.ticket && !blocked && (
                         <Button
                           type="button"
                           size="sm"
-                          className={`min-w-0 ${actionColor.strong}`}
+                          className={`min-w-0 justify-self-start ${actionColor.strong}`}
                           disabled={!signedIn || value.status === 'sending' || Boolean(limitAttempts[marketId])}
                           onClick={() => value.ticket && void submitTrade(marketId, value.ticket)}
                         >
@@ -656,7 +656,7 @@ export function TimelineTicketWidget({
                       {value.status === 'ready' && (
                         <button
                           type="button"
-                          className="ml-auto grid size-6 shrink-0 cursor-pointer place-items-center text-muted hover:text-ink max-sm:size-8"
+                          className="col-start-3 grid size-6 cursor-pointer place-items-center text-muted hover:text-ink max-sm:size-8"
                           aria-label="Dismiss ticket"
                           title="Dismiss ticket"
                           onClick={() =>
