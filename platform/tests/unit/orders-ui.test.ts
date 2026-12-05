@@ -136,6 +136,7 @@ function market(over: Partial<MarketJson> = {}): MarketJson {
     b: 144269504,
     collateralMicro: '100000000',
     gifted: false,
+    sponsoredCollateralMicro: '0',
     creatorFeeShareBps: 0,
     outcomes: [
       { id: 'y', label: 'yes', sharesMicro: '0', price: 0.63 },

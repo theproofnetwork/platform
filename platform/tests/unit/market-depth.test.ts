@@ -115,8 +115,7 @@ describe('F-386: the collateral slider on the create page', () => {
     expect(html).toContain('One share moves the odds 0.17 points at 50%.');
     expect(html).toContain('A buy of 10');
     expect(html).toContain('from 50% to 53.3%');
-    expect(html).toContain('You put all of it at risk and get back what the market maker did not lose.');
-    expect(html).toContain('you lose 85% of it');
+    expect(html).toContain('85% of the collateral');
   });
 
   it('follows the chosen amount: 300 moves the odds 0.058 points a share', () => {
@@ -127,12 +126,12 @@ describe('F-386: the collateral slider on the create page', () => {
     expect(html).toContain('from 50% to 51.1%');
   });
 
-  it('has no slider when the balance covers only the usual collateral, and says so', () => {
+  it('has no slider when only the usual collateral is available, and says so', () => {
     const html = renderToStaticMarkup(
       createElement(CollateralField, { depth: choice(100, { max: 100 }), disabled: false }),
     );
     expect(html).not.toContain('role="slider"');
-    expect(html).toContain('Your balance covers only the usual collateral.');
+    expect(html).toContain('Only the usual collateral is available.');
   });
 
   it('asks for a collateral only above the usual one, exactly at both ends', () => {

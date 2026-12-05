@@ -255,7 +255,7 @@ export const CREATE_MESSAGES: Record<string, string> = {
   insufficient_balance:
     'Your balance is below the collateral. Lower it with the slider, or trade until you have enough.',
   invalid_collateral: 'The collateral is outside what a market may have. Move the slider and try again.',
-  market_gift_unavailable: 'A free market is no longer available. You paid no collateral.',
+  market_gift_unavailable: 'The market gift is no longer available. You paid no collateral.',
   market_exists: 'A market on this statement with this due date already exists. Pick another due date.',
   challenge_solved: 'This statement is already proved: a submission on it passed, so it takes no new markets.',
   slug_taken: 'That slug is taken. Pick another, or leave it empty.',

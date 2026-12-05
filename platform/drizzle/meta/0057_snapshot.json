@@ -1,5 +1,5 @@
 {
-  "id": "1c1adb68-1b18-4f3c-b18b-2438a28e84ed",
+  "id": "483101f3-c627-49ba-823c-bc0270274539",
   "prevId": "b8626ac0-b4c6-4fea-8d1b-0746bac18747",
   "version": "7",
   "dialect": "postgresql",
@@ -3045,6 +3045,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "sponsored_collateral_micro": {
+          "name": "sponsored_collateral_micro",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "maker_account_id": {
           "name": "maker_account_id",
           "type": "uuid",
@@ -3453,6 +3459,10 @@
         "markets_kind": {
           "name": "markets_kind",
           "value": "\"markets\".\"kind\" in ('solved_by')"
+        },
+        "markets_sponsored_collateral": {
+          "name": "markets_sponsored_collateral",
+          "value": "\"markets\".\"sponsored_collateral_micro\" is null or (\n        \"markets\".\"collateral_sponsor_id\" is not null and \"markets\".\"sponsored_collateral_micro\" > 0\n        and \"markets\".\"sponsored_collateral_micro\" <= \"markets\".\"collateral_micro\"\n      )"
         },
         "markets_fee_pot_not_negative": {
           "name": "markets_fee_pot_not_negative",
@@ -5133,12 +5143,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "method": {
-          "name": "method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "submission_status",
@@ -5319,12 +5323,6 @@
               "nulls": "last"
             },
             {
-              "expression": "coalesce(\"method\", '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
               "expression": "md5(\"params\"::text)",
               "asc": true,
               "isExpression": true,
@@ -5362,18 +5360,6 @@
               "expression": "sha256",
               "isExpression": false,
               "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"method\", '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "md5(\"params\"::text)",
-              "asc": true,
-              "isExpression": true,
               "nulls": "last"
             }
           ],

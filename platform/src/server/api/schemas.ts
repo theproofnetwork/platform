@@ -320,7 +320,7 @@ export const VerifierList = z
     items: z.array(VerifierDetail),
     marketCollateralMicro: Micro.meta({
       description:
-        'What opening a market costs its creator by default, and the least it may cost: the collateral (`POST /markets`). It fixes `b`; a creator may put in more, up to `maxMarketCollateralMicro`. A market gift covers this amount, not more.',
+        'The default and minimum collateral for `POST /markets`. A gift covers this amount. A creator may choose more, up to `maxMarketCollateralMicro`, for a deeper market.',
     }),
     maxMarketCollateralMicro: Micro.meta({
       description:
@@ -534,9 +534,10 @@ export const Market = z
         'The market maker’s size parameter (for `lmsr`, the liquidity parameter), in micro-units. Fixed at creation.',
     }),
     collateralMicro: Micro.meta({
-      description: 'The market maker’s maximum loss, `b · ln 2`, paid by the creator or the treasury.',
+      description: 'The market maker’s maximum loss, `b · ln 2`, funded by the creator, the treasury, or both.',
     }),
-    gifted: z.boolean().meta({ description: 'The treasury funded this market’s collateral.' }),
+    gifted: z.boolean().meta({ description: 'The treasury funded some or all of this market’s collateral.' }),
+    sponsoredCollateralMicro: Micro.meta({ description: 'The portion of the collateral paid by the treasury.' }),
     creatorFeeShareBps: z.number().int().meta({
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
@@ -1003,11 +1004,11 @@ export const CreateMarketRequest = z
     slug: Slug.optional(),
     collateralMicro: MicroInput.optional().meta({
       description:
-        'What you put in as the market maker’s collateral, in micro-units: its most possible loss, `b · ln 2`, so `b = collateral / ln 2` and a larger one is a deeper market (one share or one unit moves the odds less). By default and at least `marketCollateralMicro` (`GET /verifiers`); at most `maxMarketCollateralMicro`; never more than your balance. You put all of it at risk and get back what the maker did not lose when the market resolves. Otherwise `invalid_collateral` or `insufficient_balance`.',
+        'The market maker’s maximum loss in micro-units. For the LMSR, `b = collateral / ln 2`, so more collateral makes the market deeper. Defaults to `marketCollateralMicro` and cannot exceed `maxMarketCollateralMicro` (see `GET /verifiers`). Your balance must cover the amount left after any gift. When the market resolves, funders share what remains in proportion to what they paid.',
     }),
     requireGift: z.boolean().optional().meta({
       description:
-        'Set to true to open the market only if a free creation is available. If unavailable, the request fails with market_gift_unavailable and the creator pays nothing.',
+        'Require a gift to cover the standard collateral. The creator pays any excess. If the gift is unavailable, the request fails with market_gift_unavailable and the creator pays nothing.',
     }),
   })
   .refine((v) => (v.challenge ? 1 : 0) + (v.newChallenge ? 1 : 0) === 1, {
@@ -1033,7 +1034,7 @@ export const PendingMarket = z
     slug: z.string().nullable(),
     collateralMicro: Micro.meta({
       description:
-        'The creator’s maximum charge while checking (the `collateralMicro` they asked for, else the usual collateral), or what they actually paid once opened: nothing for a market gift.',
+        'The creator’s maximum charge while checking, less the standard collateral if a gift is required, or what they actually paid once opened.',
     }),
     market: z.object({ id: Id, slug: z.string(), url: z.string() }).nullable().meta({ description: 'Once opened.' }),
     createdAt: Timestamp,

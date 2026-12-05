@@ -97,21 +97,20 @@ export interface CreateInitial {
 export function CreateLive({ initial }: { initial: CreateInitial }) {
   const { another, viewer, giftAvailable } = initial;
   const minMicro = BigInt(initial.collateralMicro);
-  const short = !giftAvailable && viewer.balanceMicro !== null && BigInt(viewer.balanceMicro) < minMicro;
-  // The collateral to put in (issue #386): from the usual one up to the most, and never more than the balance.
-  const [chosen, setChosen] = useState(minMicro);
+  const giftMicro = giftAvailable ? minMicro : 0n;
   const balance = viewer.balanceMicro === null ? null : BigInt(viewer.balanceMicro);
+  const short = balance !== null && balance < minMicro - giftMicro;
+  const [chosen, setChosen] = useState(minMicro);
   const most = BigInt(initial.maxCollateralMicro);
-  const maxMicro = balance !== null && balance < most ? (balance > minMicro ? balance : minMicro) : most;
+  const affordable = balance === null ? most : balance + giftMicro;
+  const maxMicro = affordable < minMicro ? minMicro : affordable < most ? affordable : most;
   const depth: DepthChoice = {
     minMicro,
     maxMicro,
-    valueMicro: chosen > maxMicro ? maxMicro : chosen,
+    valueMicro: chosen < minMicro ? minMicro : chosen > maxMicro ? maxMicro : chosen,
     maker: initial.maker,
     onChange: setChosen,
   };
-  // A free creation (#381) covers the usual collateral only: with more chosen, the creator pays all of it.
-  const gifted = giftAvailable && depth.valueMicro === minMicro;
   // What was typed before signing in, for the form (#140's review): back in it, to open or not.
   const keptNew = useDraft(viewer.signedIn && !another ? createKey : null, (d) => createDraft(d, initial.verifiers));
   const keptAnother = useDraft(viewer.signedIn && another ? anotherKey(another.problem.id) : null, (d) =>
@@ -139,7 +138,7 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             disabled={short}
             signedOut={!viewer.signedIn}
             depth={depth}
-            requireGift={gifted}
+            requireGift={giftAvailable}
           />
         ) : (
           <NewForm
@@ -149,15 +148,14 @@ export function CreateLive({ initial }: { initial: CreateInitial }) {
             disabled={short}
             signedOut={!viewer.signedIn}
             depth={depth}
-            requireGift={gifted}
+            requireGift={giftAvailable}
           />
         )}
         <Cost
           collateralMicro={depth.valueMicro.toString()}
           balanceMicro={viewer.balanceMicro}
           short={short}
-          giftAvailable={gifted}
-          giftSkipped={giftAvailable && !gifted}
+          giftMicro={giftMicro}
           maker={initial.maker}
           tradeFeeBps={initial.tradeFeeBps}
           creatorFeeShareBps={initial.creatorFeeShareBps}
@@ -174,8 +172,7 @@ export function Cost({
   collateralMicro,
   balanceMicro,
   short,
-  giftAvailable,
-  giftSkipped = false,
+  giftMicro,
   maker,
   tradeFeeBps,
   creatorFeeShareBps,
@@ -183,24 +180,25 @@ export function Cost({
   collateralMicro: string;
   balanceMicro: string | null;
   short: boolean;
-  giftAvailable: boolean;
-  /** A free creation is there but covers the usual collateral only, and more is chosen: the creator pays all of it. */
-  giftSkipped?: boolean;
+  giftMicro: bigint;
   maker: string;
   tradeFeeBps: number;
   creatorFeeShareBps: number;
 }) {
   const ui = makerUi(maker);
+  const gifted = giftMicro > 0n;
+  const creatorCost = BigInt(collateralMicro) - giftMicro;
+  const free = gifted && creatorCost === 0n;
   return (
     <Panel title="What it costs" className="self-start">
       <KeyValue label="Your collateral cost">
-        {giftAvailable ? (
+        {free ? (
           <span className="flex items-center gap-2">
             <s className="text-muted decoration-down">{money(collateralMicro)}</s>
             <b className="text-down">Free</b>
           </span>
         ) : (
-          <b>{money(collateralMicro)}</b>
+          <b>{money(creatorCost)}</b>
         )}
       </KeyValue>
       {balanceMicro !== null && (
@@ -213,14 +211,18 @@ export function Cost({
         <span>{ui.label}</span>
       </KeyValue>
       <Fine>
-        {giftAvailable
-          ? 'You have a free market creation. The platform covers the collateral and receives what remains when the market resolves.'
-          : `${ui.collateralNote}${giftSkipped ? ' A free creation covers the usual collateral only, so with more you pay all of it and keep the creation.' : ''}`}
+        {free
+          ? 'Your gift covers the collateral. The platform receives what remains when the market resolves.'
+          : gifted
+            ? `Your gift covers ${money(giftMicro)} and you pay ${money(creatorCost)}. When the market resolves, you and the platform share what remains in proportion to what you put in.`
+            : ui.collateralNote}
       </Fine>
       {tradeFeeBps > 0 && (
         <Fine>
-          {giftAvailable ? (
+          {free ? (
             `Every trade pays a fee of ${feeText(tradeFeeBps)}, kept in the market. The platform covers the collateral, so the fees go to the platform. If the market is voided, every fee is paid back.`
+          ) : gifted ? (
+            `Every trade pays a fee of ${feeText(tradeFeeBps)}. At resolution, you and the platform split the fees that repay the collateral loss${creatorFeeShareBps > 0 ? ` and ${feeText(creatorFeeShareBps)} of the remaining fees` : ''} in proportion to what you put in. The rest goes to the platform. If the market is voided, every fee is paid back.`
           ) : (
             <>
               Every trade pays a fee of {feeText(tradeFeeBps)}, kept in the market. When it resolves, the fees first
@@ -233,8 +235,7 @@ export function Cost({
       )}
       <Fine>
         If the verifier checks the statement first, the market opens once it passes. The check counts toward your
-        verification quota.{' '}
-        {giftAvailable ? 'You use the gift when the market opens.' : 'You pay when the market opens.'}
+        verification quota. {gifted ? 'You use the gift when the market opens.' : 'You pay when the market opens.'}
       </Fine>
     </Panel>
   );

@@ -13,7 +13,7 @@ import { MICRO_PER_UNIT_NUMBER } from '@/lib/money';
 export interface DepthChoice {
   /** The usual collateral, and the least. */
   minMicro: bigint;
-  /** The most: the platform's limit, or what the creator holds if that is less. */
+  /** The most the creator can fund with their balance and any gift, up to the platform's limit. */
   maxMicro: bigint;
   /** What is chosen now, between the two. */
   valueMicro: bigint;
@@ -41,7 +41,7 @@ export function collateralToAsk(depth: DepthChoice | undefined): bigint | undefi
 
 /**
  * The slider for the market's collateral, with what it means: how far one share moves the odds at 50%, what a small
- * buy does, and that the creator puts all of it at risk.
+ * buy does, and what the funders risk.
  */
 export function CollateralField({ depth, disabled }: { depth: DepthChoice; disabled: boolean }) {
   const { minMicro, maxMicro, valueMicro } = depth;
@@ -81,12 +81,12 @@ export function CollateralField({ depth, disabled }: { depth: DepthChoice; disab
             them from 50% to {buy}.
           </p>
           <Fine>
-            You put all of it at risk and get back what the market maker did not lose. If the winning side was at 90%
-            when the market resolved, you lose {Math.round(ui.depthModel.lossShare(0.9) * 100)}% of it.
+            If the winning side was at 90% when the market resolved, the market maker loses{' '}
+            {Math.round(ui.depthModel.lossShare(0.9) * 100)}% of the collateral.
           </Fine>
         </>
       )}
-      {!choosable && <Fine>Your balance covers only the usual collateral.</Fine>}
+      {!choosable && <Fine>Only the usual collateral is available.</Fine>}
     </div>
   );
 }

@@ -58,6 +58,7 @@ function market(id: string, slug: string, status: MarketJson['status'] = 'open')
     b: 144269504,
     collateralMicro: '100000000',
     gifted: false,
+    sponsoredCollateralMicro: '0',
     creatorFeeShareBps: 0,
     outcomes: [
       { id: `${id}-y`, label: 'yes', sharesMicro: '0', price: 0.4 },

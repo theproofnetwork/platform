@@ -101,8 +101,7 @@ export function MarketAdmin({ market, onDone }: { market: MarketJson; onDone: ()
           title={`Void ${plainTitle(market.question)}?`}
           description={
             <>
-              It ends for good without an outcome. Every order is reversed and the collateral goes back to{' '}
-              {market.gifted ? 'the treasury' : 'the creator'}.
+              It ends for good without an outcome. Every order is reversed and each funder gets its collateral back.
               {owed.length > 0 && ` ${owed.length} accounts that took out more than they paid in pay it back.`}{' '}
               Submissions that only this market counts end. This can’t be undone.
               {shortfall > 0n && (
