@@ -325,6 +325,18 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         />
       </div>
     ) : null;
+  const solvedBy = several ? (
+    <SolvedBy
+      markets={markets}
+      fills={fills}
+      now={now}
+      colorOf={colorOf}
+      focusId={focusId}
+      pickedId={picked?.id ?? null}
+      onHover={setHoveredId}
+      onPick={(id) => select(id === picked?.id ? null : id)}
+    />
+  ) : null;
   const tradingWidget = (
     <TradingWidget
       markets={markets}
@@ -480,6 +492,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                 onAhead={setAhead}
               />
               {openOrders}
+              {/* A phone reads: charts, open orders, who solved it, then the book (#333). From 640 px it is in the side column. */}
+              {solvedBy && <div className="mt-8 sm:hidden">{solvedBy}</div>}
               {tradeMarket && marketHasBook(tradeMarket) && <BookDepth market={tradeMarket} tick={problem} />}
             </>
           )}
@@ -500,18 +514,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
             {/* The trade box stays in view beside the description, charts and statement (#171). */}
             <div className="flex flex-col gap-5 lg:sticky lg:top-4">
               {prize && <Prize prize={prize} />}
-              {several && (
-                <SolvedBy
-                  markets={markets}
-                  fills={fills}
-                  now={now}
-                  colorOf={colorOf}
-                  focusId={focusId}
-                  pickedId={picked?.id ?? null}
-                  onHover={setHoveredId}
-                  onPick={(id) => select(id === picked?.id ? null : id)}
-                />
-              )}
+              {/* On a phone it is drawn above the book, in the main column (#333). */}
+              {solvedBy && <div className="max-sm:hidden">{solvedBy}</div>}
               {tradeMarket && (
                 // On a phone the box is a sheet that a bar at the bottom of the screen opens (#333); elsewhere as it was.
                 <PhoneSheet

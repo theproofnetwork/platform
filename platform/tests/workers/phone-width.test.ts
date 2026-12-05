@@ -194,6 +194,14 @@ describe.skipIf(!local || !chromePath)('phones (#333)', () => {
       // The page hydrates as the server drew it: a mismatch is the dev server's error dialog, which covers the page.
       expect(page.messages.filter((m) => /hydrat/i.test(m))).toEqual([]);
       expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
+      // The order on a phone: who solved it above the book.
+      const tops = await page.evaluate<{ solved: number; book: number }>(`(() => {
+        const shown = (e) => e.getBoundingClientRect().width > 0;
+        const solved = [...document.querySelectorAll('h2')].filter(shown).find((h) => /Solved by/.test(h.textContent));
+        const book = document.querySelector('section[aria-label="The book"]');
+        return { solved: solved.getBoundingClientRect().top, book: book.getBoundingClientRect().top };
+      })()`);
+      expect(tops.solved).toBeLessThan(tops.book);
       const opener = `[...document.querySelectorAll('button[aria-expanded][aria-controls]')].pop()`;
       // A book market shows its reference price, Yes and No, in the bar.
       expect(await page.evaluate<string>(`${opener}.parentElement.textContent`)).toMatch(
