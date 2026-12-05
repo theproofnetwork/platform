@@ -22,9 +22,9 @@ const MAKER_NAMES: Record<string, string> = { lmsr: 'LMSR (a smooth curve)', boo
 const makerName = (type: string) => MAKER_NAMES[type] ?? type;
 
 const STATE_WORDS = {
-  whole: 'every level posted',
-  faded: 'some levels taken back',
-  layered: 'offered again around today’s price',
+  whole: 'every level quoted',
+  faded: 'some quotes pulled',
+  layered: 'quoted again around today’s price',
 };
 
 /**
@@ -106,9 +106,9 @@ export function BookAdmin({
             ))}
           </NativeSelect>
           <Fine>Open markets keep the maker they opened with.</Fine>
-          <div className="mt-3 text-muted">Book makers step back</div>
+          <div className="mt-3 text-muted">Book makers pull quotes</div>
           <SegmentedControl<FadeMode>
-            aria-label="Whether book makers step back"
+            aria-label="Whether book makers pull quotes"
             className="mt-1 [&>button]:max-sm:min-h-11"
             value={fadeMode}
             disabled={busy}
@@ -123,12 +123,12 @@ export function BookAdmin({
               { value: 'auto', label: 'When people’s orders cover it' },
             ]}
           />
-          <Fine>For every book market. Never puts every level back at once.</Fine>
+          <Fine>For every book market. It never re-quotes every level at once.</Fine>
           {fade?.applies && (
             <>
               <div className="mt-3 text-muted">This market</div>
               <SegmentedControl<'setting' | FadeMode>
-                aria-label="Whether this market’s maker steps back"
+                aria-label="Whether this market’s maker pulls quotes"
                 className="mt-1 [&>button]:max-sm:min-h-11"
                 value={own}
                 disabled={busy}
@@ -162,14 +162,14 @@ function Exposure({ fade }: { fade: BookFadeMarketJson }) {
     <div>
       <KeyValue label="Collateral">{money(m.budgetMicro)}</KeyValue>
       <KeyValue label="Loses now if the worse side wins">{money(m.exposureMicro)}</KeyValue>
-      <KeyValue label="Held back for its posted levels">{money(m.postedReserveMicro)}</KeyValue>
+      <KeyValue label="On hold for its quotes">{money(m.postedReserveMicro)}</KeyValue>
       <KeyValue label="Worst case from here">{money(m.reserveMicro)}</KeyValue>
       <KeyValue label="Left of the collateral">{money(m.headroomMicro)}</KeyValue>
       <KeyValue label="The book now">
         {STATE_WORDS[fade.state]}
         {faded > 0 ? ` (${faded} out)` : ''}
       </KeyValue>
-      <Fine>Worst case is the loss it carries plus what its posted levels could add; never above the collateral.</Fine>
+      <Fine>Worst case is its loss now plus what its quotes could add; never above the collateral.</Fine>
     </div>
   );
 }

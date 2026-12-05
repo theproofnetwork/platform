@@ -159,8 +159,8 @@ export function TimelineLimitOrders({
             </div>
             <p className="mt-2 text-xs text-muted">
               {selBelief
-                ? 'Your price is the dot. The amount is the most the order holds: it buys as many shares as that pays for at your price.'
-                : 'Drag its dot to your belief: above the best ask buys YES, below the best bid buys NO, at your price.'}
+                ? 'The dot is your limit price. The amount goes on hold, and the order buys as many shares as it pays for.'
+                : 'Drag the dot to your belief. Above the best ask it buys YES, below the best bid it buys NO.'}
             </p>
           </>
         ) : (

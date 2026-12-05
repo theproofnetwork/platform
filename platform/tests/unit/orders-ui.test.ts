@@ -451,9 +451,9 @@ describe('limit orders: what the page says afterwards (F-219)', () => {
   });
 
   it('F-219-orders-29: cancelling says what came back', () => {
-    expect(cancelled(order())).toBe('Cancelled. 10.50 $𝕚 returned.');
+    expect(cancelled(order())).toBe('Cancelled. 10.50 $𝕚 released.');
     const partly = order({ remainingMicro: String(15n * M), filledMicro: String(10n * M), escrowMicro: '6300000' });
-    expect(cancelled(partly)).toBe('Cancelled. 6.30 $𝕚 returned.');
+    expect(cancelled(partly)).toBe('Cancelled. 6.30 $𝕚 released.');
     expect(cancelled(order({ side: 'sell', escrowMicro: '0' }))).toBe('Cancelled. 25 YES released.');
   });
 });
@@ -533,7 +533,7 @@ describe('limit orders: errors as sentences (F-219)', () => {
     expect(refused('self_cross')).toContain('one of your own open orders');
     expect(refused('order_not_open')).toBe('That order is already filled or cancelled.');
     expect(refused('limit_orders_unsupported')).toBe('This market has no book, so it takes no limit orders.');
-    expect(refused('insufficient_balance')).toContain('holds its cost');
+    expect(refused('insufficient_balance')).toContain('puts its cost on hold');
     expect(refused('insufficient_shares')).toContain('no open order is already offering');
     expect(refused('too_many_fills')).toContain('too many other orders');
   });

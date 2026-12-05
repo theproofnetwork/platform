@@ -37,26 +37,26 @@ export function describeMaker(state: MakerStateInfo): MakerStateText {
   switch (state.phase) {
     case 'stepped_back':
       return {
-        text: state.withdrawn > 0 ? `Stepped back (${levels(state.withdrawn)})` : 'Stepped back',
+        text: state.withdrawn > 0 ? `Quotes pulled (${levels(state.withdrawn)})` : 'Quotes pulled',
         tone: 'quiet',
         reason:
-          'Orders that have rested for a while now give the depth near the price, so the maker took back its levels there that nobody had traded. Levels it has traded and the ends of the book stay.',
+          'People’s orders now give depth near the price, so the market maker pulled its untraded quotes there. Levels it has traded and the ends of the book stay.',
       };
     case 'returning':
       return {
-        text: 'Coming back',
+        text: 'Re-quoting',
         tone: 'busy',
         reason:
-          'The depth from people’s orders near the price dropped, so the maker offers its levels there again. Where taking them back at the old prices would cost too much, it offers them around today’s price. It steps back only after the depth has held for a while, so it does not flip back and forth.',
+          'The depth from people’s orders dropped, so the market maker quotes those levels again, around today’s price where the old prices would cost it too much. It pulls quotes only after the depth has held for a while.',
       };
     default:
       return {
-        text: 'Quoting the whole book',
+        text: 'Quoting all levels',
         tone: 'ok',
         reason:
           state.mode === 'off'
-            ? 'Fading is off: the maker keeps every level posted, whatever people’s orders do.'
-            : 'The maker keeps every level posted until people’s orders give enough depth near the price. Then it steps back there.',
+            ? 'Pulling quotes is off: the market maker keeps every level quoted.'
+            : 'The market maker quotes every level until people’s orders give enough depth near the price. Then it pulls its quotes there.',
       };
   }
 }

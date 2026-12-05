@@ -136,10 +136,10 @@ export function OpenOrders({
             <span>Filled / Size</span>
             <span className="flex items-center gap-1">
               On hold
-              <Tip content="Reserved for your open order. Returned if you cancel.">
+              <Tip content="On hold for this order. Released if you cancel.">
                 <span
                   tabIndex={0}
-                  aria-label="Reserved for your open order. Returned if you cancel."
+                  aria-label="On hold for this order. Released if you cancel."
                   className="cursor-help rounded-full border border-rule px-1 normal-case"
                 >
                   ?

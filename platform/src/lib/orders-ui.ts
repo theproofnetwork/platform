@@ -328,7 +328,7 @@ export function placedText(result: LimitOrderResultJson): string {
 /** What cancelling did, from the order as it was just before. */
 export function cancelledText(before: LimitOrderJson): string {
   return before.side === 'buy'
-    ? `Cancelled. ${money(before.escrowMicro)} returned.`
+    ? `Cancelled. ${money(before.escrowMicro)} released.`
     : `Cancelled. ${sharesText(before.remainingMicro, 2)} ${nameOf(before.outcome)} released.`;
 }
 
@@ -338,14 +338,14 @@ export function cancelledText(before: LimitOrderJson): string {
 
 /** What the limit order codes mean to a person. The codes the order box already knows (`MESSAGES`) come in as `shared`. */
 export const LIMIT_MESSAGES: Record<string, string> = {
-  insufficient_balance: 'Not enough money. A limit buy holds its cost until it fills or is cancelled.',
-  insufficient_shares: 'You can only sell shares you hold that no open order is already offering.',
+  insufficient_balance: 'Not enough money. A limit buy puts its cost on hold until it fills or you cancel it.',
+  insufficient_shares: 'You can only sell shares that are not on hold for another open order.',
   limit_orders_unsupported: 'This market has no book, so it takes no limit orders.',
-  self_cross: 'This would trade with one of your own open orders. Cancel it first, or pick another price.',
+  self_cross: 'This would fill against one of your own open orders. Cancel it or pick another price.',
   order_not_open: 'That order is already filled or cancelled.',
-  too_many_fills: 'This would meet too many other orders at once. Try a smaller size.',
-  would_cross: 'This would trade right away, and a post-only order only rests. Pick a price away from the book.',
-  fok_unfilled: 'The book cannot fill all of this right now, so nothing was done.',
+  too_many_fills: 'This would fill against too many orders at once. Try a smaller size.',
+  would_cross: 'This would fill now, and a post-only order must rest. Pick a price away from the best bid and ask.',
+  fok_unfilled: 'The book cannot fill the whole order now, so nothing was filled.',
   market_closed: 'This market has stopped trading.',
 };
 

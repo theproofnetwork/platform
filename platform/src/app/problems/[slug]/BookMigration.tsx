@@ -75,7 +75,7 @@ async function migrate(marketIds: string[]): Promise<ResultJson[]> {
   return body.results;
 }
 
-/** `b` is in micro-units; shown in credits, as the collateral is. */
+/** `b` is in micro-units; shown in $𝕚, as the collateral is. */
 const liquidity = (b: number) => (b / 1e6).toFixed(2);
 /** A price to two decimals of a percent: a snap is a few hundredths of a point. */
 const pct = (p: number) => `${(p * 100).toFixed(2)}%`;
