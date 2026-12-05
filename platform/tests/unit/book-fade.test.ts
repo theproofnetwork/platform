@@ -111,6 +111,19 @@ function stepOf(
 }
 
 const poolOf = (layers: readonly Layer[], q: Shares) => poolMicro(budgetOf(B), layers, q);
+
+/** Whether what a taker meets is best first both ways: YES prices rising going up, falling going down (#219 review). */
+function bestFirst(layers: readonly Layer[]): boolean {
+  for (const direction of ['up', 'down'] as const) {
+    const offers = offersOf(layers, direction);
+    for (let i = 1; i < offers.length; i += 1) {
+      const prev = offers[i - 1].priceNum * offers[i].priceDen;
+      const next = offers[i].priceNum * offers[i - 1].priceDen;
+      if (direction === 'up' ? next < prev : next > prev) return false;
+    }
+  }
+  return true;
+}
 const ZERO: Shares = { yes: 0n, no: 0n };
 
 describe('F-219-fade: the layers', () => {
@@ -433,6 +446,29 @@ describe('F-219-fade: the rule', () => {
     expect(gone.layers[0].up).toEqual(book.up);
   });
 
+  it('F-219-fade-order: levels that would come back behind a dearer filled level retire, so the offers stay best first', () => {
+    // Step 2 pulls every other ask near 50%; a buy of YES then fills the asks still quoted past them; the kill switch
+    // brings the pulled ones back. Those below the last filled level would sit behind it: they retire instead.
+    const half = stepOf([layerZero()], pctDepth(70), { rule: GRADUAL });
+    expect(half.steps.up).toBe(2);
+    const reach = half.layers[0].up.slice(0, 6).reduce((n, l) => n + l.size, 0n) - half.layers[0].up[5].size / 2n;
+    const bought = quoteLayers(BUDGET, half.layers, ZERO, 0, reach);
+    const traded = positionLayerZero(bought.layers, bought.q);
+    for (const mode of ['off', 'auto'] as const) {
+      const back = stepOf(traded, mode === 'off' ? pctDepth(70) : NO_DEPTH, { rule: GRADUAL, steps: half.steps, mode });
+      expect(back.events.map((e) => e.kind)).toContain('retire');
+      expect(bestFirst(back.layers)).toBe(true);
+      // The first ask a taker meets is the rest of the partly filled level, not a cheaper one behind it.
+      const first = offersOf(back.layers, 'up')[0];
+      const last = traded[0].up[5];
+      expect(first.priceNum * last.size).toBe(last.cost * first.priceDen);
+      // Nothing moved money: the pool and the position are as they were, and the budget holds.
+      expect(poolOf(back.layers, bought.q)).toBe(poolOf(traded, bought.q));
+      expect(back.layers[0].d).toBe(traded[0].d);
+      expect(withinBudget(B, back.layers)).toBe(true);
+    }
+  });
+
   it('needs real depth on both sides of the price', () => {
     const asks = depthOf(30, 44, 56);
     const oneSided: RealDepth = { bid: new Map(), ask: asks.ask };
@@ -743,11 +779,13 @@ describe('F-219-fade: random sequences', () => {
               }
             }
           }
-          // Until a re-anchor retires the stale levels of the first layer, it holds every level of the book.
+          // Until a re-anchor, the first layer holds no level the book did not build (a level that could only come back
+          // out of order retires), and what a taker meets is best first, both ways (#219 review).
           if (layers.length === 1) {
             const posted = layers[0].up.length + layers[0].shelf.up.length;
-            expect(posted).toBe(book.up.length);
+            expect(posted).toBeLessThanOrEqual(book.up.length);
           }
+          expect(bestFirst(layers)).toBe(true);
         }
       }),
       { numRuns: NUM_RUNS },

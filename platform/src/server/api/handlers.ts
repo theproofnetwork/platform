@@ -23,6 +23,7 @@ import {
   readBookFade,
   ruleFromApi,
   setFadeSettings,
+  settingInverts,
   setMarketFade,
 } from '../book-fade';
 import { getSettings, updateSettings } from '../settings';
@@ -1349,6 +1350,9 @@ export const patchAdminBookFade = route(async (req) => {
   if (body.rule && !acceptableRule(ruleFromApi(body.rule), (await getFadeSettings()).rule)) {
     throw new ApiError(400, 'validation_error', 'the rule is out of range: inPct must end below outPct');
   }
+  // A setting that would invert a market's own rule (#219 money review).
+  const inverted = body.rule ? await settingInverts(body.rule) : null;
+  if (inverted) throw new ApiError(400, 'validation_error', inverted);
   await setFadeSettings({ mode: body.mode, rule: body.rule }, principal.account);
   return respond(S.AdminBookFade, await presentBookFade(), { principal });
 });

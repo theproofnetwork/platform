@@ -1,6 +1,6 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, bookFadeEvents, markets } from '@/db/schema';
+import { accounts, bookFadeEvents, markets, settings } from '@/db/schema';
 import type { RealDepth, SideSteps } from '@/lib/book-fade';
 import { decodeFade } from '@/lib/book-fade-params';
 import { withinBudget } from '@/lib/book-fade';
@@ -274,6 +274,49 @@ describe('the fade of the book maker (issue #219)', () => {
     expect(view.money.exposureMicro + view.money.postedReserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);
     // And it ends with the money conserved, to the micro-unit.
     await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-rule-inverted: a market rule the setting inverted is set aside, a setting that would invert one is refused, and a mode change alone still works', async () => {
+    const { creator, m } = await bookMarket();
+    const root = await admin();
+    // The market's own rule: in at 90 (valid below the default out of 125).
+    await setMarketFade(m.marketId, { rule: { inPct: 90 } }, creator, db);
+    // A setting of out at 80 would leave that market with in 90 above out 80: refused, naming the market.
+    const refused = await api('PATCH', '/admin/book-fade', { token: root.token, body: { rule: { outPct: 80 } } });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(m.slug ?? 'fade');
+    // Written past the check (an older server, by hand): the market's rule is set aside and the setting holds.
+    await db.insert(settings).values({
+      key: 'book_fade_rule',
+      value: { bandTicks: 99, outPct: 80, inPct: 75, holdSeconds: 0 },
+    });
+    const read = await readBookFade(m.marketId, db, { depth: none() });
+    expect(read.rule).toMatchObject({ outPct: 80, inPct: 75 });
+    expect(read.rule.inPct).toBeLessThan(read.rule.outPct);
+    // The fade runs on that rule and holds the money.
+    await fadeMarket(m.marketId, { depth: deep(), now: T0 });
+    expect(makerState(await row(m.marketId)).state).toBe('faded');
+    // A change of the mode alone is not refused for the stored rule the new setting made invalid.
+    await setMarketFade(m.marketId, { mode: 'off' }, creator, db);
+    expect(makerState(await row(m.marketId)).state).toBe('whole');
+    expect((await checkMoney(db)).problems).toEqual([]);
+  });
+
+  it('F-219-fade-savepoint: a database error inside the fade rolls back to its savepoint, and the order goes through', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t8', 5_000n * M);
+    const total = await totalBalance();
+    depthSource.read = async (ex) => {
+      // An error of the database itself: without a savepoint it would abort the order's transaction.
+      await ex.execute(sql`select * from no_such_table_for_the_fade`);
+      return none();
+    };
+    await trade(t.id, m.marketId, m.yes, 2n * M, MAX, null, db);
+    await trade(t.id, m.marketId, m.no, M, MAX, null, db);
+    expect((await row(m.marketId)).orderCount).toBe(2);
+    expect((await events(m.marketId)).length).toBe(0);
     expect((await checkMoney(db)).problems).toEqual([]);
     expect(await totalBalance()).toBe(total);
   });

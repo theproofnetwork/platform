@@ -375,16 +375,24 @@ const ref = (layer: Layer, side: Side, level: Level): FadedLevel => {
 
 const without = <T>(items: readonly T[], at: number): T[] => items.filter((_, i) => i !== at);
 
-/** Whether a faded level is stale now: it would be sold below the reference price, or below what its layer has filled. */
-function isStale(layer: Layer, side: Side, level: Level, refTicks: number): boolean {
-  const { lo, hi } = levelTicks(level, side);
-  const outside = side === 'up' ? hi <= refTicks : lo >= refTicks;
-  if (outside) return true;
+/**
+ * Whether a pulled level is priced below the last level its layer has filled (in part or whole) on its side. Put back,
+ * it would sit behind that dearer level in the layer's position order, so the layer's offers would not be best first: a
+ * crossed book, and a taker paying the dear level first (#219 money review). Such a level never comes back; it retires.
+ */
+function belowFilled(layer: Layer, side: Side, level: Level): boolean {
   const levels = side === 'up' ? layer.up : layer.down;
   const filled = filledCount(levels, side === 'up' ? layer.d : -layer.d);
   if (filled === 0) return false;
   const last = levels[filled - 1];
   return level.cost * last.size < last.cost * level.size;
+}
+
+/** Whether a faded level is stale now: it would be sold below the reference price, or below what its layer has filled. */
+function isStale(layer: Layer, side: Side, level: Level, refTicks: number): boolean {
+  const { lo, hi } = levelTicks(level, side);
+  const outside = side === 'up' ? hi <= refTicks : lo >= refTicks;
+  return outside || belowFilled(layer, side, level);
 }
 
 /** Puts a level back into its layer, in the unfilled part. Returns false (and changes nothing) if the budget would break. */
@@ -533,12 +541,20 @@ export function stepFade(input: StepInput): FadeStep {
   });
   candidates.sort((x, y) => x.distance - y.distance);
 
+  const outOfOrder: FadedLevel[] = [];
   const bringBack = (list: Candidate[]): FadedLevel[] => {
     const back: FadedLevel[] = [];
     for (const c of list) {
       const before = layers[c.layer];
       const at = before.shelf[c.side].indexOf(c.level);
-      if (at < 0 || !putBackLevel(layers, c.layer, c.side, c.level, budget)) continue;
+      if (at < 0) continue;
+      if (belowFilled(before, c.side, c.level)) {
+        // Off the shelf for good (the kill switch too): its reserve was never counted while it was pulled.
+        layers[c.layer] = { ...before, shelf: shelfWithout(before.shelf, c.side, at) };
+        outOfOrder.push(ref(before, c.side, c.level));
+        continue;
+      }
+      if (!putBackLevel(layers, c.layer, c.side, c.level, budget)) continue;
       layers[c.layer] = { ...layers[c.layer], shelf: shelfWithout(before.shelf, c.side, at) };
       back.push(ref(before, c.side, c.level));
     }
@@ -636,6 +652,9 @@ export function stepFade(input: StepInput): FadeStep {
         ...eventBase,
         reserveAfterMicro: reserve(),
       });
+    }
+    if (outOfOrder.length > 0) {
+      events.push({ kind: 'retire', levels: outOfOrder, ...eventBase, reserveAfterMicro: reserve() });
     }
   }
 

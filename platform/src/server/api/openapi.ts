@@ -1612,7 +1612,9 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { ...body(S.BookFadeSettingsRequest) },
       ok: { status: 200, schema: S.AdminBookFade, description: 'The settings after the change.' },
-      errors: { 400: 'validation_error: a number out of its range, or `inPct` not below `outPct`.' },
+      errors: {
+        400: 'validation_error: a number out of its range, `inPct` not below `outPct`, or a rule that would put a market’s own `inPct` at or above `outPct`.',
+      },
     }),
   );
   r.registerPath(

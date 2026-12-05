@@ -1,6 +1,7 @@
 import { FEE_POT_TIP } from '@/lib/fee';
 import { buildBook, orderRoom, type Book } from '@/lib/book';
-import { decodeFade, isFadeForm } from '@/lib/book-fade-params';
+import { decodeFade, isFadeForm, positionLayerZero } from '@/lib/book-fade-params';
+import { capacityOf, offersOf, quoteLayers, type Layer } from '@/lib/book-layers';
 import { decodeBook } from '@/lib/book-params';
 import type { DepthInput } from '@/lib/book-depth';
 import { levelsOf } from '@/lib/book-levels';
@@ -8,7 +9,7 @@ import { orderCostMicro } from '@/lib/book-order';
 import { leanOf, makerTotal, planOrder, type RestingOrder } from '@/lib/matching';
 import type { MakerUi } from '@/lib/maker-ui';
 import { bookCurve } from '@/lib/book-curve';
-import { NO_DEPTH, type PriceCurve } from '@/lib/price-curve';
+import { NO_DEPTH, UNPRICED, type PriceCurve } from '@/lib/price-curve';
 
 /**
  * The book's descriptor for the pages (issue #219, `specs/market-maker.md`): what they show for a market it prices.
@@ -49,6 +50,54 @@ function bookOf(b: number, params?: string): Book {
     BUILT.set(key, book);
   }
   return book;
+}
+
+/** The layers stored for a market, when there is more than one (a re-anchor or a consolidation, #219 7.1). */
+const LAYERED = new Map<string, readonly Layer[] | null>();
+function storedLayers(b: number, params?: string): readonly Layer[] | null {
+  if (!params || !isFadeForm(params)) return null;
+  const key = `${b}|${params}`;
+  if (!LAYERED.has(key)) {
+    let layers: readonly Layer[] | null = null;
+    try {
+      const decoded = decodeFade(params, b).layers;
+      layers = decoded.length > 1 ? decoded : null;
+    } catch {
+      layers = null;
+    }
+    if (LAYERED.size >= 32) LAYERED.delete(LAYERED.keys().next().value!);
+    LAYERED.set(key, layers);
+  }
+  return LAYERED.get(key)!;
+}
+
+/**
+ * What the maker offers a buy of outcome `index` at the share counts `q`, and what it charges for `n` shares of it: the
+ * layers' merged offers and their cost (`quoteLayers`) when the book has more than one layer, as the server prices it
+ * (`server/makers/book.ts`); else the one book's levels and its cost.
+ */
+function makerSide(b: number, params: string | undefined, q: [bigint, bigint], index: number) {
+  const direction = index === 0 ? 'up' : 'down';
+  const stored = storedLayers(b, params);
+  if (stored) {
+    const shares = { yes: q[0], no: q[1] };
+    const layers = positionLayerZero(stored, shares);
+    return {
+      levels: offersOf(layers, direction).map(({ sizeMicro, priceNum, priceDen }) => ({
+        sizeMicro,
+        priceNum,
+        priceDen,
+      })),
+      cost: (n: bigint) => quoteLayers(0n, layers, shares, index, n).costMicro,
+      room: capacityOf(layers, direction),
+    };
+  }
+  const book = bookOf(b, params);
+  return {
+    levels: levelsOf(book, q[0] - q[1], direction),
+    cost: (n: bigint) => orderCostMicro(book, q, index, n),
+    room: orderRoom(book, q[0] - q[1], index, 'buy').room,
+  };
 }
 
 /** The account a page's own order is made as: no resting order is its. */
@@ -102,13 +151,13 @@ export const BOOK_UI: MakerUi = {
   // The largest number of shares the stake pays for, by the book's own integer price (the size is the market's `b`:
   // the levels the server stored were built from it). An order past the last level is not offered.
   sharesForStake(board, index, stakeMicro, b, resting, params) {
-    const book = bookOf(b, params);
     const q: [bigint, bigint] = [BigInt(board[0]?.sharesMicro ?? 0), BigInt(board[1]?.sharesMicro ?? 0)];
+    const maker = makerSide(b, params, q, index);
     const outcome = index === 0 ? 'yes' : 'no';
     const others = restingOthers(resting);
     // What the server walks: the resting orders and the maker's levels, in the engine's order (`planOrder`), the
     // maker's part priced once for all its steps and the resting orders' cash exact (`walkBook`).
-    const levels = levelsOf(book, q[0] - q[1], outcome === 'yes' ? 'up' : 'down');
+    const levels = maker.levels;
     const affordable = (n: bigint): boolean => {
       try {
         const plan = planOrder(
@@ -117,8 +166,8 @@ export const BOOK_UI: MakerUi = {
           levels,
         );
         if (plan.remainingMicro > 0n) return false;
-        const maker = makerTotal(plan);
-        let cost = maker > 0n ? orderCostMicro(book, q, index, maker) : 0n;
+        const fromMaker = makerTotal(plan);
+        let cost = fromMaker > 0n ? maker.cost(fromMaker) : 0n;
         for (const step of plan.steps) if (step.kind === 'order') cost -= step.legs.takerBalanceMicro;
         return cost <= stakeMicro;
       } catch {
@@ -126,7 +175,7 @@ export const BOOK_UI: MakerUi = {
       }
     };
     let low = 0n;
-    let high = orderRoom(book, q[0] - q[1], index, 'buy').room + meetable(others, outcome);
+    let high = maker.room + meetable(others, outcome);
     while (low < high) {
       const mid = (low + high + 1n) / 2n;
       if (affordable(mid)) low = mid;
@@ -136,6 +185,9 @@ export const BOOK_UI: MakerUi = {
   },
   // The LMSR's price at the position, the book's own cost (#219): book and LMSR markets of one problem stage together.
   curve(b, params) {
+    // More than one layer: the page has no position to price layer 0 from (its `d` is the share counts', which the curve
+    // is not given), so nothing is staged on it, as `curveOf` decides from the market's state.
+    if (storedLayers(b, params)) return UNPRICED;
     const key = params ? `${b}|${params}` : String(b);
     let curve = CURVES.get(key);
     if (!curve) {
