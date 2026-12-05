@@ -125,12 +125,15 @@ export function StatsBar({
       onFocus={() => setHeld(true)}
       onBlur={() => setHeld(false)}
     >
-      <div className="mx-auto flex h-8 max-w-6xl items-center gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-8 max-w-6xl items-center gap-3 px-4 max-sm:h-11 sm:px-6">
         <div className="min-w-0 flex-1">
           <Facts pages={highlightPages(facts, wide)} paused={held} reduced={reduced} className="hidden sm:block" />
           <Facts pages={highlightPages(facts, narrow)} paused={held} reduced={reduced} className="sm:hidden" />
         </div>
-        <Link href={statsPath} className="shrink-0 whitespace-nowrap text-muted hover:text-ink hover:underline">
+        <Link
+          href={statsPath}
+          className="shrink-0 whitespace-nowrap text-muted hover:text-ink hover:underline max-sm:flex max-sm:h-11 max-sm:items-center"
+        >
           All numbers
         </Link>
         <Button
@@ -139,7 +142,7 @@ export function StatsBar({
           aria-label="Close this bar for a week"
           title="Close for a week. The Site numbers page opens it again."
           onClick={close}
-          className="shrink-0 p-1"
+          className="shrink-0 p-1 max-sm:-mr-3 max-sm:p-3.5"
         >
           <X aria-hidden="true" strokeWidth={1.5} className="size-4" />
         </Button>

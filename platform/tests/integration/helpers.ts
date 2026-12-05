@@ -1,10 +1,11 @@
 import { eq, sql } from 'drizzle-orm';
 import { getDb, getPool } from '@/db';
 import { user as authUser } from '@/db/auth-schema';
-import { accounts, challenges, verifiers } from '@/db/schema';
+import { accounts, challenges, settings, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
 import { createMarket, marketCollateralMicro, treasuryAccount } from '@/server/engine';
+import { DEFAULT_MARKET_MAKER_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { credit } from '@/server/ledger';
 import type { Manifest } from '@/lib/contract';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -41,6 +42,7 @@ export async function resetDatabase(): Promise<void> {
   for (let attempt = 1; ; attempt++) {
     try {
       await truncateAll();
+      await pinTestSettings();
       return;
     } catch (err) {
       if (!isDeadlock(err) || attempt >= 5) throw err;
@@ -49,12 +51,29 @@ export async function resetDatabase(): Promise<void> {
   }
 }
 
+/**
+ * The settings the tests were written against: new markets are LMSR markets and trades pay no fee. Since Dec 5 (#219)
+ * the code's defaults are the book and 0.5%; a test that needs another value sets it, and `clearSettings` takes these
+ * rows out for a test of the defaults themselves.
+ */
+async function pinTestSettings(): Promise<void> {
+  await db.insert(settings).values([
+    { key: DEFAULT_MARKET_MAKER_KEY, value: 'lmsr' },
+    { key: TRADE_FEE_BPS_KEY, value: 0 },
+  ]);
+}
+
+/** No settings row at all: every setting has the code's default. */
+export async function clearSettings(): Promise<void> {
+  await db.delete(settings);
+}
+
 async function truncateAll(): Promise<void> {
   await db.execute(sql`
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects, verify.pools,
       events, account_ban_events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, transfers, positions, orders, outcomes, pending_markets, market_admin_events, markets, problems, challenges, verifiers, handle_history, deleted_emails, accounts,
+      ledger_entries, transfers, positions, book_fade_events, resting_orders, orders, outcomes, pending_markets, market_admin_events, markets, problems, challenges, verifiers, handle_history, deleted_emails, accounts,
       invites, settings, agent_codes, agent_links, institution_logos, apikey, session, account, verification, "user"
     restart identity cascade
   `);
@@ -151,8 +170,11 @@ export async function balanceOf(accountId: string): Promise<bigint> {
 
 const DAY_MS = 86_400_000;
 
-/** An open market on a new challenge `slug` (titled `title`) and the `lean` verifier (made if missing), due in 30 days. */
-export async function makeMarket(creatorId: string, slug = 'two-plus-two', title = slug) {
+/**
+ * An open market on a new challenge `slug` (titled `title`) and the `lean` verifier (made if missing), due in 30 days.
+ * Its market maker is the one the settings give, or `maker` (a registered type) when passed.
+ */
+export async function makeMarket(creatorId: string, slug = 'two-plus-two', title = slug, maker?: string) {
   const [existing] = await db
     .select()
     .from(verifiers)
@@ -165,7 +187,7 @@ export async function makeMarket(creatorId: string, slug = 'two-plus-two', title
       .set({ title })
       .where(sql`${challenges.id} = ${challenge.id}`);
   const market = await createMarket(
-    { challengeId: challenge.id, verifierId: verifier.id, creatorId, dueAt: new Date(Date.now() + 30 * DAY_MS) },
+    { challengeId: challenge.id, verifierId: verifier.id, creatorId, dueAt: new Date(Date.now() + 30 * DAY_MS), maker },
     db,
   );
   return { ...market, challenge, verifier, yes: market.outcomeIds[0], no: market.outcomeIds[1] };

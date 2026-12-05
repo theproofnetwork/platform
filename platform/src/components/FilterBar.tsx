@@ -458,7 +458,7 @@ export function FilterBar({
                   toggle(suggestedField, v);
                 }}
                 className={cn(
-                  'border px-1.5 py-px leading-snug whitespace-nowrap',
+                  'border px-1.5 py-px leading-snug whitespace-nowrap max-sm:py-2',
                   on ? 'border-ink text-ink' : 'border-rule text-muted hover:border-ink hover:text-ink',
                 )}
               >
@@ -473,7 +473,7 @@ export function FilterBar({
         <span key={f.key} className={chip}>
           <button
             type="button"
-            className="cursor-pointer px-2 py-1.5 text-muted hover:text-ink"
+            className="cursor-pointer px-2 py-1.5 text-muted hover:text-ink max-sm:py-3"
             title={`Change ${f.label.toLowerCase()}`}
             onClick={() => open(true, f.key)}
           >
@@ -483,7 +483,7 @@ export function FilterBar({
             href={to(without(f))}
             aria-label={`Remove the ${f.label.toLowerCase()} filter`}
             title="Remove"
-            className="border-l border-rule px-1.5 py-1.5 text-muted hover:text-ink"
+            className="flex items-center border-l border-rule px-1.5 py-1.5 text-muted hover:text-ink max-sm:px-3 max-sm:py-3"
           >
             <X aria-hidden="true" className="size-3" />
           </Link>

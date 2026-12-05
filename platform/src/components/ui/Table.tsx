@@ -41,7 +41,27 @@ export function Th({ numeric = false, className, ...props }: React.ComponentProp
   );
 }
 
-/** A body cell; `numeric` right-aligns it. */
-export function Td({ numeric = false, className, ...props }: React.ComponentProps<'td'> & { numeric?: boolean }) {
-  return <td className={cn('py-[5px] pr-2', numeric && 'text-right', className)} {...props} />;
+/**
+ * A body cell; `numeric` right-aligns it. `label` names its column for a table that is stacked on a phone (#333): there
+ * the header row is hidden, each row is a block, and the cell writes `label` before its figure
+ * (`max-sm:before:content-[attr(data-label)]`), so no figure is far from what it counts.
+ */
+export function Td({
+  numeric = false,
+  label,
+  className,
+  ...props
+}: React.ComponentProps<'td'> & { numeric?: boolean; label?: string }) {
+  return (
+    <td
+      data-label={label}
+      className={cn(
+        'py-[5px] pr-2',
+        numeric && 'text-right',
+        label && 'max-sm:before:content-[attr(data-label)]',
+        className,
+      )}
+      {...props}
+    />
+  );
 }

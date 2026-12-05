@@ -1,5 +1,5 @@
 {
-  "id": "10b853ec-3f3c-4fad-a4ca-69a2e07a8579",
+  "id": "4adba18b-f558-4818-9c1b-ccedb7376048",
   "prevId": "6ec36191-fafd-4a6e-aad2-e3c71a2506e3",
   "version": "7",
   "dialect": "postgresql",
@@ -2956,6 +2956,12 @@
           "notNull": true,
           "default": "'lmsr'"
         },
+        "maker_params": {
+          "name": "maker_params",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "fee_pot_micro": {
           "name": "fee_pot_micro",
           "type": "bigint",
@@ -4657,12 +4663,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "method": {
-          "name": "method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "status": {
           "name": "status",
           "type": "submission_status",
@@ -4843,12 +4843,6 @@
               "nulls": "last"
             },
             {
-              "expression": "coalesce(\"method\", '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
               "expression": "md5(\"params\"::text)",
               "asc": true,
               "isExpression": true,
@@ -4886,18 +4880,6 @@
               "expression": "sha256",
               "isExpression": false,
               "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"method\", '')",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "md5(\"params\"::text)",
-              "asc": true,
-              "isExpression": true,
               "nulls": "last"
             }
           ],

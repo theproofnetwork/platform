@@ -250,8 +250,10 @@ async function Board({
             openedMarkets: r.openedMarkets,
             proofs: r.proofs,
           }))}
+          sorted={sort}
           head={
-            <thead>
+            // The headings sort by plain links; on a phone the rows are blocks (#333) and "Order by" above sorts.
+            <thead className="max-sm:hidden">
               <tr>
                 <Th numeric className="w-10">
                   #

@@ -378,7 +378,7 @@ export function Comments({
       <section>
         <div className="mb-3">
           {/* Two headings side by side, the one shown in ink (#171, after Polymarket's). */}
-          <TabsList aria-label="Discussion, activity or holders" className="gap-5">
+          <TabsList aria-label="Discussion, activity or holders" className="flex-wrap gap-x-5">
             <TabsTrigger value="discussion" className={HEADING_TAB}>
               Discussion{first.total > 0 ? ` (${first.total})` : ''}
             </TabsTrigger>
@@ -426,12 +426,12 @@ export function Comments({
                 maxLength={COMMENT_SEARCH_MAX}
                 placeholder="Search comments"
                 aria-label="Search comments"
-                className="h-8 w-56 py-0 text-sm max-sm:w-full"
+                className="h-8 w-56 py-0 text-sm max-sm:h-10 max-sm:w-full"
               />
             </form>
             {(first.total > 1 || searching) && (
               <SortSelect
-                selectClassName="h-8"
+                selectClassName="h-8 max-sm:h-10"
                 value={sort}
                 aria-busy={sorting}
                 // Shows a change at once; sorts once it is a choice (`ui/NativeSelect`), not on each arrow key.
@@ -454,7 +454,7 @@ export function Comments({
                 track('comments_agents_toggled', { on: show === true });
                 void showHumans(!show);
               }}
-              className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted"
+              className="h-8 border border-rule bg-white px-2.5 font-sans text-sm text-muted max-sm:h-10"
             >
               Show agents
             </Checkbox>
@@ -514,7 +514,7 @@ export function Comments({
 
 /** A tab set as a section's heading: serif small caps, faint until chosen. */
 const HEADING_TAB =
-  'border-0 p-0 font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
+  'border-0 p-0 whitespace-nowrap font-serif text-lg leading-snug [font-variant-caps:small-caps] text-faint hover:text-ink data-[state=active]:bg-transparent data-[state=active]:text-ink';
 
 /** What every comment in the tree needs from the discussion. */
 interface Tree {
@@ -921,14 +921,14 @@ function CommentItem({
           )}
           {!removed && <Reactions commentId={c.id} reactions={c.reactions} canReact={canReact} />}
           {onReply && (
-            <Button variant="quiet" className="underline" onClick={onReply}>
+            <Button variant="quiet" className="underline max-sm:-my-2 max-sm:py-2" onClick={onReply}>
               reply
             </Button>
           )}
           {/* Its page, to share or to paste into another discussion, where it counts as a link to this problem. */}
           <CopyButton
             variant="quiet"
-            className="hover:text-ink"
+            className="hover:text-ink max-sm:-my-2.5 max-sm:p-2.5"
             value={c.url}
             label={<Share aria-hidden="true" strokeWidth={1.75} className="size-3.5" />}
             copiedLabel={<Check aria-hidden="true" strokeWidth={1.75} className="size-3.5 text-up" />}

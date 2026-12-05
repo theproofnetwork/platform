@@ -82,6 +82,7 @@ describe('no free money (issue #363)', () => {
           const m = await makeMarket(creator.id, nextName('round-trip'));
           const start = await balanceOf(trader.id);
           let orders = 0;
+          const dust = [0n, 0n];
           for (const b of buys) {
             await buy(trader.id, m, b.side, b.shares);
             orders += 1;
@@ -90,13 +91,18 @@ describe('no free money (issue #363)', () => {
           // the pairs it made were redeemed (#218); they paid exactly what they cost to close, so the loss is the same.
           const held = await holdings(trader.id, m);
           for (const side of ['yes', 'no'] as const) {
-            if (held[side] === 0n) continue;
+            // A dust position (micro-shares left when a pair was redeemed) is worth less than a micro-unit:
+            // the engine refuses to sell it, so it stays.
+            if (held[side] < 100n) {
+              dust[side === 'yes' ? 0 : 1] = held[side];
+              continue;
+            }
             for (const piece of inPieces(held[side], pieces)) {
               await sell(trader.id, m, side, piece);
               orders += 1;
             }
           }
-          expect(await sharesOf(m)).toEqual([0n, 0n]);
+          expect(await sharesOf(m)).toEqual(dust);
           const loss = start - (await balanceOf(trader.id));
           // Never a gain, and the loss is rounding: less than a micro-unit for each order.
           expect(loss).toBeGreaterThanOrEqual(0n);
@@ -120,7 +126,15 @@ describe('no free money (issue #363)', () => {
           const m = await makeMarket(creator.id, nextName('alone'));
           for (const b of buys) await buy(creator.id, m, b.side, b.shares);
           const held = await holdings(creator.id, m);
-          for (const side of ['yes', 'no'] as const) if (held[side] > 0n) await sell(creator.id, m, side, held[side]);
+          for (const side of ['yes', 'no'] as const) {
+            if (held[side] === 0n) continue;
+            // Buys of 10026 YES and 10025 NO close 10025 pairs and leave 1 micro-share, whose sale would pay 0 and is
+            // refused as too small (seed -1726045156). That dust stays held: the creator is the only trader, so what it
+            // pays at resolution comes back to them either way, and the sum below is still exact.
+            await sell(creator.id, m, side, held[side]).catch((err: unknown) => {
+              if ((err as { code?: string }).code !== 'invalid_size') throw err;
+            });
+          }
           // The rounding went to the maker, and the maker's rest goes back to the creator when the market ends.
           await resolve(m.marketId, verdict, null, db);
           expect(await balanceOf(creator.id)).toBe(start);

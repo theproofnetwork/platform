@@ -14,7 +14,7 @@ import {
   TRADE_FEE_BPS_KEY,
 } from '@/server/settings';
 import { api, personWithToken } from './api-client';
-import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
+import { clearSettings, closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers';
 
 /**
  * Issue #408: the admins' settings, `GET`/`PATCH /api/v1/admin/settings`: admin scope, validated, kept in the
@@ -23,6 +23,8 @@ import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers'
 
 beforeEach(async () => {
   await resetDatabase();
+  // These tests are about the defaults: no row the other tests pin (`helpers.ts`).
+  await clearSettings();
 }, 60_000);
 
 afterAll(closePool);
@@ -30,12 +32,13 @@ afterAll(closePool);
 const admin = () => personWithToken('root', ['read', 'trade', 'admin']);
 const patch = (token: string | undefined, body: unknown) => api('PATCH', '/admin/settings', { token, body });
 
+// The book and a fee of 0.5% since Dec 5 (owner, #219).
 const DEFAULTS = {
-  defaultMarketMaker: 'lmsr',
-  tradeFeeBps: 0,
+  defaultMarketMaker: 'book',
+  tradeFeeBps: 50,
   creatorFeeShareBps: 0,
   allowed: {
-    defaultMarketMaker: ['lmsr'],
+    defaultMarketMaker: ['lmsr', 'book'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
   },
@@ -61,7 +64,7 @@ describe('admin settings (issue #408)', () => {
 
   it('F-408-settings-defaults: nothing set, every setting has its default, with what each may be', async () => {
     const root = await admin();
-    expect(await getDefaultMarketMaker()).toBe('lmsr');
+    expect(await getDefaultMarketMaker()).toBe('book');
     expect(await getTradeFeeBps()).toBe(TRADE_FEE_BPS.default);
     expect(await getCreatorFeeShareBps()).toBe(CREATOR_FEE_SHARE_BPS.default);
     const res = await api('GET', '/admin/settings', { token: root.token });
@@ -113,7 +116,7 @@ describe('admin settings (issue #408)', () => {
       expect(res.status, JSON.stringify(bad)).toBe(400);
     }
     // A type nobody registered, with a message that lists the ones there are; a wrong shape is a 400 too.
-    const unknown = await patch(root.token, { defaultMarketMaker: 'ladder' });
+    const unknown = await patch(root.token, { defaultMarketMaker: 'order-book' });
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.message).toContain('lmsr');
     for (const bad of [1, null, '', ['lmsr']]) {
@@ -185,9 +188,9 @@ describe('admin settings (issue #408)', () => {
       { key: CREATOR_FEE_SHARE_BPS_KEY, value: 9000 },
       { key: DEFAULT_MARKET_MAKER_KEY, value: 'nobody-registered-this' },
     ]);
-    expect(await getTradeFeeBps()).toBe(0);
+    expect(await getTradeFeeBps()).toBe(TRADE_FEE_BPS.default);
     expect(await getCreatorFeeShareBps()).toBe(0);
-    expect(await getDefaultMarketMaker()).toBe('lmsr');
+    expect(await getDefaultMarketMaker()).toBe('book');
     await db.update(settings).set({ value: 250 }).where(eq(settings.key, TRADE_FEE_BPS_KEY));
     expect(await getTradeFeeBps()).toBe(250);
   });
@@ -198,6 +201,7 @@ describe('admin settings (issue #408)', () => {
     try {
       expect((await api('GET', '/admin/settings', { token: root.token })).body.allowed.defaultMarketMaker).toEqual([
         'lmsr',
+        'book',
         'second',
       ]);
       expect((await patch(root.token, { defaultMarketMaker: 'second' })).body.defaultMarketMaker).toBe('second');

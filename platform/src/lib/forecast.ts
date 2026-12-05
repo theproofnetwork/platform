@@ -18,8 +18,12 @@
  *    violators), clamped to `[0, 1]`, weighted by each market's weight
  *    (issue #386, #408): a creator may put in more collateral, and a price in
  *    a deeper market has more behind it. How much, is the maker's
- *    (`MakerUi.weight`: for the LMSR its liquidity `b`). With equal weights
- *    the fit is the unweighted one.
+ *    (`MakerUi.weight`: for the LMSR its liquidity `b`), and, for a market with
+ *    resting orders (issue #219, `weightOf(market, depth)`), the maker's depth plus
+ *    theirs: a market with real depth counts for more, one with nothing standing in
+ *    it for next to nothing. The price fitted is the market's reference price
+ *    (`lib/reference-price.ts`), the maker's own while nothing rests in it. With equal
+ *    weights the fit is the unweighted one.
  * 2. Between due dates `F` is linear: the density is constant on each
  *    `(tᵢ₋₁, tᵢ]`, carrying the mass `mᵢ = F̂ᵢ − F̂ᵢ₋₁`.
  * 3. `𝔼 = E[T | T ≤ tₙ] = Σ mᵢ · (tᵢ₋₁ + tᵢ)/2 / F̂ₙ`, defined iff `F̂ₙ > 0`:
