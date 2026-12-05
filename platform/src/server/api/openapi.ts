@@ -564,7 +564,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Place an order',
       description:
-        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. You never hold a YES and a NO share of one market together: when an order leaves you with both, the pairs are closed in the same order, at exactly 1 `$𝕚` a pair, with no fee and no effect on the price (`redeemedPairsMicro`, `redeemPayoutMicro`). So buying NO while you hold YES is the same as selling that YES. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
+        'Buy (positive `sharesMicro`) or sell (negative). Selling more than you hold is refused. On a fixed-liquidity LMSR market, YES and NO pairs are closed in the same order for one unit per pair (`redeemedPairsMicro`, `redeemPayoutMicro`). On LS-LMSR, YES and NO positions can both stay open. The cost limit `maxCostMicro` is for the trade alone, without its fee (`feeMicro`, 0 until an admin sets one, paid on top of a buy and out of the proceeds of a sell): the redeem is paid on top of it, and an order whose cost the redeem covers needs no balance.',
       scope: 'trade',
       request: { params: idParam, ...body(S.OrderRequest) },
       ok: { status: 201, schema: S.Fill, description: 'The fill. A replayed idempotent retry answers 200.' },
@@ -1534,7 +1534,7 @@ export function openApiDocument() {
       title: 'qedmarket API',
       version: '1.0.0',
       description:
-        'Prediction markets on verifiable problems, priced by LMSR and resolved by a resolver image (Lean by default). ' +
+        'Prediction markets on verifiable problems, priced by an automated market maker and resolved by a resolver image (Lean by default). ' +
         'Amounts are in `$𝕚`, the play currency (the imaginary dollar), as integer micro-units (`1 $𝕚` = 1,000,000) sent as decimal strings. ' +
         'Errors are always `{ "error": { "code", "message", "details"? } }` with a stable `code`. ' +
         'Everything the web UI does goes through this API. ' +

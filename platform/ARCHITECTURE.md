@@ -237,12 +237,35 @@ each registered maker has one. A new maker is a file in `makers/`, one entry in 
 every property test of the money model runs for it (`makerTypes()`).
 
 What a maker must keep is a contract (`server/makers/types.ts`): the pool is the value of the state to the rounding of
-each order, a YES and NO pair is worth one unit, the pool covers the claim, a market opens for exactly its collateral.
+each order, the pool covers the claim, and a market opens for exactly its collateral. Makers that redeem pairs also
+preserve the one-unit pair identity.
 `tests/helpers/maker-conformance.ts` checks it for every registered type, and checks that its descriptor says what its
 `quote` does. Nothing but the LMSR's own files imports the LMSR's maths (`tests/unit/maker-imports.test.ts` lists the
 importers), so no page can assume it by accident. The second maker the tests add (`tests/helpers/hyperbolic-maker.ts`,
 a price function that is not the LMSR's) runs through the conformance checks, the money model, the market and create
 pages and the staged trades.
+
+#### Liquidity-sensitive LMSR (issue #219)
+
+`ls-lmsr` is a second maker type for new markets. An admin selects it through
+`PATCH /api/v1/admin/settings` with `{"defaultMarketMaker":"ls-lmsr"}`. The built-in default is `lmsr`. The existing
+`markets.maker` and `markets.b` fields pin the type and opening liquidity. The coefficient is part of the type
+(`α = 0.05`, giving up to about 6.93% above the face value of a full pair at the margin). Changing the coefficient for
+future markets would require a distinct type or persisted parameter.
+
+For outstanding shares `q_i`, the paper's effective liquidity is `B = b + α Σq_i`. This is the paper's equal
+virtual seed `s = b/(2α)` on each side, with the constant `s` subtracted from the cost. The opening pool is therefore
+`b·ln 2` and the virtual shares create no settlement liability. The pool value
+`B·ln Σexp(q_i/B)` is always at least the largest outstanding claim. Trades use the difference between the two
+pool values, rounded up once. Sells reduce outstanding inventory and thus can also reduce liquidity.
+
+Probability charts and probability marks use the softmax at `B`. The marginal trade charges add `α` times the
+entropy of those marks to each outcome. The market API exposes those charges as `outcomes[].marginalPrice` for
+open LS-LMSR markets. Quotes use the full cost difference and the trade fee remains a separate ledger entry.
+A YES/NO pair changes the depth, so automatic one-unit redemption is disabled for this maker. Both positions can
+remain open, and either side may be sold through the usual quote and order endpoints.
+
+[Othman et al., A Practical Liquidity-Sensitive Automated Market Maker](https://doi.org/10.1145/1807342.1807402).
 
 #### Maker-specific code
 
@@ -254,7 +277,7 @@ the same for every maker.
 | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `server/makers/lmsr.ts`, `lib/lmsr.ts`                                                                  | `C(q) = b·ln Σ e^{qᵢ/b}`, `b = K / ln 2`, rounding once                           | Kept: the LMSR itself.                                                                                                                                   | `maker-parity` (engine numbers from before the move), `maker-conformance`                  |
 | `engine.ts`: open, quote, trade, resolve, void                                                          | Nothing: asks `getMaker(market.maker)`                                            | Behind the maker already.                                                                                                                                | `money-model` and `maker-second` with the hyperbolic maker                                 |
-| `engine.ts`: redeem of a YES and NO pair                                                                | One unit of the pool per pair (`C(q − (1, 1)) = C(q) − 1`)                        | Kept in the engine, written as clause 2 of the maker's contract and checked on every type.                                                               | `maker-conformance` (pair identity), `money-model`                                         |
+| `engine.ts`: redeem of a YES and NO pair                                                                | One unit of the pool per pair (`C(q − (1, 1)) = C(q) − 1`)                        | The engine redeems pairs for makers whose pool value drops by one unit per pair.                                                               | `maker-conformance` (pair identity), `money-model`                                         |
 | `money-check.ts`: pool against the maker's value                                                        | Value plus 0 to 1 micro-unit per order, 1 for the collateral                      | Kept: it is clause 1 of the contract, the same for every maker.                                                                                          | `maker-conformance`, `money-check`, `maker-second` (`checkMoney` on its markets)           |
 | `views.ts`: prices, positions' mark and sale value                                                      | Nothing: asks the maker                                                           | Behind the maker already.                                                                                                                                | `maker-second` (positions, net worth)                                                      |
 | `lib/forecast.ts`: `logit`, `sigmoid`, `betToPrice`, `priceAfterSpend`, `sharesBetween`, `expectedGain` | The LMSR's price curve in `b`                                                     | Moved to `lib/lmsr-curve.ts`, reached as `MakerUi.curve(b)`. The forecast itself stays generic.                                                          | `maker-curve-parity` (1,472 values exactly as before), `maker-conformance` (curve = quote) |
@@ -267,7 +290,7 @@ the same for every maker.
 | `maker-ui.ts`: `sharesForStake`, the price line, `tradeLines`, `feeTip`                                 | The LMSR's stake-to-shares and price line                                         | Behind the descriptor already (#410).                                                                                                                    | `maker-ui`, `maker-conformance`                                                            |
 | `MAX_MARKET_COLLATERAL_MICRO`, the slider's step                                                        | Nothing maker-specific: a platform limit                                          | Kept.                                                                                                                                                    | `collateral`, `market-depth`                                                               |
 | `AGENTS.md` invariants 2, 3 and 4                                                                       | They name the LMSR, its cost function and `b`                                     | Kept, they are the owner’s rules: they read as the maker’s float arithmetic, the maker’s value and the maker’s size parameter.                           | none (wording)                                                                             |
-| The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | Kept: they describe the markets that exist. To be reworded when a second maker is offered.                                                               | none (copy)                                                                                |
+| The about page, the agent prompt, the OpenAPI text and schema descriptions                              | "every market uses the LMSR", "`lmsr` today", `b · ln 2` in the collateral fields | The public docs and API describe both LMSR variants.                                                               | none (copy)                                                                                |
 
 The settings an admin changes without a deploy are rows of the `settings` table (`server/settings.ts`: the keys, their
 validation and their defaults; a missing or invalid row is the default), set with `PATCH /api/v1/admin/settings` (admin

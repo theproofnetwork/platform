@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { afterAll, describe, expect, it, vi } from 'vitest';
+import { LS_LMSR_TYPE } from '@/lib/ls-lmsr';
 import { makerTypes } from '@/server/makers';
 import { registerHyperbolicMaker } from '../helpers/hyperbolic-maker';
 import { closePool } from './helpers';
@@ -101,7 +102,9 @@ describe('the money model (issue #363)', () => {
       expect(resolved.log.filter((line) => line.endsWith('-> true'))).toHaveLength(2);
       const redeemed = await Sim.create(config);
       await redeemed.run(REDEEM_PAIRS);
-      expect(redeemed.log.filter((line) => line.includes(' redeemed '))).toHaveLength(4);
+      expect(redeemed.log.filter((line) => line.includes(' redeemed '))).toHaveLength(
+        config.maker === LS_LMSR_TYPE ? 0 : 4,
+      );
       const short = await Sim.create(config);
       await short.run(VOID_SHORTFALL);
       // The void gave every fee back, and the treasury paid what the gain that was spent could not.

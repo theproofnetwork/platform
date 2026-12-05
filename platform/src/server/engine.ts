@@ -49,8 +49,8 @@ import { requireCurrent } from './verifier-deprecation';
  *   - a trade's fee, a setting (`lib/fee.ts`, issue #408), moves from the trader to
  *     the maker too, into the market's fee pot, which the maker's price and state
  *     never see; a redeem and a settlement pay no fee;
- *   - a YES and a NO share held together are redeemed for 1 credit a pair, in the
- *     order that made the pair (issue #218): the maker pays it and its shares fall
+ *   - for makers that support pair redemption, an order that pairs a YES and NO
+ *     share redeems it for 1 credit (issue #218): the maker pays it and its shares fall
  *     by (1, 1), and `C(q − (1, 1)) = C(q) − 1`, so its balance falls by exactly
  *     what it paid and the price does not move;
  *   - at resolution the maker pays 1 credit per winning share, which is at
@@ -481,6 +481,8 @@ function priceTrade(board: Board, index: number, sharesMicro: bigint, marketId: 
   if (sharesMicro > MAX_TRADE_MICRO || sharesMicro < -MAX_TRADE_MICRO) {
     throw new EngineError('invalid_size', `a trade is at most ${MAX_TRADE_MICRO} micro-shares`);
   }
+  // A maker with nonnegative inventory needs an outstanding share even for an anonymous sell quote.
+  if (board.maker.redeemsPairs === false) requireHeld(board.rows[index].sharesMicro, sharesMicro);
   // The maker rounds the cost once, on the way to the database, in the market's favour (issue #408).
   const { costMicro, priceBefore, priceAfter } = board.maker.quote(board.state, index, sharesMicro);
   // Dust: shares for nothing, or sold for nothing, only clutter the tape (issue #48).
@@ -544,7 +546,7 @@ export async function quote(
     const held = heldOf(board, rows);
     const side = sideOf(board, index);
     requireHeld(held[side], sharesMicro);
-    pairsMicro = redeemedBy(held, side, sharesMicro);
+    pairsMicro = board.maker.redeemsPairs === false ? 0n : redeemedBy(held, side, sharesMicro);
   }
   return { ...priced, feeMicro, redeemedPairsMicro: pairsMicro, redeemPayoutMicro: redeemPays(pairsMicro) };
 }
@@ -694,8 +696,8 @@ async function runTrade(
     const side = sideOf(board, index);
     // No naked shorts: that is how a balance goes negative and a maker becomes unable to pay.
     requireHeld(held[side], sharesMicro);
-    // The pairs the account holds once this is filled are redeemed, at 1 each, in this transaction (issue #218).
-    const pairsMicro = redeemedBy(held, side, sharesMicro);
+    // Supporting makers redeem the account’s pairs for 1 each in this transaction (issue #218).
+    const pairsMicro = board.maker.redeemsPairs === false ? 0n : redeemedBy(held, side, sharesMicro);
     const payoutMicro = redeemPays(pairsMicro);
     // What the account pays in cash: the cost and the fee (for a sell, its proceeds less the fee, which never exceeds them).
     requireBalance(account, priced.costMicro + feeMicro, payoutMicro, feeMicro);

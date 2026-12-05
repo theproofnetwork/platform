@@ -64,6 +64,7 @@ import { postComment, react, removeComment, vote } from '@/server/comments';
 import { REACTIONS } from '@/lib/reactions';
 import { SEED_ACCOUNTS, upsertSeedAccount } from './seed-accounts';
 import { THIRD_PARTY_VERIFIER } from './seed-third-party';
+import { LS_LMSR_TYPE } from '@/lib/ls-lmsr';
 import { createMarket, marketCollateralMicro, trade, treasuryAccount } from '@/server/engine';
 import { follow } from '@/server/follows';
 import { setProblemTags } from '@/server/problems';
@@ -663,15 +664,17 @@ async function seedFees(
   verifier: Verifier,
   admin: Account,
   traders: Account[],
+  maker?: typeof LS_LMSR_TYPE,
 ) {
-  await updateSettings({ tradeFeeBps: 100, creatorFeeShareBps: 2500 }, admin, db);
+  if (!maker) await updateSettings({ tradeFeeBps: 100, creatorFeeShareBps: 2500 }, admin, db);
   const { challenge } = challenges.get('collatz')!;
   const created = await createMarket(
     {
       challengeId: challenge.id,
       verifierId: verifier.id,
       creatorId: traders[0].id,
-      dueAt: new Date(Date.now() + 400 * DAY),
+      dueAt: new Date(Date.now() + (maker ? 420 : 400) * DAY),
+      maker,
       collateralMicro: unitsToMicro(200),
     },
     db,
@@ -688,7 +691,7 @@ async function seedFees(
   let count = 0;
   for (const [i, [outcomeId, units]] of plan.entries()) {
     await trade(
-      traders[1 + (i % 3)].id,
+      traders[maker && i === 1 ? 1 : 1 + (i % 3)].id,
       created.marketId,
       outcomeId,
       unitsToMicro(units),
@@ -1911,7 +1914,9 @@ async function main() {
   const transferCount = await seedTransfers(dev.dev, dev.admin, people);
   const remedied = await pauseAndVoid(open, dev.admin, people[2]);
   const recent = await seedTrending(traders);
-  const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
+  const feeTrades =
+    (await seedFees(challenges, verifier, dev.admin, traders)) +
+    (await seedFees(challenges, verifier, dev.admin, traders, LS_LMSR_TYPE));
   // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
   const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
   const giftCollateral = marketCollateralMicro();

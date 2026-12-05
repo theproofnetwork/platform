@@ -490,11 +490,11 @@ export const Market = z
     dueAt: Timestamp.meta({ description: 'YES if a submission made by this time passes the verifier.' }),
     maker: z.string().meta({
       description:
-        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr` today. The default for new markets is an admin setting (`GET /admin/settings`); a market keeps its own.',
+        'Added 2026-12-04 (issue #408). The market maker that prices its orders and holds its money, fixed when it opened: `lmsr` or `ls-lmsr`. The default for new markets is an admin setting (`GET /admin/settings`); a market keeps its own.',
     }),
     b: z.number().meta({
       description:
-        'The market maker’s size parameter (for `lmsr`, the liquidity parameter), in micro-units. Fixed at creation.',
+        'The market maker’s size parameter (liquidity for `lmsr`, opening liquidity for `ls-lmsr`), in micro-units. Fixed at creation.',
     }),
     collateralMicro: Micro.meta({
       description: 'The market maker’s maximum loss, `b · ln 2`, paid by the creator or the treasury.',
@@ -504,7 +504,18 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
-    outcomes: z.array(z.object({ id: Id, label: OutcomeLabel, sharesMicro: Micro, price: Price })),
+    outcomes: z.array(
+      z.object({
+        id: Id,
+        label: OutcomeLabel,
+        sharesMicro: Micro,
+        price: Price,
+        marginalPrice: z.number().optional().meta({
+          description:
+            'For an open LS-LMSR market, the maker’s marginal charge per share. The price field gives the outcome probability mark.',
+        }),
+      }),
+    ),
     volumeMicro: Micro,
     orderCount: z.number().int(),
     lastTradeAt: TimestampOrNull,

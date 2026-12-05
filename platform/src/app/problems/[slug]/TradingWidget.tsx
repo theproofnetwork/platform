@@ -18,7 +18,6 @@ import {
   betBlocked,
   boundNote,
   legsOf,
-  legStart,
   orderBound,
   orderShares,
   parseAmount,
@@ -185,10 +184,10 @@ export function TradingWidget({
         n = kept.shares;
         key = kept.key;
       } else {
-        // A stage's own leg starts from the price its sale leaves behind.
-        const from = leg.role === 'main' ? legStart(yesOf(m), curveOf(m), s) : yesOf(m);
-        const problem = from === null ? 'more than the market can pay back.' : stageProblem(from, curveOf(m), leg);
-        const sized = from === null ? null : orderShares(from, curveOf(m), leg);
+        const curve = curveOf(m);
+        const sizing = leg.role === 'main' ? s : leg;
+        const problem = stageProblem(yesOf(m), curve, sizing);
+        const sized = orderShares(yesOf(m), curve, sizing);
         if (problem || sized === null) {
           out.push({ ok: false, text: `${label}: ${problem ?? 'too small to trade.'}` });
           hold();
@@ -201,9 +200,8 @@ export function TradingWidget({
         // is lost and Bet replays it, a poll in between already shows its effect, and sizing the buy then would
         // apply the sale twice and buy too little.
         if (leg.role === 'before') {
-          const mainFrom = legStart(yesOf(m), curveOf(m), s);
           const main = { side: s.side, amountMicro: s.amountMicro, sharesMicro: s.sharesMicro };
-          const mainShares = mainFrom === null ? null : orderShares(mainFrom, curveOf(m), main);
+          const mainShares = orderShares(yesOf(m), curve, s);
           if (mainShares !== null)
             keys.current.set(`${leg.marketId}:main`, {
               stage: `${main.side}:${main.amountMicro}:${main.sharesMicro ?? ''}`,

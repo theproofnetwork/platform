@@ -62,7 +62,7 @@ export interface MarketJson {
   gifted: boolean;
   /** The share of the fees left after the creator's loss is repaid that the creator gets, in basis points (#408). */
   creatorFeeShareBps: number;
-  outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number }[];
+  outcomes: { id: string; label: OutcomeLabel; sharesMicro: string; price: number; marginalPrice?: number }[];
   volumeMicro: string;
   orderCount: number;
   lastTradeAt: string | null;

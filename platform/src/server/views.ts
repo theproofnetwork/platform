@@ -327,12 +327,12 @@ function presentMarket(
 ) {
   const sorted = rows.toSorted((a, b) => a.ordinal - b.ordinal);
   const maker = getMaker(m.maker);
-  const ps = maker.prices(
-    maker.stateOf(
-      m.b,
-      sorted.map((r) => r.sharesMicro),
-    ),
+  const state = maker.stateOf(
+    m.b,
+    sorted.map((r) => r.sharesMicro),
   );
+  const ps = maker.prices(state);
+  const marginal = marketPhase(m) === 'open' ? maker.marginalPrices?.(state) : undefined;
   const resolved = sorted.find((r) => r.id === m.resolvedOutcomeId);
   return {
     id: m.id,
@@ -357,6 +357,7 @@ function presentMarket(
       label: r.label as 'yes' | 'no',
       sharesMicro: r.sharesMicro,
       price: m.status === 'resolved' ? (r.id === m.resolvedOutcomeId ? 1 : 0) : ps[i],
+      ...(marginal && { marginalPrice: marginal[i] }),
     })),
     volumeMicro: m.volumeMicro,
     orderCount: m.orderCount,

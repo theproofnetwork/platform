@@ -62,7 +62,7 @@ are locked before account rows, accounts in id order (`engine.ts`, `ledger.ts`).
 | Open a market     | `collateral`  | The funder pays the collateral `K` (stored on the market) into the new pool.                                                            |
 | Buy or sell       | `trade`       | The cost moves between trader and pool; a sell is a negative cost. No position goes below 0.                                            |
 | Its fee           | `fee`         | With the trade, when the fee is above 0: from the trader to the maker's account, into the market's fee pot.                             |
-| Close a pair      | `redeem`      | In the order that left a YES and a NO share together: the pool pays the account 1 for each pair, at no fee.                             |
+| Close a pair      | `redeem`      | For a maker that supports pair redemption, in the order that left a YES and a NO share together: the pool pays the account 1 for each pair, at no fee.                             |
 | Resolve YES or NO | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                                     |
 | Its fee pot       | `fee`         | At the same time: out of the pot to the funder (its loss repaid, its share) and to the treasury (the rest).                             |
 | Void (admin)      | `refund`      | Each account gets back its net cost and fees, less its redeems; one that gained pays back as far as it can; the treasury pays the rest. |
@@ -116,14 +116,14 @@ every order, and the pot is paid out with it.
    plus dust: from 0 to one micro-unit for each order and one more. It covers the larger outcome's shares, and each
    outcome's positions add up to its shares. The pot is the sum of the fees of the market's orders, and each order's fee
    is what its `fee` ledger rows took. This is the contract of every maker, not the LMSR's alone: it is also what lets a
-   YES and NO pair be closed for one unit from the pool whichever maker prices (`server/makers/types.ts`, checked on each
-   registered type by `tests/helpers/maker-conformance.ts`).
+   YES and NO pair be closed for one unit when the maker's pool value falls by exactly one unit per pair.
+   LS-LMSR holds both positions open because removing a pair changes its liquidity and pool value.
 5. An ended market's pool and fee pot are 0 and it has no position.
 6. Rounding never favours the trader: buying and selling back and forth never gains, one trade cut into many never
    gains, and a YES and a NO share together cost at least the 1 they pay. A creator who trades alone in their own
    market ends with exactly what they began with, at a fee of 0; with a fee, with less, never more.
 7. The same operations on a fresh database give the same balances.
-8. A redeem moves 1 micro-unit from the pool to the account for each micro-pair, and takes the pair out of both of the
+8. For makers that support pair redemption, a redeem moves 1 micro-unit from the pool to the account for each micro-pair, and takes the pair out of both of the
    account's positions and out of both of the market's share counts. Nothing is rounded, the price does not move, and
    the pool still holds `C(q)` plus the same dust (`C(q − (1, 1)) = C(q) − 1`). After an order no account holds a YES and
    a NO of one market together. Each order's `redeemed_micro` is what its `redeem` ledger rows paid.

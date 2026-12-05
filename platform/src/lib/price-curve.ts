@@ -32,6 +32,10 @@ export function clampPrice(q: number): number {
  * market's maker cannot say (a sale larger than the market can pay back, or a maker the page has no closed form for).
  */
 export interface PriceCurve {
+  /** A signed trade and the curve at its resulting inventory, for makers whose depth changes with inventory. */
+  tradeShares?(side: 'yes' | 'no', shares: number): { price: number; cost: number; curve: PriceCurve } | null;
+  /** A signed stake converted directly to whole shares, where a price alone cannot encode the trade. */
+  sharesForSpend?(side: 'yes' | 'no', amount: number): number | null;
   /** The bet that moves YES from `p` to `q`; `null` when they are the same price. */
   betToPrice(p: number, q: number): Bet | null;
   /**
