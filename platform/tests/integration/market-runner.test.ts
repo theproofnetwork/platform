@@ -138,11 +138,9 @@ describe('the settings of the isolated runner (issue #363)', () => {
     expect((await patch(root.token, { marketRunnerAutoOrdersPerMinute: 0 })).body.marketRunnerAutoOrdersPerMinute).toBe(
       0,
     );
-    // One row a key: the threshold and the overrides.
-    expect((await db.select().from(settings)).map((r) => r.key).sort()).toEqual([
-      'market_runner_auto_orders_per_minute',
-      'market_runner_overrides',
-    ]);
+    // One row a key: the threshold and the overrides (resetDatabase also pins the maker and the fee, #422).
+    const keys = (await db.select().from(settings)).map((r) => r.key).filter((k) => k.startsWith('market_runner_'));
+    expect(keys.sort()).toEqual(['market_runner_auto_orders_per_minute', 'market_runner_overrides']);
   });
 
   it('F-363-runner-settings-validation: whole numbers in range, market ids and the two words; a refusal changes nothing', async () => {
