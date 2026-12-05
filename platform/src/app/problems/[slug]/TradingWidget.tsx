@@ -138,8 +138,7 @@ export function TradingWidget({
     return listen(singleMarketId, (message) => {
       if (message.kind !== 'pick') return;
       setPanel('single');
-      // A price can come from the full book dialog, which closes before the ticket takes focus.
-      requestAnimationFrame(() => ticketTab.current?.focus());
+      ticketTab.current?.focus();
     });
   }, [singleMarketId]);
   // Read once: off the address again, so a reload or a shared link after betting doesn't stage it twice.

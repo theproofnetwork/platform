@@ -105,7 +105,6 @@ export function BookDepthView({
   /** A click on a row's price: the side of the order that meets it, and the level in the shown outcome's price. */
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
-  const [fullOpen, setFullOpen] = useState(false);
   const model = useMemo(() => {
     const all = view ? depthRows(outcome === 'yes' ? view.depth : mirrorDepth(view.depth)) : { asks: [], bids: [] };
     return { ...bookLines(all, NEAR), full: bookLines(all, Infinity), spread: spreadPct(all) };
@@ -119,8 +118,8 @@ export function BookDepthView({
       <div className={cn('flex items-center gap-3', inTab ? 'justify-end' : 'justify-between')}>
         {!inTab && <SectionHeading>Book</SectionHeading>}
         <div className="flex items-center gap-3">
-          {view && (
-            <Dialog open={fullOpen} onOpenChange={setFullOpen}>
+          {view && !inTab && (
+            <Dialog>
               <DialogTrigger className="cursor-pointer text-xs text-muted underline decoration-dotted underline-offset-2 hover:text-ink max-sm:flex max-sm:min-h-11 max-sm:items-center">
                 Full book
               </DialogTrigger>
@@ -129,19 +128,12 @@ export function BookDepthView({
                   <DialogTitle className="font-serif text-lg font-normal">Book</DialogTitle>
                   <OutcomeToggle outcome={outcome} onOutcome={onOutcome} />
                 </div>
-                <FullBookTable
+                <ScrollableBookTable
                   lines={model.full}
                   spread={spread}
                   last={last}
                   outcome={outcome}
-                  pickRow={inTab}
-                  onPick={
-                    onPick &&
-                    ((side, level) => {
-                      if (inTab) setFullOpen(false);
-                      onPick(side, level);
-                    })
-                  }
+                  onPick={onPick}
                   label={`${outcome === 'yes' ? 'Yes' : 'No'} book, every level`}
                 />
               </DialogContent>
@@ -153,18 +145,31 @@ export function BookDepthView({
       {view && <MakerState state={maker} className="mt-1" />}
       {failed && !view && <p className="mt-2 text-muted">The book could not be read. It tries again.</p>}
       {!view && !failed && <p className="mt-2 text-muted">Reading the book…</p>}
-      {view && (
-        <BookTable
-          asks={asks}
-          bids={bids}
-          spread={spread}
-          last={last}
-          outcome={outcome}
-          pickRow={inTab}
-          onPick={onPick}
-          label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
-        />
-      )}
+      {view &&
+        (inTab ? (
+          <ScrollableBookTable
+            lines={model.full}
+            spread={spread}
+            last={last}
+            outcome={outcome}
+            onPick={onPick}
+            pickRow
+            stickyHeader
+            label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+            className="max-h-[22rem] focus-visible:outline-1 focus-visible:outline-ink"
+            tabIndex={0}
+          />
+        ) : (
+          <BookTable
+            asks={asks}
+            bids={bids}
+            spread={spread}
+            last={last}
+            outcome={outcome}
+            onPick={onPick}
+            label={`${outcome === 'yes' ? 'Yes' : 'No'} book`}
+          />
+        ))}
       {view && [...asks, ...bids].some((l) => l.kind === 'row' && l.r.yoursMicro > 0n) && <Legend />}
     </section>
   );
@@ -211,19 +216,32 @@ function OutcomeToggle({ outcome, onOutcome }: { outcome: OutcomeLabel; onOutcom
   );
 }
 
-/** The whole book in a scrollable box, opened on the spread line. */
-function FullBookTable({
+/** The whole book in a scrollable box that starts at the spread. */
+function ScrollableBookTable({
   lines,
+  className,
+  tabIndex,
   ...rest
-}: Omit<Parameters<typeof BookTable>[0], 'asks' | 'bids'> & { lines: { asks: Line[]; bids: Line[] } }) {
+}: Omit<Parameters<typeof BookTable>[0], 'asks' | 'bids'> & {
+  lines: { asks: Line[]; bids: Line[] };
+  className?: string;
+  tabIndex?: number;
+}) {
   const box = useRef<HTMLDivElement | null>(null);
+  const { outcome } = rest;
   useEffect(() => {
     const el = box.current;
     const row = el?.querySelector<HTMLElement>('[aria-label="Spread and last price"]');
     if (el && row) el.scrollTop = row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2;
-  }, []);
+  }, [outcome]);
   return (
-    <div ref={box} className="relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]">
+    <div
+      ref={box}
+      className={cn('relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]', className)}
+      tabIndex={tabIndex}
+      role={tabIndex === undefined ? undefined : 'region'}
+      aria-label={tabIndex === undefined ? undefined : 'Order book levels'}
+    >
       <BookTable {...rest} asks={lines.asks} bids={lines.bids} />
     </div>
   );
@@ -237,6 +255,7 @@ function BookTable({
   outcome,
   onPick,
   pickRow,
+  stickyHeader,
   label,
 }: {
   asks: Line[];
@@ -246,6 +265,7 @@ function BookTable({
   outcome: OutcomeLabel;
   onPick?: (side: 'buy' | 'sell', level: number) => void;
   pickRow?: boolean;
+  stickyHeader?: boolean;
   label: string;
 }) {
   // Each level's bar against the largest single level shown.
@@ -262,7 +282,13 @@ function BookTable({
     );
   return (
     <div className="mt-2 text-xs tabular-nums" role="table" aria-label={label}>
-      <div role="row" className="grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase">
+      <div
+        role="row"
+        className={cn(
+          'grid grid-cols-3 px-2 py-1 text-[11px] text-muted uppercase',
+          stickyHeader && 'sticky top-0 z-20 border-b border-rule bg-bg',
+        )}
+      >
         <span role="columnheader">Price</span>
         <span role="columnheader" className="text-right">
           Shares
