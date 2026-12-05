@@ -2,8 +2,6 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { events, markets, settings } from '@/db/schema';
 import { CREATOR_FEE_SHARE_BPS, TRADE_FEE_BPS } from '@/lib/fee';
-import { registerMaker, unregisterMaker } from '@/server/makers';
-import { lmsr } from '@/server/makers/lmsr';
 import {
   CREATOR_FEE_SHARE_BPS_KEY,
   DEFAULT_MARKET_MAKER_KEY,
@@ -35,7 +33,7 @@ const DEFAULTS = {
   tradeFeeBps: 0,
   creatorFeeShareBps: 0,
   allowed: {
-    defaultMarketMaker: ['lmsr'],
+    defaultMarketMaker: ['lmsr', 'ls-lmsr'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
   },
@@ -192,27 +190,25 @@ describe('admin settings (issue #408)', () => {
     expect(await getTradeFeeBps()).toBe(250);
   });
 
-  it('F-408-settings-types: the allowed makers are the registered ones, and a registered type can be the default', async () => {
+  it('opens LS-LMSR markets when selected and keeps their maker when the default changes', async () => {
     const root = await admin();
-    registerMaker({ ...lmsr, type: 'second' });
-    try {
-      expect((await api('GET', '/admin/settings', { token: root.token })).body.allowed.defaultMarketMaker).toEqual([
-        'lmsr',
-        'second',
-      ]);
-      expect((await patch(root.token, { defaultMarketMaker: 'second' })).body.defaultMarketMaker).toBe('second');
-      // A market opened now gets it, and keeps it when the default changes (issue #408).
-      const creator = await makeTrader('creator');
-      const first = await makeMarket(creator.id, 'second-type');
-      const [row] = await db.select().from(markets).where(eq(markets.id, first.marketId));
-      expect(row.maker).toBe('second');
-      await patch(root.token, { defaultMarketMaker: 'lmsr' });
-      const later = await makeMarket(creator.id, 'back-to-lmsr');
-      const rows = await db.select().from(markets);
-      expect(rows.find((m) => m.id === first.marketId)?.maker).toBe('second');
-      expect(rows.find((m) => m.id === later.marketId)?.maker).toBe('lmsr');
-    } finally {
-      unregisterMaker('second');
+    const creator = await makeTrader('creator');
+    const before = await makeMarket(creator.id, 'before-switch');
+    expect((await patch(root.token, { defaultMarketMaker: 'ls-lmsr' })).body.defaultMarketMaker).toBe('ls-lmsr');
+    const first = await makeMarket(creator.id, 'sensitive');
+    await patch(root.token, { defaultMarketMaker: 'lmsr' });
+    const later = await makeMarket(creator.id, 'back-to-lmsr');
+    const rows = await db.select().from(markets);
+    expect(rows.find((m) => m.id === before.marketId)?.maker).toBe('lmsr');
+    expect(rows.find((m) => m.id === first.marketId)?.maker).toBe('ls-lmsr');
+    expect(rows.find((m) => m.id === later.marketId)?.maker).toBe('lmsr');
+
+    const res = await api('GET', `/markets/${first.marketId}`);
+    expect(res.status).toBe(200);
+    expect(res.body.outcomes).toHaveLength(2);
+    for (const outcome of res.body.outcomes) {
+      expect(outcome.price).toBe(0.5);
+      expect(outcome.marginalPrice).toBeCloseTo(0.534657, 6);
     }
   });
 

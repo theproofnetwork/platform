@@ -15,7 +15,7 @@ import type { MakerUi } from '@/lib/maker-ui';
  *   reserve back would have to release it to the pool first.
  *
  * What it is not: the share counts (`outcomes.shares_micro`), positions, the ledger, the fee and the redeem of a YES
- * and NO pair. Those are the same for every maker, in `engine.ts`; a maker's cost never includes a fee, and the fee
+ * and NO pair. The engine handles those. A maker's cost never includes a fee, and the fee
  * never moves its state or its price.
  *
  * What the rest of the platform relies on, which a maker must keep (the engine and `money-check.ts` do not ask the
@@ -25,9 +25,9 @@ import type { MakerUi } from '@/lib/maker-ui';
  *    (a sell's proceeds down), so the cost of a path does not depend on the path, and an open market's pool is
  *    `valueMicro(state)` plus at most one micro-unit for each order and one for the collateral
  *    (`checkMoney`'s tolerance), never less.
- * 2. **A pair is worth one unit.** Closing a YES and NO pair takes a unit of each from the share counts and one unit
- *    from the pool (the engine's redeem, for every maker): `valueMicro(q − (u, u)) = valueMicro(q) − u`, to float
- *    error. A maker whose value does not move like that cannot sit behind the engine's redeem.
+ * 2. **Pair redemption.** Closing a YES and NO pair removes one unit from each share count and from the pool,
+ *    so `valueMicro(q − (u, u)) = valueMicro(q) − u`, to float error. Makers without this identity set
+ *    `redeemsPairs: false` and leave both positions outstanding.
  * 3. **The pool covers the claim.** `poolMicro(state)` is at least the larger outcome's shares, so the winners can
  *    always be paid, and the creator loses at most its collateral.
  * 4. **Opening.** `open(K)` gives a size for which the opening pool and `maxLossMicro` are within `K`: the creator
@@ -58,6 +58,8 @@ export interface MakerQuote {
 export interface MarketMaker {
   /** The value of `markets.maker`. */
   readonly type: string;
+  /** Opt out when removing a pair changes the pool value by more than its face value. */
+  readonly redeemsPairs?: false;
   /** What the pages show for it: the same descriptor `lib/maker-ui.ts` holds for the browser. */
   readonly ui: MakerUi;
 
@@ -71,6 +73,8 @@ export interface MarketMaker {
 
   /** Each outcome's price, a probability, in `ordinal` order. */
   prices(state: MakerState): number[];
+  /** The marginal execution prices when they differ from the displayed probability marks. */
+  marginalPrices?(state: MakerState): readonly number[];
   /** The YES price (outcome 0): what lists sort by and a card shows. */
   yesPrice(state: MakerState): number;
   /** What `sharesMicro` more shares (negative: fewer) of outcome `index` cost, and the prices around it. */

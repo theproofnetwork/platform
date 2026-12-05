@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import fc from 'fast-check';
 import { expect } from 'vitest';
+import { LS_LMSR_TYPE } from '@/lib/ls-lmsr';
 import { accounts, ledgerEntries, markets, orders, outcomes, positions, settings, type Account } from '@/db/schema';
 import { banAccount, liftBan } from '@/server/bans';
 import { marketCollateralMicro, quote, resolve, trade, treasuryAccount } from '@/server/engine';
@@ -335,8 +336,8 @@ export class Sim {
       expect(row.maker, 'a market keeps the maker it opened with').toBe(this.config.maker ?? 'lmsr');
       expect(row.creatorFeeShareBps, 'a market keeps the share it opened with').toBe(this.config.shareBps);
     }
-    // Nobody holds a YES and a NO of one market together (#218): the pair was redeemed by the order that made it.
-    for (const m of this.markets) {
+    // Makers that redeem pairs leave each trader holding at most one side.
+    for (const m of this.config.maker === LS_LMSR_TYPE ? [] : this.markets) {
       for (let i = 0; i < this.traders.length; i += 1) {
         const yes = snap.values.get(`pos:t${i}:${m.name}.yes`) ?? 0n;
         const no = snap.values.get(`pos:t${i}:${m.name}.no`) ?? 0n;
@@ -451,7 +452,7 @@ export class Sim {
           : max1(before.values.get(pickedKey!) ?? 0n, op.percent);
     // The model of a redeem (issue #218), written here and not read from the engine: after the order the account's
     // pairs, at 1 each, if it can be filled at all.
-    const pairs = held + shares < 0n ? 0n : minOf(held + shares, heldOther);
+    const pairs = this.config.maker === LS_LMSR_TYPE || held + shares < 0n ? 0n : minOf(held + shares, heldOther);
     const result = await this.attempt(() =>
       trade(trader.id, m.id, side === 'yes' ? m.yes : m.no, shares, MAX, null, db),
     );

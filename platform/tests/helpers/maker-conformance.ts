@@ -72,7 +72,7 @@ export function checkMakerContract(impl: MarketMaker): void {
       expect(Number(impl.poolMicro(state)) - impl.valueMicro(state), where).toBeLessThanOrEqual(1 + 1e-3);
 
       // A YES and NO pair is worth one unit: what a redeem takes out of the pool (the engine's, for every maker).
-      if (shares[0] >= UNIT && shares[1] >= UNIT) {
+      if (impl.redeemsPairs !== false && shares[0] >= UNIT && shares[1] >= UNIT) {
         const less = impl.stateOf(b, [shares[0] - UNIT, shares[1] - UNIT]);
         near(
           impl.valueMicro(less),
@@ -129,7 +129,6 @@ export function checkMakerContract(impl: MarketMaker): void {
 export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): void {
   expect(impl.ui, `${impl.type}: the maker carries the descriptor the pages read`).toBe(ui);
   const { b } = impl.open(100n * UNIT);
-  const curve = ui.curve(b);
 
   // The trade box's extra lines are a label, an amount and one line of hover each; a maker with none shows none. The
   // "?" next to the fee is one line, or absent.
@@ -141,11 +140,14 @@ export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): voi
   if (ui.feeTip !== null) expect(ui.feeTip, `${impl.type}: the fee tip is one line`).toMatch(/^[^\n]+$/);
   for (const shares of states().filter((s) => s[0] > 0n || s[1] > 0n)) {
     const state = impl.stateOf(b, shares);
+    const board = shares.map((s) => ({ sharesMicro: s.toString() }));
+    const curve = ui.curve(b, board);
     const p = impl.yesPrice(state);
     const where = `${impl.type}, shares ${shares}`;
 
     // The price after some shares is what the server's state after them says.
     for (const yes of [3_000_000, -2_000_000, 40_000_000]) {
+      if (curve.tradeShares && shares[0] + BigInt(yes) < 0n) continue;
       const mine = curve.priceAfterShares(p, yes);
       const theirs = impl.yesPrice(impl.apply(state, 0, BigInt(yes)));
       expect(mine, `${where}: price after ${yes} YES`).not.toBeNull();
@@ -171,16 +173,19 @@ export function checkDescriptorMatchesMaker(impl: MarketMaker, ui: MakerUi): voi
     // Spending an amount buys the shares the curve says: the price it leaves is the server's after that many.
     for (const spend of [1_000_000, 25_000_000, 300_000_000, -2_000_000, -20_000_000]) {
       const q = curve.priceAfterSpend(p, 'yes', spend);
+      if (curve.sharesForSpend && spend < 0 && spend < Number(impl.quote(state, 0, -shares[0]).costMicro)) {
+        expect(q, where).toBeNull();
+        continue;
+      }
       expect(q, `${where}: spending ${spend}`).not.toBeNull();
-      const shares = curve.sharesBetween(p, q!, 'yes')!;
-      const whole = BigInt(Math.floor(shares));
+      const sized = curve.sharesForSpend?.('yes', spend) ?? curve.sharesBetween(p, q!, 'yes')!;
+      const whole = BigInt(Math.floor(sized));
       const quote = impl.quote(state, 0, whole);
       near(Number(quote.costMicro), spend, 3, `${where}: ${whole} shares cost the spend`);
       near(impl.yesPrice(impl.apply(state, 0, whole)), q!, 1e-6, `${where}: the price after spending ${spend}`);
     }
 
     // The trade box's estimate of the shares a stake buys is never more than what the stake pays for at the server.
-    const board = shares.map((s) => ({ sharesMicro: s.toString() }));
     for (const stake of [1_000_000n, 10n * UNIT]) {
       const n = ui.sharesForStake(board, 0, stake, b);
       expect(n > 0n, `${where}: a stake of ${stake} buys something`).toBe(true);

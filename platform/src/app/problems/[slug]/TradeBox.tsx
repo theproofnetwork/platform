@@ -196,7 +196,10 @@ export function TradeBox({
   const fee = quote ? BigInt(quote.feeMicro ?? '0') : 0n;
   const ui = makerUi(market.maker);
   // The pairs this order closes, said before it (#218): the engine's rule on what the page shows the account holds.
-  const redeemPairs = quote && order !== null && signedIn ? redeemedBy(heldIn(positions, market.id), side, order) : 0n;
+  const redeemPairs =
+    quote && order !== null && signedIn && ui.redeemsPairs !== false
+      ? redeemedBy(heldIn(positions, market.id), side, order)
+      : 0n;
 
   function add(units: number) {
     const now = value !== null && value > 0n ? value : 0n;

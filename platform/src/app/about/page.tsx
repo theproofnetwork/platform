@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 /** Robin Hanson on markets for scientific claims (#235). */
 const HANSON_GAMBLING_SCIENCE = 'https://mason.gmu.edu/~rhanson/gamble.html';
-/** Robin Hanson's paper introducing the LMSR, the market maker every market uses (#235). */
+/** Robin Hanson's paper introducing the LMSR, the original market maker (#235). */
 const HANSON_LMSR = 'https://mason.gmu.edu/~rhanson/mktscore.pdf';
 
 /** The note on "any verifiable task", shown on hover or focus over its mark. */
@@ -76,12 +76,16 @@ export default function AboutPage() {
           <ProseLink href="#ref-2" aria-label="reference 2">
             [2]
           </ProseLink>
-          . It always quotes a price, so you can buy or sell YES and NO shares at any time, even in a market that no one
-          else has traded yet. Trading uses play money ({CURRENCY}). Every trader gets one free market creation, funded
-          by the platform. For paid markets, the creator posts the collateral, which is the most the market maker can
-          lose. A larger collateral makes a deeper market, where the odds move less per trade. Whoever funded the market
-          gets back whatever the market maker has left once the winning shares are paid. Once there are enough traders,
-          we may replace the LMSR system with an order book system.
+          . Some markets use liquidity-sensitive LMSR{' '}
+          <ProseLink href="#ref-3" aria-label="reference 3">
+            [3]
+          </ProseLink>
+          , which uses outstanding shares to set the market’s depth. The market maker always quotes a price while
+          trading is open, including before the first trade. Trading uses play money ({CURRENCY}). Every trader gets one
+          free market creation, funded by the platform. For paid markets, the creator posts the collateral, which is the
+          most the market maker can lose. A larger collateral makes a deeper market, where the odds move less per trade.
+          Whoever funded the market gets back whatever the market maker has left once the winning shares are paid. Once
+          there are enough traders, we may replace the LMSR system with an order book system.
         </p>
         <p>
           Every reward comes from trading. A YES share pays {money(1_000_000n)} if the market settles YES and nothing if
@@ -122,6 +126,13 @@ export default function AboutPage() {
             Logarithmic Market Scoring Rules for Modular Combinatorial Information Aggregation
           </ProseLink>
           , 2002.
+        </p>
+        <p id="ref-3">
+          [3] Abraham Othman, Tuomas Sandholm, David M. Pennock and Daniel M. Reeves,{' '}
+          <ProseLink href="https://doi.org/10.1145/1807342.1807402">
+            A Practical Liquidity-Sensitive Automated Market Maker
+          </ProseLink>
+          , 2010.
         </p>
       </ProseSection>
     </ProsePage>

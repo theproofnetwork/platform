@@ -1,4 +1,6 @@
 import { LMSR_UI } from '@/lib/lmsr-ui';
+import { LS_LMSR_TYPE } from '@/lib/ls-lmsr';
+import { LS_LMSR_UI } from '@/lib/ls-lmsr-ui';
 import { NO_DEPTH, UNPRICED, type DepthModel, type PriceCurve } from '@/lib/price-curve';
 
 /**
@@ -22,7 +24,11 @@ export interface TradeLine {
   tip: string;
 }
 
+type Board = readonly { sharesMicro: string | bigint }[];
+
 export interface MakerUi {
+  /** Whether buying the opposite side automatically redeems paired shares. */
+  redeemsPairs?: false;
   /** The type's name, for a person. */
   label: string;
   /** One line on how this maker prices, for the market's details. */
@@ -56,7 +62,7 @@ export interface MakerUi {
    * How the YES price of a market of this type with size `b` (`markets.b`) moves with trades, in closed form: what the
    * trading widget stages with (`lib/staging.ts`). `UNPRICED` when the page has none: nothing can be staged.
    */
-  curve(b: number): PriceCurve;
+  curve(b: number, board?: Board): PriceCurve;
   /**
    * How much a price in a market of size `b` counts when a problem's markets are fitted together (`lib/forecast.ts`):
    * deeper, heavier. Only the ratios between one problem's markets count, so any unit will do; `1` for all is "equal".
@@ -83,7 +89,10 @@ const UNKNOWN_UI: MakerUi = {
   depthModel: NO_DEPTH,
 };
 
-const TYPES = new Map<string, MakerUi>([['lmsr', LMSR_UI]]);
+const TYPES = new Map<string, MakerUi>([
+  ['lmsr', LMSR_UI],
+  [LS_LMSR_TYPE, LS_LMSR_UI],
+]);
 
 /** The descriptor of a maker type. A type nobody described shows no block of its own. */
 export function makerUi(type: string): MakerUi {
@@ -91,8 +100,8 @@ export function makerUi(type: string): MakerUi {
 }
 
 /** The price curve of a market, by its maker type and size: what its trades are staged with. */
-export function curveOf(market: { maker: string; b: number }): PriceCurve {
-  return makerUi(market.maker).curve(market.b);
+export function curveOf(market: { maker: string; b: number; outcomes?: Board }): PriceCurve {
+  return makerUi(market.maker).curve(market.b, market.outcomes);
 }
 
 /** What a market's price counts for in its problem's forecast, by its maker type and size. */
