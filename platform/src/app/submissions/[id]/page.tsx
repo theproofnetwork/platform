@@ -237,7 +237,7 @@ export default async function SubmissionPage({ params, searchParams }: Props) {
           />
         )}
       </Panel>
-      {s.progress && <RunSteps progress={s.progress} />}
+      {s.progress && <RunSteps progress={s.progress} now={new Date().getTime()} />}
       {operator && <OperatorActions id={s.id} />}
 
       <div className="mt-6 font-sans text-sm">

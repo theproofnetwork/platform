@@ -5,11 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useState, useSyncExternalStore } from 'react';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { SignInLink } from '@/components/SignInLink';
-import { VerifierCardBody } from '@/components/cards/VerifierMark';
 import { VerifierInput } from '@/components/VerifierInput';
 import {
   Button,
-  ChoiceCards,
   Field,
   Fine,
   Input,
@@ -18,6 +16,7 @@ import {
   Note,
   Panel,
   SectionHeading,
+  Select,
   Table,
   TableBody,
   Td,
@@ -525,10 +524,6 @@ export function NewForm({
   );
 }
 
-/**
- * The verifier, picked from cards (#78: "Select verifier: use verifier cards"): each says what the verifier checks
- * with, whether it is official, and the start of its description, with a link to its page.
- */
 export function VerifierChoice({
   verifiers,
   index,
@@ -540,10 +535,23 @@ export function VerifierChoice({
   onChange: (index: number) => void;
   disabled: boolean;
 }) {
+  const selected = verifiers[index];
   return (
     <div className="mt-2.5">
-      <span className="block font-sans text-[13px] text-muted">Verifier</span>
-      <ChoiceCards
+      <div className="flex items-center justify-between gap-2 font-sans text-[13px] text-muted">
+        <span>Verifier</span>
+        {selected && (
+          <Link
+            href={verifierPath(selected.slug)}
+            target="_blank"
+            className="shrink-0 text-xs text-accent hover:underline"
+            aria-label={`${selected.name}: details (opens in a new tab)`}
+          >
+            details ›
+          </Link>
+        )}
+      </div>
+      <Select
         aria-label="Verifier"
         className="mt-1"
         value={String(index)}
@@ -553,26 +561,19 @@ export function VerifierChoice({
           value: String(i),
           label: (
             <>
-              <VerifierCardBody verifier={v.card} />
+              <span className="flex items-baseline gap-2">
+                <span className="min-w-0 truncate">{v.name}</span>
+                <span className="shrink-0 text-xs font-normal text-muted">
+                  {v.card.official ? 'Official' : 'Third-party'}
+                </span>
+                {v.state === 'preparing' && <span className="shrink-0 text-xs font-normal text-muted">Preparing</span>}
+              </span>
               {v.description && (
-                <span className="mt-1.5 line-clamp-3 block font-sans text-xs leading-snug text-subtle">
+                <span className="mt-0.5 block truncate text-xs leading-snug font-normal text-subtle">
                   {v.description}
                 </span>
               )}
-              {v.state === 'preparing' && (
-                <span className="mt-1.5 block font-sans text-xs text-muted">Being prepared: takes markets soon.</span>
-              )}
             </>
-          ),
-          aside: (
-            <Link
-              href={verifierPath(v.slug)}
-              target="_blank"
-              className="font-sans text-xs text-accent hover:underline"
-              aria-label={`${v.name}: details (opens in a new tab)`}
-            >
-              details ›
-            </Link>
           ),
         }))}
       />

@@ -1,6 +1,8 @@
 'use client';
 
+import { ChevronDown } from 'lucide-react';
 import { Select as S } from 'radix-ui';
+import { useId } from 'react';
 import { cn } from './cn';
 
 export interface SelectOption<T extends string> {
@@ -22,6 +24,7 @@ export function Select<T extends string>({
   onValueChange,
   options,
   placeholder,
+  disabled = false,
   className,
   'aria-label': ariaLabel,
 }: {
@@ -30,26 +33,29 @@ export function Select<T extends string>({
   onValueChange: (value: T) => void;
   options: SelectOption<T>[];
   placeholder?: React.ReactNode;
+  disabled?: boolean;
   className?: string;
   'aria-label': string;
 }) {
   const chosen = options.find((o) => o.value === value);
+  const valueId = useId();
   return (
     // Radix takes '' as no choice.
-    <S.Root value={value ?? ''} onValueChange={(v) => onValueChange(v as T)}>
+    <S.Root value={value ?? ''} onValueChange={(v) => onValueChange(v as T)} disabled={disabled}>
       <S.Trigger
         aria-label={ariaLabel}
+        aria-describedby={chosen ? valueId : undefined}
         className={cn(
           'flex w-full cursor-pointer items-center justify-between gap-2 border border-rule-strong bg-white px-2 py-[7px] text-left font-sans text-[15px] leading-[normal] text-ink',
-          'focus:border-ink focus:outline-none data-[state=open]:border-ink',
+          'focus:border-ink focus:outline-none data-[state=open]:border-ink disabled:cursor-default disabled:opacity-50',
           className,
         )}
       >
-        <span className={cn('min-w-0 flex-1', !chosen && 'text-faint')}>
+        <span id={valueId} className={cn('min-w-0 flex-1', !chosen && 'text-faint')}>
           {chosen ? (chosen.selectedLabel ?? chosen.label) : placeholder}
         </span>
-        <S.Icon aria-hidden className="text-muted">
-          ▾
+        <S.Icon asChild>
+          <ChevronDown className="size-3 shrink-0 text-muted" />
         </S.Icon>
       </S.Trigger>
       <S.Portal>

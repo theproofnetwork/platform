@@ -1178,6 +1178,20 @@ const StepProgress = z
     total: z.number().int().nullable().meta({
       description: 'How many items it has: 1, or the length of a fan-out’s list; null while that list isn’t made yet.',
     }),
+    dependsOn: z
+      .array(z.string())
+      .optional()
+      .meta({ description: 'Steps that precede this one in the execution graph.' }),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .meta({ description: 'Total execution time reported by this step’s items, in milliseconds.' }),
+    runningSince: z.iso
+      .datetime()
+      .optional()
+      .meta({ description: 'Start time of the oldest active lease for this step’s group or items.' }),
   })
   .meta({ id: 'StepProgress' });
 
