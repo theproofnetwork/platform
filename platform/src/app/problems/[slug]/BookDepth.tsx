@@ -206,7 +206,7 @@ function FullBookTable({
     if (el && row) el.scrollTop = row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2;
   }, []);
   return (
-    <div ref={box} className="relative max-h-[60dvh] overflow-y-auto">
+    <div ref={box} className="relative max-h-[60dvh] overflow-y-auto [scrollbar-gutter:stable]">
       <BookTable {...rest} asks={lines.asks} bids={lines.bids} />
     </div>
   );
