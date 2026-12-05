@@ -241,7 +241,8 @@ export class Sim {
         { key: TRADE_FEE_BPS_KEY, value: config.feeBps },
         { key: CREATOR_FEE_SHARE_BPS_KEY, value: config.shareBps },
         ...(config.maker ? [{ key: DEFAULT_MARKET_MAKER_KEY, value: config.maker }] : []),
-      ]);
+      ])
+      .onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
     for (const [i, units] of GRANT_UNITS.entries()) {
       const grant = unitsToMicro(units);
       const trader = await makeTrader(`t${i}`, grant);

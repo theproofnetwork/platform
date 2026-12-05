@@ -37,6 +37,7 @@ import {
   problemParticipants,
   problems,
   outcomes,
+  settings as settingRows,
   submissions,
   transfers,
   type Account,
@@ -76,7 +77,7 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { updateSettings } from '@/server/settings';
+import { DEFAULT_MARKET_MAKER_KEY, updateSettings } from '@/server/settings';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -434,9 +435,30 @@ async function seedVerifier(admin: Account): Promise<Verifier> {
     .update(verifiers)
     .set({ createdAt: new Date(Date.now() - 120 * DAY) })
     .where(eq(verifiers.id, earlier.id));
+  // The Git entry point has dependent steps so a queued submission shows the graph (#380).
+  const verify = standInWithExports.entrypoints.verify;
+  const [judge] = verify.steps;
+  const manifest = {
+    ...standInWithExports,
+    entrypoints: {
+      ...standInWithExports.entrypoints,
+      verify: {
+        ...verify,
+        steps: [
+          {
+            ...judge,
+            name: 'prepare',
+            check: false,
+            outputs: [{ name: 'source', maxBytes: 1000, grows: false, json: false, tree: false }],
+          },
+          { ...judge, inputs: ['job.challenge', 'prepare.source'] },
+        ],
+      },
+    },
+  };
   // The current one also takes uploaded exports (issue #33), as the Lean verifier does.
   const current = await createVerifier(
-    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest: standInWithExports, slug: 'lean' },
+    { ...lean('verifier:lean', { lean: 'v4.34.0-rc2' }), manifest, slug: 'lean' },
     db,
   );
   // The earlier one is deprecated for it (issue #154): no new challenges or markets on it.
@@ -1939,6 +1961,9 @@ async function main() {
     fakeSnapshotter(repoFiles, { [CHALLENGE_REPO.repoUrl]: repoLines }, copies ? storeFromSpec(spec) : undefined),
   );
   const dev = await seedDevAccounts();
+  // The sample markets are LMSR markets with no fee, as they were written; the book markets and the fee come last
+  // (`seedFees`, `seedBook`). The setting of the market maker is taken out again at the end: new markets get the book.
+  await updateSettings({ defaultMarketMaker: 'lmsr', tradeFeeBps: 0 }, dev.admin, db);
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
   const challenges = await seedChallenges([...people, dev.admin], verifier.id);
@@ -1976,6 +2001,7 @@ async function main() {
   const recent = await seedTrending(traders);
   const feeTrades = await seedFees(challenges, verifier, dev.admin, traders);
   const bookOrders = await seedBook(challenges, verifier, dev.admin, traders, dev.dev);
+  await db.delete(settingRows).where(eq(settingRows.key, DEFAULT_MARKET_MAKER_KEY));
   // Fund the gift pool after the sample markets, and leave the dev login a gift to try on /create.
   const [giftFunder] = await db.select().from(accounts).where(eq(accounts.id, dev.admin.id));
   const giftCollateral = marketCollateralMicro();

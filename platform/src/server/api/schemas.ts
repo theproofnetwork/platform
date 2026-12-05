@@ -531,6 +531,10 @@ export const Market = z
       description:
         'Added 2026-12-04 (issue #408). The share of the trade fees left after the creator’s loss is repaid that the creator gets when the market resolves, in basis points (100 = 1%): the `creator_fee_share_bps` setting as it was when the market opened. 0 for all markets opened before fees.',
     }),
+    makerParams: z.string().optional().meta({
+      description:
+        'Added 2026-12-05 (issue #219). Only on a market with a book, when its stored levels are short: the recipe the book is built from (a JSON text), or the levels of a book that faded. A client builds the same book from it to size an order. Treat the text as opaque; absent when the levels are stored in full.',
+    }),
     makerState: z
       .lazy(() => MakerState)
       .optional()
@@ -1143,7 +1147,7 @@ export const LimitOrder = z
     status: z.enum(['open', 'filled', 'cancelled']),
     closedFor: z.enum(['user', 'resolved', 'voided']).nullable().meta({
       description:
-        'Once `cancelled`: `user` (you cancelled it, or it was `IOC` and what did not cross was cancelled), `resolved` or `voided` (the market ended; the escrow came back). `null` otherwise.',
+        'Once `cancelled`: `user` (you cancelled it, or it was `IOC` and what did not cross was cancelled), `resolved` or `voided` (the market ended; the funds on hold came back). `null` otherwise.',
     }),
     createdAt: Timestamp,
     closedAt: TimestampOrNull,
@@ -1389,6 +1393,20 @@ const StepProgress = z
     total: z.number().int().nullable().meta({
       description: 'How many items it has: 1, or the length of a fan-out’s list; null while that list isn’t made yet.',
     }),
+    dependsOn: z
+      .array(z.string())
+      .optional()
+      .meta({ description: 'Steps that precede this one in the execution graph.' }),
+    durationMs: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .meta({ description: 'Total execution time reported by this step’s items, in milliseconds.' }),
+    runningSince: z.iso
+      .datetime()
+      .optional()
+      .meta({ description: 'Start time of the oldest active lease for this step’s group or items.' }),
   })
   .meta({ id: 'StepProgress' });
 
@@ -1888,7 +1906,7 @@ export const Me = z
     }),
     heldMicro: Micro.meta({
       description:
-        'Added 2026-12-05 (issue #219). The cash held for your open limit buys (the sum of their `escrowMicro`): it comes back when they fill at a better price, are cancelled, or the market ends. `availableMicro + heldMicro` is what you have, resting orders included.',
+        'Added 2026-12-05 (issue #219). The cash held for your open limit buys (the sum of their `escrowMicro`): a buy that rests fills at its own limit price and spends it; what is not filled comes back when the order is cancelled or the market ends. `availableMicro + heldMicro` is what you have, resting orders included.',
     }),
     freeMarketCreations: z.number().int().nonnegative().meta({ description: 'Unused free market creations.' }),
     marketGiftAvailable: z
@@ -2471,8 +2489,8 @@ export const AdminSettingsRequest = z
   .object({
     defaultMarketMaker: z.string().min(1).max(64).optional().meta({
       description:
-        'The market maker a market opened from now on gets: one of `allowed.defaultMarketMaker`. Markets already open keep theirs.',
-      example: 'lmsr',
+        'The market maker a market opened from now on gets: one of `allowed.defaultMarketMaker`. Markets already open keep theirs. `book` until it is set.',
+      example: 'book',
     }),
     tradeFeeBps: z
       .number()
@@ -2481,8 +2499,8 @@ export const AdminSettingsRequest = z
       .max(TRADE_FEE_BPS.max)
       .optional()
       .meta({
-        description: `The fee on the cash of every trade, in basis points: 100 = 1%. A whole number from ${TRADE_FEE_BPS.min} to ${TRADE_FEE_BPS.max}; 0 is no fee. Applies to the next order.`,
-        example: 100,
+        description: `The fee on the cash of every trade, in basis points: 100 = 1%. A whole number from ${TRADE_FEE_BPS.min} to ${TRADE_FEE_BPS.max}; 0 is no fee, ${TRADE_FEE_BPS.default} until it is set. Applies to the next order.`,
+        example: 50,
       }),
     creatorFeeShareBps: z
       .number()
@@ -2529,19 +2547,19 @@ export const BookFadeRule = z
       .number()
       .int()
       .meta({
-        description: `How far from the reference price a level's neighbourhood reaches, in whole percent. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 10 by default.`,
+        description: `Which levels the maker may pull: those within this many whole percent of the reference price. ${FADE_RULE_LIMITS.bandTicks.min} to ${FADE_RULE_LIMITS.bandTicks.max}; 99, the whole side, by default. Less keeps the tails quoted.`,
       }),
     outPct: z
       .number()
       .int()
       .meta({
-        description: `A level fades out when the real depth next to it is at least this percent of its size. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
+        description: `The real depth of a side, within 10 percent of the price, in percent of \`b*\` at which the maker pulls all of that side's quotes; it pulls a quarter more at each quarter of it. ${FADE_RULE_LIMITS.outPct.min} to ${FADE_RULE_LIMITS.outPct.max}; 125 by default.`,
       }),
     inPct: z
       .number()
       .int()
       .meta({
-        description: `A faded level comes back when the real depth next to it is below this percent of its size: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
+        description: `A side re-quotes a quarter each time its real depth falls below the matching quarter of this percent of \`b*\`: always below \`outPct\`, which is the hysteresis. ${FADE_RULE_LIMITS.inPct.min} to ${FADE_RULE_LIMITS.inPct.max}; 75 by default.`,
       }),
     holdSeconds: z
       .number()
@@ -2623,8 +2641,13 @@ export const BookFadePending = z
     sizeMicro: Micro,
     since: z
       .number()
-      .meta({ description: 'When real depth was first seen next to the level, in milliseconds since the epoch.' }),
-    dueAt: z.number().meta({ description: 'When the level fades if the depth is still there: `since` plus the hold.' }),
+      .meta({
+        description:
+          'When the depth for the step that pulls this level was first seen, in milliseconds since the epoch.',
+      }),
+    dueAt: z
+      .number()
+      .meta({ description: 'When the level is pulled if the depth is still there: `since` plus the hold.' }),
   })
   .meta({ id: 'BookFadePending', description: 'A level whose fade is waiting out the hold.' });
 

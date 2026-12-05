@@ -266,7 +266,7 @@ function BookTable({
       </div>
       {bids.map((l) => line(l, 'bid'))}
       {asks.length === 0 && bids.length === 0 && (
-        <p className="px-2 py-2 text-muted italic">Nothing is offered right now.</p>
+        <p className="px-2 py-2 text-muted italic">No bids or asks.</p>
       )}
     </div>
   );

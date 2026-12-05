@@ -138,3 +138,22 @@ export function planOrders(
   }
   return { rows, left, totalHoldMicro };
 }
+
+/** A belief on one market from the Limit tab: the YES limit price (on the tick) and the amount to spend on it. */
+export interface LimitBeliefState {
+  q: number;
+  amountMicro: number;
+}
+
+/**
+ * A drag on the Limit tab's plot (#219's sign-off): it sets the limit price, on the book's tick, and nothing else. The
+ * size is the market's own if it has one, else `defaultAmountMicro` (the last one typed): never from the drag.
+ */
+export function dragTo(prev: LimitBeliefState | undefined, q: number, defaultAmountMicro: number): LimitBeliefState {
+  return { q: startLevel(q) / LEVELS.perCredit, amountMicro: prev?.amountMicro ?? defaultAmountMicro };
+}
+
+/** A size typed on the Limit tab: it changes the order's shares and hold, never its price. */
+export function sizeTo(prev: LimitBeliefState, amountMicro: number): LimitBeliefState {
+  return { q: prev.q, amountMicro };
+}

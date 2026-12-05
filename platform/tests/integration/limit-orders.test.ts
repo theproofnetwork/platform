@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, markets, orders, outcomes, positions, restingOrders, settings } from '@/db/schema';
 import { pauseMarket, resolve, trade, voidMarket } from '@/server/engine';
-import { cancelLimitOrder, depthByLevel, placeLimitOrder } from '@/server/limit-orders';
+import { cancelLimitOrder, depthByLevel, MIN_REST_MICRO, placeLimitOrder } from '@/server/limit-orders';
 import { checkMoney } from '@/server/money-check';
 import { CREATOR_FEE_SHARE_BPS_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { balanceOf, closePool, db, makeMarket, makeTrader, resetDatabase, totalBalance } from './helpers';
@@ -305,13 +305,17 @@ describe('limit orders on a market with a book (issue #219)', () => {
     expect(tape.items.length).toBe(rows.filter((o) => o.restingOrderId === null).length);
   });
 
-  it('F-219-limit-no-caps: any number of open orders, any positive size, and only a size of nothing is refused', async () => {
+  it('F-219-limit-no-caps: any number of open orders, any size from 0.01 share, and only dust is refused', async () => {
     const { m, cash, holder } = await openBook();
     for (let i = 0; i < 45; i += 1) await limit(cash.id, m, 'yes', 'buy', M, 1 + (i % 40));
-    const tiny = await limit(cash.id, m, 'yes', 'buy', 1n, 41);
+    // What rests is at least 0.01 share (#219 review): dust would fill the guard of 1000 fills.
+    await expect(limit(cash.id, m, 'yes', 'buy', MIN_REST_MICRO - 1n, 41)).rejects.toMatchObject({
+      code: 'invalid_size',
+    });
+    const tiny = await limit(cash.id, m, 'yes', 'buy', MIN_REST_MICRO, 41);
     expect(tiny.order.status).toBe('open');
     await sound();
-    // The one micro-share is met like any other order, as part of a taker that costs something.
+    // The smallest order is met like any other, as part of a taker that costs something.
     await limit(holder.id, m, 'yes', 'sell', 3n * M, 41);
     await sound();
     await expect(limit(cash.id, m, 'yes', 'buy', 0n, 21)).rejects.toMatchObject({ code: 'invalid_size' });

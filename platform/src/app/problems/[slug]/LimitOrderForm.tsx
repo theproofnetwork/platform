@@ -40,8 +40,8 @@ export type OrderKind = 'market' | 'limit';
 
 /** What each kind of order does, in one line under the switch. */
 const ORDER_KIND_HELP: Record<OrderKind, string> = {
-  market: 'Trades now at the best prices on the book.',
-  limit: 'Trades only at your limit price or better; the rest stays open until filled or cancelled.',
+  market: 'Fills now at the best prices on the book.',
+  limit: 'Fills only at your limit price or better. The rest stays open until it fills or you cancel.',
 };
 
 export function OrderKindSwitch({ kind, onChange }: { kind: OrderKind; onChange: (kind: OrderKind) => void }) {

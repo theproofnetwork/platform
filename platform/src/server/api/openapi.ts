@@ -598,7 +598,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Place a limit order',
       description:
-        'Added 2026-12-04 (issue #219). On a market with a book (`hasBook` on the market). A buy pays at most `limitLevel` percent of the outcome a share, a sale takes at least it. What crosses the book is filled at once, in the order of the book’s price (a resting order before the maker’s level at the same price, an older resting order before a newer one), each fill at the price of what it meets: `fill` says what it cost, with the fee on the cash of that part, as a market order’s fill does. What is left rests as `order`, until it is filled, cancelled (`DELETE /limit-orders/{id}`) or the market ends. The cash of an open buy is held for it (`escrowMicro`) and a sale’s shares are held in your position, not for sale elsewhere. A resting order never fills against your own: an order that would meet one of yours is refused (`self_cross`). There is no limit on the number or the size of open orders; one that would meet more than 1000 resting orders at once is refused (`too_many_fills`) and writes nothing, so place it in parts. A market that is paused takes none.',
+        'Added 2026-12-04 (issue #219). On a market with a book (`hasBook` on the market). A buy pays at most `limitLevel` percent of the outcome a share, a sale takes at least it. What crosses the book is filled at once, in the order of the book’s price (a resting order before the maker’s level at the same price, an older resting order before a newer one), each fill at the price of what it meets: `fill` says what it cost, with the fee on the cash of that part, as a market order’s fill does. What is left rests as `order`, until it is filled, cancelled (`DELETE /limit-orders/{id}`) or the market ends. The cash of an open buy is held for it (`escrowMicro`) and a sale’s shares are held in your position, not for sale elsewhere. A resting order never fills against your own: an order that would meet one of yours is refused (`self_cross`). There is no limit on the number or the size of open orders, but an order that rests is at least 0.01 share (`invalid_size`); one that would meet more than 1000 resting orders at once is refused (`too_many_fills`) and writes nothing, so place it in parts. A market that is paused takes none.',
       scope: 'trade',
       request: { params: idParam, ...body(S.LimitOrderRequest) },
       ok: {
@@ -635,7 +635,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['trading'],
       summary: 'Cancel a limit order',
       description:
-        'Added 2026-12-04 (issue #219). One of your own open limit orders: a buy gets its escrow back, a sale’s shares are free again. Allowed while the market is paused. Once a market resolves or is voided, every open order has been cancelled already (`closedFor`).',
+        'Added 2026-12-04 (issue #219). One of your own open limit orders: the funds on hold of a buy come back, the shares of a sale are free again. Allowed while the market is paused. Once a market resolves or is voided, every open order has been cancelled already (`closedFor`).',
       scope: 'trade',
       request: { params: z.object({ id: S.Id }) },
       ok: { status: 200, schema: S.LimitOrder, description: 'The order, cancelled.' },
@@ -1183,7 +1183,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['me'],
       summary: 'Cancel all your limit orders',
       description:
-        'Added 2026-12-05 (issue #219). Cancels every open limit order of yours, in one market (`market`, its id or slug) or in all of them: each buy gets its escrow back and each sale\u2019s shares are free again. One transaction for each market, so a failure leaves the markets done so far cancelled; call it again for the rest. Allowed while a market is paused.',
+        'Added 2026-12-05 (issue #219). Cancels every open limit order of yours, in one market (`market`, its id or slug) or in all of them: the funds on hold of each buy come back and the shares of each sale are free again. One transaction for each market, so a failure leaves the markets done so far cancelled; call it again for the rest. Allowed while a market is paused.',
       scope: 'trade',
       request: { query: S.CancelLimitOrdersQuery },
       ok: { status: 200, schema: S.CancelledLimitOrders, description: 'The ids that were cancelled.' },
@@ -1567,7 +1567,7 @@ export function buildRegistry(): OpenAPIRegistry {
       tags: ['meta'],
       summary: 'Settings',
       description:
-        'Admins only. The settings an admin changes without a deploy: the market maker a new market gets (`defaultMarketMaker`), the trade fee in basis points (`tradeFeeBps`, 100 = 1%) and the creator’s share of the fees (`creatorFeeShareBps`), with what each may be set to (`allowed`) and who changed one last. Nothing set: no fee, no share, and the first market maker.',
+        'Admins only. The settings an admin changes without a deploy: the market maker a new market gets (`defaultMarketMaker`), the trade fee in basis points (`tradeFeeBps`, 100 = 1%) and the creator’s share of the fees (`creatorFeeShareBps`), with what each may be set to (`allowed`) and who changed one last. Nothing set: a fee of 0.5% (50), no share, and the book as the market maker.',
       scope: 'admin',
       ok: { status: 200, schema: S.AdminSettings, description: 'The settings.' },
     }),
@@ -1612,7 +1612,9 @@ export function buildRegistry(): OpenAPIRegistry {
       scope: 'admin',
       request: { ...body(S.BookFadeSettingsRequest) },
       ok: { status: 200, schema: S.AdminBookFade, description: 'The settings after the change.' },
-      errors: { 400: 'validation_error: a number out of its range, or `inPct` not below `outPct`.' },
+      errors: {
+        400: 'validation_error: a number out of its range, `inPct` not below `outPct`, or a rule that would put a market’s own `inPct` at or above `outPct`.',
+      },
     }),
   );
   r.registerPath(

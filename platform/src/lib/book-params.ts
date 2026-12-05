@@ -16,8 +16,8 @@ import { anchorBook, type Anchor } from '@/lib/book-anchor';
  * recipe and where the book is anchored, the position and the cash at it as decimal strings,
  * `{"v":3,"step":0.001,"top":0.99,"at":"-1234567","cash":"615000"}`.
  *
- * The form of version 1 is JSON with decimal strings (a level's size and cost are `bigint`) and the cap of levels for one order as a
- * number: `{"v":1,"max":250,"up":[["577155","291463"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the
+ * The form of version 1 is JSON with decimal strings (a level's size and cost are `bigint`), and an older row may
+ * carry a cap of levels for one order, which is read and ignored (the owner removed caps): `{"v":1,"max":250,"up":[["577155","291463"],…],"down":[…]}`. `b` is not in it: it is `markets.b`, which the
  * book never changes (AGENTS.md invariant 4). The default book has 490 levels on each side, about 20 kB of text: it is
  * read with its market, not with each order, and an order writes none of it (the state of a book is `d` and `cash`).
  */
@@ -99,12 +99,14 @@ export function decodeBook(text: string, b: number): Book {
   }
   const version = parsed && typeof parsed === 'object' ? (parsed as { v?: unknown }).v : undefined;
   if (version === RECIPE_VERSION || version === ANCHORED_VERSION) {
-    const { step, top, max } = parsed as { step?: unknown; top?: unknown; max?: unknown };
-    if (typeof step !== 'number' || typeof top !== 'number' || (max !== undefined && typeof max !== 'number')) {
-      throw new RangeError('book: the stored recipe is not a step, a top and perhaps a cap');
+    const { step, top } = parsed as { step?: unknown; top?: unknown };
+    if (typeof step !== 'number' || typeof top !== 'number') {
+      throw new RangeError('book: the stored recipe is not a step and a top');
     }
-    // `buildBook` refuses a step, a top or a cap that is out of range, and a `b` too small for the step.
-    const built = buildBook(b, { step, top, maxLevels: max });
+    // A cap of levels for one order (`max`) that an older row stored is ignored: the owner removed caps (#219), and the
+    // fade's form, which keeps no cap, must read the same book as the row it was written from.
+    // `buildBook` refuses a step or a top that is out of range, and a `b` too small for the step.
+    const built = buildBook(b, { step, top });
     if (version === RECIPE_VERSION) return built;
     const { at, cash } = parsed as { at?: unknown; cash?: unknown };
     if (typeof at !== 'string' || !/^-?\d{1,18}$/.test(at) || typeof cash !== 'string' || !DIGITS.test(cash)) {
@@ -116,11 +118,7 @@ export function decodeBook(text: string, b: number): Book {
   if (!parsed || typeof parsed !== 'object' || (parsed as { v?: unknown }).v !== VERSION) {
     throw new RangeError('book: the stored levels are of a version this server does not know');
   }
-  const { up, down, max } = parsed as { up?: unknown; down?: unknown; max?: unknown };
-  const levels = { up: decodeSide(up, 'up'), down: decodeSide(down, 'down') };
-  if (max === undefined) return { b, ...levels };
-  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > MAX_LEVELS) {
-    throw new RangeError('book: the stored cap of levels for one order is not a whole number from 1 to ' + MAX_LEVELS);
-  }
-  return { b, ...levels, maxLevels: max };
+  // A stored cap (`max`) is ignored, as for the recipe: no cap (#219).
+  const { up, down } = parsed as { up?: unknown; down?: unknown };
+  return { b, up: decodeSide(up, 'up'), down: decodeSide(down, 'down') };
 }

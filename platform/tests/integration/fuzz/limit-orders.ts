@@ -184,6 +184,55 @@ class PlaceLimitCmd implements fc.AsyncCommand<Model, World> {
   }
 }
 
+/**
+ * Real depth on both sides of a market's price at once, for the fade scenario (#219, gradual fade): a resting bid
+ * `off` percent below the last price and a resting ask (a buy of NO) as far above, of `shares` each. Two plain
+ * limit orders, run one after the other; sizes from 15 to 240 shares reach every step of the rule on a market of
+ * `K = 100` (`b* = 144`; 58 shares at one tick from 50% are 100% of `b*`).
+ */
+class QuoteBothCmd implements fc.AsyncCommand<Model, World> {
+  constructor(
+    readonly who: number,
+    readonly market: number,
+    readonly shares: number,
+    readonly off: number,
+  ) {}
+  check(): boolean {
+    return true;
+  }
+  async run(_model: Model, w: World): Promise<void> {
+    const market = this.market % w.model.markets.length;
+    const rows = await db.execute<{ headline: number | null }>(
+      sql`select headline from markets where id = ${w.model.markets[market].id}`,
+    );
+    const price = Math.round((rows.rows[0]?.headline ?? 0.5) * 100);
+    const bid = Math.min(98, Math.max(1, price - this.off));
+    const ask = Math.min(99, Math.max(bid + 1, price + this.off));
+    const trader = `t${this.who % 2}`;
+    await step(w, [new PlaceLimitEv(trader, market, 'yes', 'buy', BigInt(this.shares), bid, null)]);
+    await step(w, [new PlaceLimitEv(trader, market, 'no', 'buy', BigInt(this.shares), 100 - ask, null)]);
+  }
+  toString(): string {
+    return `quote both sides: t${this.who % 2} m${this.market} ${this.shares} at ${this.off}% from the price`;
+  }
+}
+
+/**
+ * The fade scenario's extra commands: resting orders deep enough near the price for the book maker to pull its quotes,
+ * and cancels, which take the depth away so that it re-quotes them.
+ */
+export const fadeCommands = (): fc.Arbitrary<fc.AsyncCommand<Model, World>>[] => [
+  fc.nat().map((pick) => new CancelLimitCmd(pick)),
+  fc
+    .tuple(
+      fc.nat(),
+      fc.nat(),
+      fc.constantFrom(15_000_000, 30_000_000, 60_000_000, 120_000_000, 240_000_000),
+      fc.constantFrom(1, 2, 4),
+    )
+    .map(([who, market, size, off]) => new QuoteBothCmd(who, market, size, off)),
+];
+
 class CancelLimitCmd implements fc.AsyncCommand<Model, World> {
   constructor(readonly pick: number) {}
   check(): boolean {

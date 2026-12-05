@@ -1,8 +1,10 @@
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { accounts, bookFadeEvents, markets } from '@/db/schema';
-import type { RealDepth } from '@/lib/book-fade';
-import { depthSource, fadeMarket, getFadeSettings, makerState } from '@/server/book-fade';
+import { accounts, bookFadeEvents, markets, settings } from '@/db/schema';
+import type { RealDepth, SideSteps } from '@/lib/book-fade';
+import { decodeFade } from '@/lib/book-fade-params';
+import { withinBudget } from '@/lib/book-fade';
+import { depthSource, fadeMarket, getFadeSettings, makerState, readBookFade, setMarketFade } from '@/server/book-fade';
 import { resolve, trade, voidMarket } from '@/server/engine';
 import { checkMoney } from '@/server/money-check';
 import { api, personWithToken } from './api-client';
@@ -51,6 +53,22 @@ async function bookMarket(slug = 'fade') {
 async function fadeOut(id: string, at = T0) {
   await fadeMarket(id, { depth: deep(), now: at });
   return fadeMarket(id, { depth: deep(), now: at + HOLD });
+}
+
+/**
+ * Real depth of about 70% of b* on each side of the price (a bid at the tick below it, an ask at the tick above), where
+ * the gradual fade (owner, Dec 5) pulls half of the maker's unfilled levels; then the hold, then the run that pulls them.
+ * Returns the steps the market is at.
+ */
+async function partOut(id: string, at = T0): Promise<SideSteps> {
+  const market = await row(id);
+  // The maker's price now, near enough to the reference price the rule computes (the mid of the whole book).
+  const ref = market.headline != null ? Math.round(market.headline * 100) : 50;
+  const size = BigInt(Math.round((0.7 * market.b * 0.1) / ((ref / 100) * (1 - ref / 100))));
+  const depth: RealDepth = { bid: new Map([[ref - 1, size]]), ask: new Map([[ref + 1, size]]) };
+  await fadeMarket(id, { depth, now: at });
+  await fadeMarket(id, { depth, now: at + HOLD });
+  return decodeFade((await row(id)).makerParams!, market.b).steps ?? { up: 0, down: 0 };
 }
 
 async function admin() {
@@ -178,6 +196,129 @@ describe('the fade of the book maker (issue #219)', () => {
     expect((await checkMoney(db)).problems).toEqual([]);
     expect(await totalBalance()).toBe(total);
     expect((await row(m.marketId)).status).toBe('voided');
+  });
+
+  it('F-219-fade-partial-resolve: a market with part of its levels pulled resolves with the money conserved', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t5', 5_000n * M);
+    const total = await totalBalance();
+    await trade(t.id, m.marketId, m.yes, 20n * M, MAX, null, db);
+    const steps = await partOut(m.marketId);
+    expect(steps.up + steps.down).toBeGreaterThan(0);
+    expect(steps.up < 4 || steps.down < 4).toBe(true);
+    // Some levels pulled, some still quoted: a trade between still fills against the quoted ones.
+    const layer = decodeFade((await row(m.marketId)).makerParams!, (await row(m.marketId)).b).layers[0];
+    expect(layer.shelf.up.length + layer.shelf.down.length).toBeGreaterThan(0);
+    expect(layer.up.length + layer.down.length).toBeGreaterThan(0);
+    await trade(t.id, m.marketId, m.no, 10n * M, MAX, null, db);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await resolve(m.marketId, 'no', null, db)).toBe(true);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-partial-void: a market with part of its levels pulled voids with the money conserved', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t6', 5_000n * M);
+    const root = await admin();
+    const total = await totalBalance();
+    await trade(t.id, m.marketId, m.no, 15n * M, MAX, null, db);
+    const steps = await partOut(m.marketId);
+    expect(steps.up + steps.down).toBeGreaterThan(0);
+    expect(steps.up < 4 || steps.down < 4).toBe(true);
+    await trade(t.id, m.marketId, m.yes, 5n * M, MAX, null, db);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-consolidate: after more re-anchors than layers allow, a thinning book gets its market maker back', async () => {
+    const { creator, m } = await bookMarket();
+    const t = await makeTrader('t7', 5_000n * M);
+    const root = await admin();
+    const total = await totalBalance();
+    await setMarketFade(m.marketId, { rule: { holdMs: 0 } }, creator, db);
+    const around = (centre: number, size: bigint): RealDepth => ({
+      bid: new Map([[centre - 1, size]]),
+      ask: new Map([[centre + 1, size]]),
+    });
+    const quoting = async () => {
+      const view = await readBookFade(m.marketId, db, { depth: none() });
+      return ['up', 'down'].every((side) => view.levels.some((l) => l.side === side && l.status === 'open'));
+    };
+    let now = T0;
+    for (let round = 0; round < 7; round += 1) {
+      // Real orders cover the book at its price: every level is pulled. Then they thin out 20 points away: the pulled
+      // levels are stale and the market maker re-anchors there, or, with no room for a layer, consolidates.
+      const here = (await readBookFade(m.marketId, db, { depth: none() })).referenceTicks!;
+      const there = here + (here > 50 ? -20 : 20);
+      await fadeMarket(m.marketId, { depth: around(here, HUGE), now: (now += 1000) });
+      await fadeMarket(m.marketId, { depth: around(there, 1n), now: (now += 1000) });
+      expect(await quoting()).toBe(true);
+      // A trade between, so the layers carry inventory.
+      await trade(t.id, m.marketId, round % 2 === 0 ? m.yes : m.no, 5n * M, MAX, null, db);
+      const params = (await row(m.marketId)).makerParams!;
+      const layers = decodeFade(params, (await row(m.marketId)).b).layers;
+      expect(layers.length).toBeLessThanOrEqual(4);
+      expect(withinBudget((await row(m.marketId)).b, layers)).toBe(true);
+      expect((await checkMoney(db)).problems).toEqual([]);
+    }
+    const kinds = (await events(m.marketId)).map((e) => e.kind);
+    expect(kinds.filter((k) => k === 'reanchor').length).toBeGreaterThan(4);
+    const layers = decodeFade((await row(m.marketId)).makerParams!, (await row(m.marketId)).b).layers;
+    expect(layers[0].frozen).toBe(true);
+    // The read for admins agrees: exposure plus posted reserve within the collateral.
+    const view = await readBookFade(m.marketId, db, { depth: none() });
+    expect(view.money.reserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);
+    expect(view.money.exposureMicro + view.money.postedReserveMicro).toBeLessThanOrEqual(view.money.budgetMicro);
+    // And it ends with the money conserved, to the micro-unit.
+    await voidMarket(m.marketId, root.account.id, 'test', db, 10n ** 15n);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
+  });
+
+  it('F-219-fade-rule-inverted: a market rule the setting inverted is set aside, a setting that would invert one is refused, and a mode change alone still works', async () => {
+    const { creator, m } = await bookMarket();
+    const root = await admin();
+    // The market's own rule: in at 90 (valid below the default out of 125).
+    await setMarketFade(m.marketId, { rule: { inPct: 90 } }, creator, db);
+    // A setting of out at 80 would leave that market with in 90 above out 80: refused, naming the market.
+    const refused = await api('PATCH', '/admin/book-fade', { token: root.token, body: { rule: { outPct: 80 } } });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(m.slug ?? 'fade');
+    // Written past the check (an older server, by hand): the market's rule is set aside and the setting holds.
+    await db.insert(settings).values({
+      key: 'book_fade_rule',
+      value: { bandTicks: 99, outPct: 80, inPct: 75, holdSeconds: 0 },
+    });
+    const read = await readBookFade(m.marketId, db, { depth: none() });
+    expect(read.rule).toMatchObject({ outPct: 80, inPct: 75 });
+    expect(read.rule.inPct).toBeLessThan(read.rule.outPct);
+    // The fade runs on that rule and holds the money.
+    await fadeMarket(m.marketId, { depth: deep(), now: T0 });
+    expect(makerState(await row(m.marketId)).state).toBe('faded');
+    // A change of the mode alone is not refused for the stored rule the new setting made invalid.
+    await setMarketFade(m.marketId, { mode: 'off' }, creator, db);
+    expect(makerState(await row(m.marketId)).state).toBe('whole');
+    expect((await checkMoney(db)).problems).toEqual([]);
+  });
+
+  it('F-219-fade-savepoint: a database error inside the fade rolls back to its savepoint, and the order goes through', async () => {
+    const { m } = await bookMarket();
+    const t = await makeTrader('t8', 5_000n * M);
+    const total = await totalBalance();
+    depthSource.read = async (ex) => {
+      // An error of the database itself: without a savepoint it would abort the order's transaction.
+      await ex.execute(sql`select * from no_such_table_for_the_fade`);
+      return none();
+    };
+    await trade(t.id, m.marketId, m.yes, 2n * M, MAX, null, db);
+    await trade(t.id, m.marketId, m.no, M, MAX, null, db);
+    expect((await row(m.marketId)).orderCount).toBe(2);
+    expect((await events(m.marketId)).length).toBe(0);
+    expect((await checkMoney(db)).problems).toEqual([]);
+    expect(await totalBalance()).toBe(total);
   });
 
   it('F-219-fade-hook: an order runs the rule in its transaction, and an unreadable depth never fails the order', async () => {

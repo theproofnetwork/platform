@@ -6,6 +6,7 @@ import { isStaffAddress, STAFF_EMAIL_DOMAIN, TRADING_BARRED_MESSAGE, tradingBarr
 import { ApiError } from './api/errors';
 import * as events from './events';
 import type { Db, Executor } from './ledger';
+import { cancelOrdersOfBarred } from './resting-orders';
 
 /** Whether an account shows the official tick: the platform account (#78) and every admin. For selects on `accounts`. */
 export const officialAccount = sql<boolean>`(${accounts.isPlatform} or ${accounts.isAdmin})`;
@@ -35,6 +36,8 @@ export async function setAdmin(account: Account, admin: boolean, database: Db = 
   }
   const [row] = await database.update(accounts).set({ isAdmin: admin }).where(eq(accounts.id, account.id)).returning();
   events.log(admin ? 'account.admin' : 'account.admin_revoked', { accountId: account.id });
+  // An admin's account does not trade: its open limit orders are cancelled, the funds on hold given back (#219).
+  if (admin && !row.isPlatform) await cancelOrdersOfBarred(account.id, database);
   return row;
 }
 

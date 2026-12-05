@@ -385,6 +385,7 @@ function presentMarket(
     gifted: m.collateralSponsorId !== null,
     creatorFeeShareBps: m.creatorFeeShareBps,
     ...(m.maker === 'book' ? { makerState: makerState(m) } : {}),
+    ...(m.maker === 'book' && m.makerParams && m.makerParams.length <= 4_000 ? { makerParams: m.makerParams } : {}),
     outcomes: sorted.map((r, i) => ({
       id: r.id,
       label: r.label as 'yes' | 'no',
@@ -1530,8 +1531,9 @@ export async function accountNetWorth(
   account: { id: string; balanceMicro: bigint | string },
   database: Db = getDb(),
 ): Promise<{ netWorthMicro: bigint; fundedMicro: bigint }> {
-  const [held, [funded]] = await Promise.all([
+  const [held, onHold, [funded]] = await Promise.all([
     accountPositions(account.id, database),
+    fundsOnHold([account.id], database),
     database
       .select({ micro: sql<string>`coalesce(sum(${ledgerEntries.deltaMicro}), 0)` })
       .from(ledgerEntries)
@@ -1543,7 +1545,23 @@ export async function accountNetWorth(
       ),
   ]);
   const sellsFor = held.reduce((s, p) => s + (p.saleValueMicro ?? 0n), 0n);
-  return { netWorthMicro: BigInt(account.balanceMicro) + sellsFor, fundedMicro: BigInt(funded.micro) };
+  // The cash of open limit buys is the account's too, held in the market maker's account until they fill (#219).
+  const heldCash = onHold.get(account.id) ?? 0n;
+  return { netWorthMicro: BigInt(account.balanceMicro) + sellsFor + heldCash, fundedMicro: BigInt(funded.micro) };
+}
+
+/** The cash held for these accounts' open limit buys (#219), by account: theirs, kept in a market maker's account. */
+export async function fundsOnHold(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
+  if (accountIds.length === 0) return new Map();
+  const rows = await database
+    .select({
+      accountId: restingOrders.accountId,
+      micro: sql<string>`coalesce(sum(${restingOrders.escrowMicro}), 0)`,
+    })
+    .from(restingOrders)
+    .where(and(inArray(restingOrders.accountId, accountIds), eq(restingOrders.status, 'open')))
+    .groupBy(restingOrders.accountId);
+  return new Map(rows.map((r) => [r.accountId, BigInt(r.micro)]));
 }
 
 type PublicProblem = { id: string; number: number; slug: string; title: string; url: string };
@@ -2395,12 +2413,16 @@ export async function ranking(
 
 /**
  * What these accounts' positions in open markets would sell for now, by account: `accountPositions`'
- * `saleValueMicro`, summed, for many accounts at once. Positions in markets awaiting a verdict count nothing, as in
- * `accountNetWorth`.
+ * `saleValueMicro`, summed, for many accounts at once, with the funds on hold for open limit buys. Positions in
+ * markets awaiting a verdict count nothing, as in `accountNetWorth`.
  */
 /**
  * What selling `sharesMicro` of an outcome would pay now, in micro-units: the market maker's proceeds for the whole size,
  * slippage included, less the fee of the trade at the setting now (#408).
+ *
+ * A maker that ends (the book at 1% and 99%, #219) takes only so many shares in one sale: the part it takes is valued
+ * by its levels and the rest at 0, which is what the rest would sell for to the maker now. A view never throws for a
+ * price: the navbar and the ranking read this for every account.
  */
 function saleValue(
   maker: MarketMaker,
@@ -2409,13 +2431,22 @@ function saleValue(
   sharesMicro: bigint,
   feeBps: number,
 ): bigint {
-  const { costMicro } = maker.quote(state, ordinal, -sharesMicro);
-  return -costMicro - tradeFeeMicro(sharesMicro, costMicro, feeBps);
+  try {
+    const room = maker.limit ? -maker.limit(state, ordinal, 'sell').sharesMicro : sharesMicro;
+    const sold = room < sharesMicro ? room : sharesMicro;
+    if (sold <= 0n) return 0n;
+    const { costMicro } = maker.quote(state, ordinal, -sold);
+    const value = -costMicro - tradeFeeMicro(sold, costMicro, feeBps);
+    return value > 0n ? value : 0n;
+  } catch {
+    return 0n;
+  }
 }
 
 export async function openPositionValues(accountIds: string[], database: Db): Promise<Map<string, bigint>> {
-  const out = new Map<string, bigint>();
-  if (accountIds.length === 0) return out;
+  if (accountIds.length === 0) return new Map();
+  // The funds on hold for open limit buys count as the account's, as in `accountNetWorth` (#219).
+  const out = await fundsOnHold(accountIds, database);
   const held = await database
     .select({ accountId: positions.accountId, sharesMicro: positions.sharesMicro, outcome: outcomes, market: markets })
     .from(positions)

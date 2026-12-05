@@ -61,6 +61,11 @@ export interface Layer {
   readonly shelf: Shelf;
   /** Net micro-shares of YES this layer has sold, negative for NO. Layer 0's is `q_yes − q_no − Σ others`. */
   readonly d: bigint;
+  /**
+   * A layer that only holds inventory: what older layers sold, folded together by a consolidation (7.1, {@link
+   * residualLayers}). It offers nothing, neither to sell nor to buy back, so its position and cash never move.
+   */
+  readonly frozen?: boolean;
 }
 
 export const EMPTY_SHELF: Shelf = { up: [], down: [] };
@@ -198,6 +203,7 @@ export interface Offer {
 
 /** One layer's offers in the direction a taker moves its position, best first as the layer lists them. */
 function layerOffers(layer: Layer, index: number, direction: Direction): Offer[] {
+  if (layer.frozen) return [];
   const all = stretchesOf(layer);
   const out: Offer[] = [];
   if (direction === 'up') {
@@ -464,6 +470,71 @@ export function layerForReserve(id: number, r: bigint, anchorTicks: number, opti
     b *= Math.min(1 - 1e-9, Number(r) / Number(reserve));
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// consolidating
+// ---------------------------------------------------------------------------
+
+/**
+ * What the layers hold, folded into at most two frozen layers (7.1, consolidation): the YES the layers with `d > 0` sold
+ * and the cash they took for it, as layer 0 with one filled level (`size = Σ d_i`, `cost` that cash), and the NO the
+ * layers with `d < 0` sold, likewise, as a layer `id` (left out when there is none). Every unfilled level, posted or
+ * pulled, is dropped. Layer 0 keeps its id and its place, so its position is still what the share counts leave
+ * (`Σ d = q_yes − q_no`). Both stay as they are: frozen layers offer nothing.
+ *
+ * Money: the pool `K + Σ cash + q_yes − Σ max(d, 0)` is kept to the micro-unit. The folded cash is the layers' exact
+ * cash rounded up once: `K`, the share counts and `Σ max(d, 0)` are whole, so the new exact pool is the old one rounded
+ * up, which is what {@link poolMicro} said before and what the maker's account holds at least (every order rounds up in
+ * its favour). Rounded down, the pool would fall by a micro-unit whenever the cash had a fraction (#219, fuzz seed
+ * 654290037). The worst loss of the two is at most the worst loss of the layers they replace: each side's reserve is at
+ * most `ceil(Σ |d_i| − cash)` over the layers on that side, at most the reserve of their filled levels (whole numbers),
+ * which those layers already counted.
+ */
+export function residualLayers(layers: readonly Layer[], id: number): Layer[] {
+  let yes = 0n;
+  let no = 0n;
+  let cashYes = ratOf(0n);
+  let cashAll = ratOf(0n);
+  for (const layer of layers) {
+    const cash = layerCash(layer);
+    yes += shortYes(layer);
+    no += shortNo(layer);
+    cashAll = ratAdd(cashAll, cash);
+    if (layer.d > 0n) cashYes = ratAdd(cashYes, cash);
+  }
+  // The cash of a layer is at most its |d| (every level costs at most its size), so, rounded up, both costs still fit
+  // their sizes (whole numbers): `ceil(cash of the YES side) ≤ yes`, and the rest, `ceil(all) − ceil(YES side)`, is
+  // between 0 and `ceil(cash of the NO side) ≤ no`.
+  const total = ratCeil(cashAll);
+  const costYes = ratCeil(cashYes);
+  const costNo = total - costYes;
+  const first = layers[0];
+  const out: Layer[] = [
+    {
+      id: first.id,
+      anchorTicks: first.anchorTicks,
+      b: first.b,
+      up: yes > 0n ? [{ size: yes, cost: costYes }] : [],
+      down: [],
+      shelf: EMPTY_SHELF,
+      d: yes,
+      frozen: true,
+    },
+  ];
+  if (no > 0n) {
+    out.push({
+      id,
+      anchorTicks: 50,
+      b: first.b,
+      up: [],
+      down: [{ size: no, cost: costNo }],
+      shelf: EMPTY_SHELF,
+      d: -no,
+      frozen: true,
+    });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

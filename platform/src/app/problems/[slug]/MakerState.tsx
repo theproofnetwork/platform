@@ -8,7 +8,7 @@ const DOT = { ok: 'bg-up', quiet: 'bg-faint', busy: 'bg-accent' } as const;
 
 /**
  * What the market maker is doing with its book, as one small line above the book (issue #219, 7.1 of the spec):
- * "Market maker: quoting the whole book", "Market maker: stepped back", "Market maker: coming back". The "?" opens the
+ * "Market maker: quoting all levels", "Market maker: quotes pulled", "Market maker: re-quoting". The "?" opens the
  * reason under the line instead of in a tooltip, so a phone gets it too. The words are `lib/maker-state.ts`'s.
  */
 export function MakerState({ state, className }: { state: MakerStateInfo; className?: string }) {

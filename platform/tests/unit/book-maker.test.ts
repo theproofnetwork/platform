@@ -1,8 +1,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { bForCollateral, boundaryPositions, buildBook, orderRoom, reach } from '@/lib/book';
+import { bForCollateral, buildBook, orderRoom, reach } from '@/lib/book';
 import { orderCostMicro } from '@/lib/book-order';
 import { decodeBook, encodeBook, encodeRecipe } from '@/lib/book-params';
+import { decodeFade, encodeFade, stateOfBook } from '@/lib/book-fade-params';
 import { BOOK_UI } from '@/lib/book-ui';
 import { EngineError } from '@/server/errors';
 import { getMaker, makerTypes } from '@/server/makers';
@@ -41,19 +42,16 @@ describe('the book maker (issue #219)', () => {
     expect(stored.up).toHaveLength(490);
     expect(stored.down).toHaveLength(490);
     expect(stored.max).toBeUndefined();
-    // A cap that was chosen, and a book from before there was one (no cap), come back as they were.
+    // A cap an older row stored is read and ignored (the owner removed caps): the same levels, no cap.
     const capped = buildBook(b, { maxLevels: 7 });
-    expect(decodeBook(encodeBook(capped), b).maxLevels).toBe(7);
+    expect(decodeBook(encodeBook(capped), b)).toEqual(buildBook(b));
     expect(decodeBook(JSON.stringify({ ...stored, max: undefined }), b).maxLevels).toBeUndefined();
+    expect(decodeBook(JSON.stringify({ v: 2, step: 0.001, top: 0.99, max: 250 }), b)).toEqual(buildBook(b));
   });
 
   it('F-219-book-maker-params-refuse: text that is not what was stored is refused, with a reason', () => {
     const good = JSON.parse(encodeBook(buildBook(b))) as { v: number; max: number; up: string[][]; down: string[][] };
     const bad: [string, unknown][] = [
-      ['a cap of 0 levels', { ...good, max: 0 }],
-      ['a cap that is not a whole number', { ...good, max: 2.5 }],
-      ['a cap that is text', { ...good, max: '250' }],
-      ['a cap beyond any book', { ...good, max: 1_001 }],
       ['not json', '{nope'],
       ['no object', 'null'],
       ['a version it does not know', { ...good, v: 2 }],
@@ -153,54 +151,22 @@ describe('the book maker (issue #219)', () => {
     expect(bookMaker.poolMicro(at) >= up).toBe(true);
   });
 
-  it('F-219-book-maker-cap: a book that was stored with a cap (before it was removed) still keeps it: one order takes a piece of at most 250 levels, counted from where the position is, and a bigger one says how much it may take', () => {
+  it('F-219-book-maker-cap: a cap of levels an older row stored is ignored (the owner removed caps): one order may walk to the end of the book, the same before and after the fade writes its form', () => {
     const opened = bookMaker.open(K);
-    const levels = decodeBook(opened.params!, opened.b);
-    // The 981 level boundaries from 1% to 99%, the opening in the middle: 250 levels are 250 steps of 0.1%.
-    const at = boundaryPositions(levels);
-    const n = levels.down.length;
-    expect(at).toHaveLength(2 * n + 1);
-    const state = (q: [bigint, bigint]) => bookMaker.stateOf(opened.b, q, paramsWith(250));
-    const text = (micro: bigint) => `${micro / M}.${((micro % M) / 10_000n).toString().padStart(2, '0')}`;
-
-    // From the opening: 250 levels up or down, 75% or 25% for the side that moved (so the same shares either way).
-    const open = state([0n, 0n]);
-    const room = at[n + 250];
-    expect(room).toBe(-at[n - 250]);
-    for (const [index, direction] of [
-      [0, 'buy'],
-      [1, 'buy'],
-      [0, 'sell'],
-      [1, 'sell'],
-    ] as const) {
-      const end = bookMaker.limit!(open, index, direction);
-      expect(end.sharesMicro).toBe(direction === 'buy' ? room : -room);
-      expect(end.priceAfter).toBeCloseTo(direction === 'buy' ? 0.75 : 0.25, 3);
+    const { up, down } = reach(decodeBook(opened.params!, opened.b));
+    for (const params of [paramsWith(250), JSON.stringify({ v: 2, step: 0.001, top: 0.99, max: 250 })]) {
+      const open = bookMaker.stateOf(opened.b, [0n, 0n], params);
+      expect(bookMaker.limit!(open, 0, 'buy').sharesMicro).toBe(up);
+      expect(bookMaker.limit!(open, 1, 'buy').sharesMicro).toBe(down);
+      expect(() => bookMaker.quote(open, 0, up)).not.toThrow();
+      expect(() => bookMaker.quote(open, 0, up + 1n)).toThrow('the book ends at 99% and 1%');
+      // The fade's first write keeps no cap; the book it reads back is the same, and so is every order's room.
+      const faded = encodeFade(stateOfBook(decodeBook(params, opened.b)));
+      expect(decodeFade(faded, opened.b).layers[0].up).toEqual(decodeBook(params, opened.b).up);
+      const after = bookMaker.stateOf(opened.b, [0n, 0n], faded);
+      expect(bookMaker.limit!(after, 0, 'buy').sharesMicro).toBe(up);
+      expect(bookMaker.quote(after, 0, 30n * M).costMicro).toBe(bookMaker.quote(open, 0, 30n * M).costMicro);
     }
-    expect(() => bookMaker.quote(open, 0, room)).not.toThrow();
-    const over = () => bookMaker.quote(open, 0, room + 1n);
-    expect(over).toThrow(expect.objectContaining({ code: 'invalid_size' }));
-    expect(over).toThrow(
-      `one order takes a piece of at most 250 price levels: from here at most ${text(room)} shares of YES can be bought in one order, which takes its price to 75.0%`,
-    );
-    expect(over).toThrow(
-      expect.objectContaining({ details: expect.objectContaining({ maxSharesMicro: room.toString() }) }),
-    );
-
-    // Inside a level, that level counts: the rest of it and 249 more.
-    const inside = at[n + 10] + 123n;
-    expect(bookMaker.limit!(state([inside, 0n]), 0, 'buy').sharesMicro).toBe(at[n + 10 + 250] - inside);
-    expect(bookMaker.limit!(state([inside, 0n]), 0, 'sell').sharesMicro).toBe(-(inside - at[n + 11 - 250]));
-    // Across the opening, the levels of both sides: from 100 levels up, a sale of YES takes those and 150 below it.
-    const above = at[n + 100];
-    expect(bookMaker.limit!(state([above, 0n]), 0, 'sell').sharesMicro).toBe(-(above - at[n - 150]));
-    expect(() => bookMaker.quote(state([above, 0n]), 0, at[n - 150] - above)).not.toThrow();
-    expect(() => bookMaker.quote(state([above, 0n]), 0, at[n - 150] - above - 1n)).toThrow('250 price levels');
-
-    // The end of the book is nearer than 250 levels: it says so, not the cap.
-    const near = state([at[2 * n - 5], 0n]);
-    expect(bookMaker.limit!(near, 0, 'buy').sharesMicro).toBe(at[2 * n] - at[2 * n - 5]);
-    expect(() => bookMaker.quote(near, 0, at[2 * n] - at[2 * n - 5] + 1n)).toThrow('the book ends at 99% and 1%');
   });
 
   it('F-219-book-maker-whole-book: with no cap one order may walk the whole book, and is refused only past 99% and 1%', () => {
@@ -230,7 +196,7 @@ describe('the book maker (issue #219)', () => {
     expect(bookMaker.limit!(open, 1, 'buy').priceAfter).toBeCloseTo(0.99, 3);
     expect(bookMaker.limit!(open, 0, 'sell').priceAfter).toBeCloseTo(0.01, 3);
 
-    // From any state, with a cap of 40 levels, the platform's 250, and none: the limit is taken, and a micro-share more
+    // From any state, with a stored cap of 40 levels, 250, or none (all ignored): the limit is taken, and a micro-share more
     // is refused with the limit in the message and details, and the reason that stopped it.
     fc.assert(
       fc.property(

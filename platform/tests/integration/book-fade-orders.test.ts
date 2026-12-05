@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { bookFadeEvents, markets } from '@/db/schema';
+import { decodeFade } from '@/lib/book-fade-params';
 import { makerState, setMarketFade } from '@/server/book-fade';
 import { cancelLimitOrder, placeLimitOrder } from '@/server/limit-orders';
 import { checkMoney } from '@/server/money-check';
@@ -9,6 +10,7 @@ import { closePool, db, makeMarket, makeTrader, resetDatabase } from './helpers'
 /**
  * Issue #219: the fade of the book is wired to the real orders. Placing a limit order that adds depth next to the maker's
  * levels runs the rule in the order's transaction, and cancelling it runs the rule again, so the levels come back.
+ * Since the gradual fade (owner, Dec 5) the depth is weighed a side at a time, and a deep side is pulled whole.
  * (`book-fade.test.ts` has the rule with a depth it is given; here the depth is the book's own resting orders.)
  */
 
@@ -58,17 +60,23 @@ describe('the fade follows the resting orders (issue #219)', () => {
       ).map((e) => e.kind);
     expect(await kinds()).toEqual(['out']);
 
-    // The first cancel leaves one side of the book real. The reference price is the mid of the whole book, so it moves off
-    // the maker's price (50%) although nobody traded; the faded levels would then be stale, and giving them back at the old
-    // state costs b·KL(book ‖ maker) > 0, more than the default rule allows (staleCostMaxPct 0). So the maker re-anchors:
-    // a new layer at the reference price, and the stale levels retire. That is the rule working, not a leak.
+    // Both orders together are far more than the full threshold (125% of b*): every level of both sides is pulled at once.
+    const row = async () => (await db.select().from(markets).where(eq(markets.id, m.marketId)))[0];
+    const shelf = async () => decodeFade((await row()).makerParams!, (await row()).b).layers[0].shelf;
+    expect((await shelf()).up.length).toBeGreaterThan(0);
+    expect((await shelf()).down.length).toBeGreaterThan(0);
+
+    // The first cancel takes the real bids away: the bids are quoted again at once (the way back has no hold). The asks
+    // stay pulled, since the real ask is still there; they are not stale (nobody traded), so no re-anchor.
     await cancelLimitOrder(maker.id, bid.order.id, db);
-    expect(await kinds()).toEqual(['out', 'reanchor', 'retire']);
-    expect((await state()).state).toBe('layered');
-    // The second cancel finds nothing more to bring back: the retired levels are gone, the new layer is whole.
+    expect(await kinds()).toEqual(['out', 'in']);
+    expect((await state()).state).toBe('faded');
+    expect((await shelf()).down).toEqual([]);
+    expect((await shelf()).up.length).toBeGreaterThan(0);
+    // The second cancel brings the asks back: the book is whole again.
     await cancelLimitOrder(maker.id, ask.order.id, db);
-    expect(await kinds()).toEqual(['out', 'reanchor', 'retire']);
-    expect((await state()).state).toBe('layered');
+    expect(await kinds()).toEqual(['out', 'in', 'in']);
+    expect((await state()).state).toBe('whole');
     expect((await checkMoney(db)).problems).toEqual([]);
   });
 });

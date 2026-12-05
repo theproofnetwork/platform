@@ -61,6 +61,12 @@ export interface MarketJson {
   /** Whether it takes limit orders and has a depth to show: its maker is a book (#219). The API always sends it. */
   hasBook?: boolean;
   /** A book maker's state: all its levels, some taken back, or re-anchored (#219). Only on a market with a book. */
+  /**
+   * The stored text of a book market's levels when it is short (the recipe, `lib/book-params.ts`, or a book that
+   * faded, `lib/book-fade-params.ts`): the trade box and the timeline build the book from it, as the server does.
+   * Absent on other markets and on a book stored as its levels written out.
+   */
+  makerParams?: string;
   makerState?: {
     state: 'whole' | 'faded' | 'layered';
     since: string | null;
