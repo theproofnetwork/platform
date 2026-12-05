@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { bookForCollateral, reach } from '@/lib/book';
 import {
   barParts,
+  barScale,
+  levelBar,
   cumulative,
   cumulativeBar,
   mirrorDepth,
@@ -259,5 +261,29 @@ describe('the order book view', () => {
   it('gives the spread, or nothing when a side is empty', () => {
     expect(spreadPct(depthRows({ asks: [lvl(60, 1n)], bids: [lvl(59, 1n)] }))).toBe(1);
     expect(spreadPct(depthRows({ asks: [lvl(60, 1n)], bids: [] }))).toBeNull();
+  });
+});
+
+describe('F-219-depth-own-bar: an own order colours only the level it rests at', () => {
+  it('the own part is drawn at that level alone, from the level size, not the running total', () => {
+    const rows = depthRows({
+      asks: [],
+      bids: [level(26, 7, 0, 100), level(25, 7), level(24, 7), level(23, 7)],
+    }).bids;
+    const scale = barScale(rows);
+    const bars = rows.map((r) => levelBar(r, scale));
+    expect(bars[0].yours).toBeGreaterThan(90);
+    expect(bars.slice(1).map((b) => b.yours)).toEqual([0, 0, 0]);
+    expect(bars[0].width).toBe(100);
+  });
+
+  it('one giant order does not flatten the others: the scale is capped at the 90th percentile level', () => {
+    const rows = depthRows({
+      asks: [],
+      bids: Array.from({ length: 10 }, (_, i) => level(40 - i, i === 0 ? 1000 : 10)),
+    }).bids;
+    const scale = barScale(rows);
+    expect(levelBar(rows[0], scale).width).toBe(100);
+    expect(levelBar(rows[5], scale).width).toBe(100);
   });
 });

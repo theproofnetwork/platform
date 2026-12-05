@@ -5,7 +5,8 @@ import { cn, SectionHeading } from '@/components/ui';
 import type { OutcomeLabel } from '@/components/market-types';
 import {
   cumulative,
-  cumulativeBar,
+  barScale,
+  levelBar,
   depthRows,
   levelRangeLabel,
   mirrorDepth,
@@ -103,7 +104,7 @@ export function BookDepthView({
     const drawn = nearest(all, NEAR);
     return { asks: cumulative(drawn.asks), bids: cumulative(drawn.bids), spread: spreadPct(all) };
   }, [view, outcome]);
-  const max = [...asks, ...bids].reduce((m, r) => (r.totalMicro > m ? r.totalMicro : m), 0n);
+  const max = barScale([...asks, ...bids].map((r) => r.row));
   const last = price === undefined ? null : outcome === 'yes' ? price : 1 - price;
 
   return (
@@ -197,13 +198,11 @@ function Row({
   onPick?: (side: 'buy' | 'sell', level: number) => void;
 }) {
   const { row } = r;
-  const bar = cumulativeBar(r, max);
+  const bar = levelBar(r.row, max);
   const maker = row.makerTakenMicro + row.makerOpenMicro;
   const label = levelRangeLabel(row.from, row.to);
   const tip = `Market maker ${shares(maker, 1)} · Others ${shares(row.othersMicro, 1)} · Yours ${shares(row.yoursMicro, 1)}`;
   const color = tone === 'ask' ? 'text-down' : 'text-up';
-  // A part of the bar as a share of the bar.
-  const of = (part: number) => (bar.width > 0 ? (part / bar.width) * 100 : 0);
   const tint = tone === 'ask' ? 'bg-down' : 'bg-up';
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
@@ -212,7 +211,7 @@ function Row({
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
         <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
           <span className={cn('h-full flex-1 opacity-30', tint)} />
-          <span className={cn('h-full', PART.yours.swatch)} style={{ width: `${of(bar.yours)}%` }} />
+          <span className={cn('h-full opacity-50', PART.yours.swatch)} style={{ width: `${bar.yours}%` }} />
         </span>
       </span>
       <span role="cell" className="relative flex items-center gap-1">
