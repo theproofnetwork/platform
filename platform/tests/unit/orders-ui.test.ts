@@ -535,7 +535,7 @@ describe('limit orders: errors as sentences (F-219)', () => {
     expect(refused('limit_orders_unsupported')).toBe('This market has no book, so it takes no limit orders.');
     expect(refused('insufficient_balance')).toContain('puts its cost on hold');
     expect(refused('insufficient_shares')).toContain('not on hold for another open order');
-    expect(refused('too_many_fills')).toContain('too many other orders');
+    expect(refused('too_many_fills')).toContain('too many orders at once');
   });
 
   it('F-219-orders-36: a price outside the book is told as the book’s range; codes the order box knows come from it', () => {
