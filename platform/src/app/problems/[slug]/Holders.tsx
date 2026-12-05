@@ -1,12 +1,24 @@
 'use client';
 
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { AccountTick } from '@/components/AccountHandle';
 import type { MarketJson } from '@/components/market-types';
 import { OUTCOME } from '@/components/outcome';
 import { BlockSkeleton } from '@/components/Skeleton';
-import { Badge, Button, EmptyState, Fine, ScrollArea, Table, TableBody, Td, Th } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Fine,
+  ScrollArea,
+  SegmentedControl,
+  Table,
+  TableBody,
+  Td,
+  Th,
+} from '@/components/ui';
 import { forecastLabel } from '@/lib/forecast';
 import { shares, showsAsZero, signedCompactMoney } from '@/lib/format';
 import { userPath } from '@/lib/paths';
@@ -29,6 +41,9 @@ export interface HoldersJson {
 }
 
 type Holder = HoldersJson['items'][number];
+type Side = 'yes' | 'no';
+type HolderFilter = 'all' | Side;
+type HolderSort = { by: 'total' | Side; direction: 'ascending' | 'descending' };
 
 const holderRequest = (market: MarketJson) => `${market.id}:${market.status}:${market.orderCount}`;
 
@@ -100,6 +115,8 @@ export function ProblemHolders({
   const visible = picked ? [picked] : markets;
   const request = visible.map(holderRequest).join(',');
   const scope = picked?.id ?? 'all';
+  const [filter, setFilter] = useState<HolderFilter>('all');
+  const [sort, setSort] = useState<HolderSort>({ by: 'total', direction: 'descending' });
   const [results, setResults] = useState<{
     scope: string;
     markets: Map<string, HoldersJson>;
@@ -132,21 +149,37 @@ export function ProblemHolders({
   const current = results?.scope === scope ? results : null;
   return (
     <>
-      {picked && markets.length > 1 && (
-        <p className="mb-2 flex items-center gap-2 font-sans text-[13px] text-muted">
-          <MarketDot color={colorOf(picked.id)} />
-          Holders {options.find((market) => market.id === picked.id)?.label ?? picked.label}
-          <Button type="button" variant="link" onClick={onClear}>
-            show all
-          </Button>
-        </p>
-      )}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        {picked && markets.length > 1 && (
+          <p className="flex items-center gap-2 font-sans text-[13px] text-muted">
+            <MarketDot color={colorOf(picked.id)} />
+            Holders {options.find((market) => market.id === picked.id)?.label ?? picked.label}
+            <Button type="button" variant="link" onClick={onClear}>
+              show all
+            </Button>
+          </p>
+        )}
+        <SegmentedControl
+          aria-label="Filter holders by outcome"
+          className="ml-auto w-fit"
+          value={filter}
+          onValueChange={setFilter}
+          options={[
+            { value: 'all', label: 'All', selectedClassName: 'px-2.5' },
+            { value: 'yes', label: 'YES', selectedClassName: 'px-2.5' },
+            { value: 'no', label: 'NO', selectedClassName: 'px-2.5' },
+          ]}
+        />
+      </div>
       {current ? (
         <>
           {current.failed && <Fine>Some market holders could not be loaded.</Fine>}
           {(current.markets.size > 0 || !current.failed) && (
             <MarketHoldersTable
-              key={scope}
+              key={`${scope}:${filter}`}
+              filter={filter}
+              sort={sort}
+              onSort={setSort}
               markets={options.flatMap((market) => {
                 const data = current.markets.get(market.id);
                 return data ? [{ ...market, data }] : [];
@@ -174,11 +207,17 @@ function MarketDot({ color }: { color?: string }) {
 
 export function MarketHoldersTable({
   markets,
+  filter,
+  sort,
+  onSort,
   colorOf,
   focusId,
   onHover,
 }: {
   markets: { id: string; label: string; data: HoldersJson }[];
+  filter: HolderFilter;
+  sort: HolderSort;
+  onSort: (sort: HolderSort) => void;
   colorOf?: (id: string) => string;
   focusId?: string | null;
   onHover?: (id: string | null) => void;
@@ -191,34 +230,54 @@ export function MarketHoldersTable({
       return { market, holder, yes, no, total: yes + no };
     }),
   );
-  rows.sort((a, b) =>
-    a.total === b.total ? a.holder.handle.localeCompare(b.holder.handle) : a.total > b.total ? -1 : 1,
-  );
   if (rows.length === 0) {
     const voided = markets.length === 1 && markets[0].data.status === 'voided';
     return <EmptyState>{voided ? 'Voided: nobody holds it.' : 'Nobody holds it yet.'}</EmptyState>;
   }
+  const visible = filter === 'all' ? rows : rows.filter((row) => row[filter] > 0n);
+  visible.sort((a, b) => {
+    const x = a[sort.by];
+    const y = b[sort.by];
+    if (x === y) return a.holder.handle.localeCompare(b.holder.handle);
+    const order = x < y ? -1 : 1;
+    return sort.direction === 'ascending' ? order : -order;
+  });
   const hasResults = markets.some((market) => market.data.status === 'resolved');
   const total = markets.reduce((count, market) => count + market.data.total, 0);
   return (
     <>
       <ScrollArea axis="y" scrollClassName="max-h-[22rem] overflow-x-auto">
         <Table aria-label="Market holders">
-          <thead>
+          <thead className="sticky top-0 z-10 bg-bg">
             <tr>
               <Th>Account</Th>
               <Th className="max-sm:hidden">Market</Th>
-              <Th numeric>
-                <span className={OUTCOME.yes.text}>YES</span>
-              </Th>
-              <Th numeric>
-                <span className={OUTCOME.no.text}>NO</span>
-              </Th>
+              {(['yes', 'no'] as const).map((side) => {
+                const order = sort.by === side ? sort.direction : undefined;
+                const Arrow = order === 'descending' ? ArrowDown : order === 'ascending' ? ArrowUp : ArrowUpDown;
+                return (
+                  <Th key={side} numeric aria-sort={order}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="text"
+                      className={`inline-flex items-center gap-1 ${OUTCOME[side].text}`}
+                      aria-label={`Sort by ${side.toUpperCase()} shares`}
+                      onClick={() =>
+                        onSort({ by: side, direction: order === 'descending' ? 'ascending' : 'descending' })
+                      }
+                    >
+                      {side.toUpperCase()}
+                      <Arrow aria-hidden="true" className="size-3" />
+                    </Button>
+                  </Th>
+                );
+              })}
               {hasResults && <Th numeric>Made</Th>}
             </tr>
           </thead>
           <TableBody>
-            {rows.slice(0, shown).map(({ market, holder, yes, no }) => {
+            {visible.slice(0, shown).map(({ market, holder, yes, no }) => {
               const marketName = (
                 <>
                   <MarketDot color={colorOf?.(market.id)} /> {market.label}
@@ -249,7 +308,10 @@ export function MarketHoldersTable({
           </TableBody>
         </Table>
       </ScrollArea>
-      {shown < rows.length && (
+      {visible.length === 0 && filter !== 'all' && (
+        <EmptyState>No holders of {filter.toUpperCase()} shares in this view.</EmptyState>
+      )}
+      {shown < visible.length && (
         <Button type="button" variant="link" className="mt-1 font-sans text-xs" onClick={() => setShown((n) => n + 30)}>
           Load more
         </Button>

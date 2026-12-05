@@ -46,7 +46,8 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   so they share the chart tabs and follow the market selection. Book is available on problems with a book market
   and shows every level in a scrollable pane that opens at the spread.
   Trades and Holders span all markets until a market is picked. The Holders table lists each account separately for
-  each market so its shares and realised profit stay attached to that market.
+  each market so its shares and realised profit stay attached to that market. The outcome filter and share-column sort
+  apply to the accounts in that market selection.
   The inline trading widget shares a right pane between the single-market ticket and timeline staging so the ticket
   doesn't extend the problem header. Both forms keep their drafts when switching. A book price opens the ticket with
   that limit price, and dragging a timeline dot opens the staged trades. The default layout keeps its trade sheet on a phone.

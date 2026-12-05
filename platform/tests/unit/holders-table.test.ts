@@ -149,6 +149,9 @@ describe('the pro Holders table', () => {
   it('keeps an account’s shares and realised profit on separate market rows', () => {
     const html = renderToStaticMarkup(
       createElement(MarketHoldersTable, {
+        filter: 'all',
+        sort: { by: 'total', direction: 'descending' },
+        onSort: () => {},
         markets: [
           {
             id: 'later',
@@ -182,5 +185,35 @@ describe('the pro Holders table', () => {
     expect(rows[1]).toContain('@bob');
     expect(rows[1]).toContain('by 1 Jun 2027');
     expect(rows[1]).toContain('+14');
+  });
+
+  it('filters positive positions and sorts by the chosen share column in either direction', () => {
+    const items = [
+      holder('yes-only'),
+      holder('no-large', { positions: [{ outcome: 'no', sharesMicro: '17000000' }] }),
+      holder('both', {
+        positions: [
+          { outcome: 'yes', sharesMicro: '21000000' },
+          { outcome: 'no', sharesMicro: '2000000' },
+        ],
+      }),
+    ];
+    const markets: Parameters<typeof MarketHoldersTable>[0]['markets'] = [
+      { id: 'm', label: 'by 1 Dec 2027', data: { status: 'open', resolvedOutcome: null, total: items.length, items } },
+    ];
+    const renderOutcome = (filter: 'yes' | 'no', direction: 'ascending' | 'descending') =>
+      renderToStaticMarkup(
+        createElement(MarketHoldersTable, {
+          markets,
+          filter,
+          sort: { by: filter, direction },
+          onSort: () => {},
+        }),
+      );
+    const noAscending = renderOutcome('no', 'ascending');
+    expect(names(noAscending)).toEqual(['both', 'no-large']);
+    expect(noAscending).toMatch(/aria-sort="ascending"[^>]*><button[^>]*aria-label="Sort by NO shares"/);
+    expect(names(renderOutcome('no', 'descending'))).toEqual(['no-large', 'both']);
+    expect(names(renderOutcome('yes', 'descending'))).toEqual(['both', 'yes-only']);
   });
 });
