@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { InstitutionsTable, type InstitutionColumn } from '@/app/institutions/InstitutionsTable';
+import { BookDepthView } from '@/app/problems/[slug]/BookDepth';
+import { MakerState } from '@/app/problems/[slug]/MakerState';
 import { RankingTable, type RankRow } from '@/app/ranking/RankingRows';
 import { PhoneSheet, Table, TableBody, Td } from '@/components/ui';
 
@@ -125,5 +127,20 @@ describe('the sheet on a phone', () => {
     expect(html).toContain('Yes 35%');
     // No backdrop while it is closed.
     expect(html).not.toContain('bg-ink/40');
+  });
+});
+
+/** Issue #333 with the book markets (#219): the maker line and the book keep 44 px targets on a phone only. */
+describe('book market pieces on a phone', () => {
+  it('I333: the "?" of the maker line is a 44 px target on a phone', () => {
+    const html = renderToStaticMarkup(createElement(MakerState, { state: { phase: 'quoting', withdrawn: 0 } }));
+    expect(html).toContain('max-sm:min-h-11 max-sm:min-w-11');
+  });
+
+  it('I333: the Yes/No toggle of the book is 44 px tall on a phone and as before on a wider screen', () => {
+    const html = renderToStaticMarkup(
+      createElement(BookDepthView, { view: null, failed: false, maker: { phase: 'quoting', withdrawn: 0 } }),
+    );
+    expect(html).toContain('min-h-7 px-3 max-sm:min-h-11 max-sm:px-5');
   });
 });

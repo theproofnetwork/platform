@@ -182,6 +182,40 @@ describe.skipIf(!local || !chromePath)('phones (#333)', () => {
     },
   );
 
+  it(
+    'I333: a book market on a phone: the sheet bar has the Yes/No price, the ticket and the book are 44 px targets, no sideways scroll',
+    { timeout: 120_000 },
+    async () => {
+      const page = await openPage('about:blank');
+      pages.push(page);
+      await signIn(page);
+      // The seed's book market (#219): twin-primes-2027-09-30 of problem 101.
+      await open(page, '/problems/101?market=twin-primes-2027-09-30', 360);
+      expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
+      const opener = `[...document.querySelectorAll('button[aria-expanded][aria-controls]')].pop()`;
+      // A book market shows its reference price, Yes and No, in the bar.
+      expect(await page.evaluate<string>(`${opener}.parentElement.textContent`)).toMatch(
+        /Yes \d+(\.\d+)?% · No \d+(\.\d+)?%/,
+      );
+      await page.evaluate(`${opener}.click()`);
+      await sleep(400);
+      // Every control of the ticket and of the book is 44 px tall (a text link may be narrower, not shorter).
+      const small = await page.evaluate<string[]>(`(() => {
+        const roots = [document.querySelector('section[aria-label="Trade"]'), document.querySelector('section[aria-label="The book"]')];
+        const out = [];
+        for (const root of roots.filter(Boolean)) {
+          for (const el of root.querySelectorAll('button, [role=tab], select, input:not([type=hidden])')) {
+            const r = el.getBoundingClientRect();
+            if (r.width > 0 && r.height < 43.5) out.push(el.tagName.toLowerCase() + ' ' + (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 30) + ' ' + Math.round(r.height));
+          }
+        }
+        return out;
+      })()`);
+      expect(small).toEqual([]);
+      expect(await page.evaluate<number>('document.documentElement.scrollWidth')).toBeLessThanOrEqual(360);
+    },
+  );
+
   it('I333: a tap opens a tooltip on a phone', { timeout: 120_000 }, async () => {
     const page = await openPage('about:blank');
     pages.push(page);

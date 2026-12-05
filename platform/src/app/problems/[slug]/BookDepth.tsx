@@ -118,7 +118,7 @@ export function BookDepthView({
               aria-pressed={outcome === o}
               onClick={() => onOutcome?.(o)}
               className={cn(
-                'min-h-7 px-3 max-sm:min-h-9',
+                'min-h-7 px-3 max-sm:min-h-11 max-sm:px-5',
                 outcome === o ? 'bg-ink text-bg' : 'text-muted hover:text-ink',
               )}
             >
@@ -147,7 +147,7 @@ export function BookDepthView({
           <div
             role="row"
             aria-label="Spread and last price"
-            className="flex h-[22px] items-center justify-between border-y border-rule bg-highlight px-2 text-muted"
+            className="flex h-[22px] items-center justify-between border-y border-rule bg-highlight px-2 text-muted max-sm:h-8"
           >
             <span>Spread {spread === null ? '–' : `${spread.toFixed(1)}%`}</span>
             <span>Last {last === null ? '–' : pct(last, true)}</span>
@@ -208,18 +208,18 @@ function Row({
   // The price a click takes: for a band, the end nearest the price.
   const level = tone === 'ask' ? row.from : row.to;
   return (
-    <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2">
+    <div role="row" title={tip} className="relative grid h-[22px] grid-cols-3 items-center px-2 max-sm:h-11">
       <span aria-hidden className="absolute inset-y-px right-0 left-0 flex">
         <span className="flex h-full" style={{ width: `${Math.min(100, bar.width)}%` }}>
           <span className={cn('h-full flex-1 opacity-30', tint)} />
           <span className={cn('h-full', PART.yours.swatch)} style={{ width: `${of(bar.yours)}%` }} />
         </span>
       </span>
-      <span role="cell" className="relative flex items-center gap-1">
+      <span role="cell" className="relative flex items-center gap-1 max-sm:self-stretch">
         {onPick ? (
           <button
             type="button"
-            className={cn('cursor-pointer hover:underline max-sm:min-h-[22px]', color)}
+            className={cn('cursor-pointer hover:underline max-sm:h-full max-sm:min-w-16 max-sm:text-left', color)}
             onClick={() => onPick(tone === 'ask' ? 'buy' : 'sell', level)}
             aria-label={`${tone === 'ask' ? 'Buy' : 'Sell'} ${outcome.toUpperCase()} at ${levelRangeLabel(level, level)}`}
           >

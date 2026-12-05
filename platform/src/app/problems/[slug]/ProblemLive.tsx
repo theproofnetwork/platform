@@ -520,8 +520,8 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                   bar={
                     <>
                       {several && <span className="block font-sans text-xs text-muted">{tradeMarket.label}</span>}
-                      Yes {pct(tradeMarket.outcomes.find((o) => o.label === 'yes')?.price ?? 0.5)} · No{' '}
-                      {pct(tradeMarket.outcomes.find((o) => o.label === 'no')?.price ?? 0.5)}
+                      {/* A book market's price is its reference price (#219), as everywhere on the page. */}
+                      Yes {pct(yesOf(tradeMarket))} · No {pct(1 - yesOf(tradeMarket))}
                     </>
                   }
                 >
