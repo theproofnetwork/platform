@@ -5,6 +5,7 @@ import { accounts, institutionLogos } from '@/db/schema';
 import { chooseInstitutionDomain, registrableDomain } from '@/lib/institution-domain';
 import {
   logoUserAgent,
+  LOGO_FETCHER_CHANGED_AT,
   LOGO_NEGATIVE_DAYS,
   LOGO_PAUSE_MS,
   LOGO_REFRESH_DAYS,
@@ -14,6 +15,7 @@ import { STAFF_EMAIL_DOMAIN } from '@/lib/staff';
 import { discoverIcon, revalidateIcon, type FetchDeps, type FoundIcon } from './favicon-fetch';
 import { institutionForEmail } from './institution-domains';
 import type { Db } from './ledger';
+import { background, onWorkers } from './runtime';
 import { rankedInstitutions } from './views';
 
 /**
@@ -151,6 +153,16 @@ export function defaultFetchDeps(extra: Partial<FetchDeps> = {}): FetchDeps {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * The icon of the institution a new account is from, right after the account is made, if it has none yet: the first
+ * person from a university sees its icon at once, not after the daily job. After the response, so signing up never
+ * waits on another site. On Workers only: a script or a test that makes accounts asks nobody's site.
+ */
+export function fetchLogoSoon(name: string): void {
+  if (!onWorkers()) return;
+  background('institution logo', () => refreshInstitutionLogos({ deps: defaultFetchDeps(), names: [name], limit: 1 }));
+}
+
 export interface RefreshReport {
   /** Institutions looked at this run. */
   looked: number;
@@ -177,6 +189,8 @@ export async function refreshInstitutionLogos(options: {
   database?: Db;
   now?: Date;
   limit?: number;
+  /** Only these institutions (the one a new account is from), if they need a look; all by default. */
+  names?: readonly string[];
   log?: (line: string) => void;
 }): Promise<RefreshReport> {
   const database = options.database ?? getDb();
@@ -184,7 +198,8 @@ export async function refreshInstitutionLogos(options: {
   const limit = options.limit ?? LOGOS_PER_RUN;
   const log = options.log ?? ((line: string) => console.log(`institutions:logos: ${line}`));
 
-  const shown = (await rankedInstitutions(database)).map((i) => i.name);
+  const only = options.names ? new Set(options.names) : null;
+  const shown = (await rankedInstitutions(database)).map((i) => i.name).filter((name) => !only || only.has(name));
   const rows = await database
     .select({
       name: institutionLogos.name,
@@ -206,7 +221,12 @@ export async function refreshInstitutionLogos(options: {
     const row = byName.get(name);
     if (!row) due.push({ name, rank: 0 });
     else if (row.blocked) continue;
-    else if (!row.has && row.notFoundAt && now.getTime() - row.notFoundAt.getTime() >= LOGO_NEGATIVE_DAYS * DAY_MS) {
+    else if (
+      !row.has &&
+      row.notFoundAt &&
+      (now.getTime() - row.notFoundAt.getTime() >= LOGO_NEGATIVE_DAYS * DAY_MS ||
+        row.notFoundAt < LOGO_FETCHER_CHANGED_AT)
+    ) {
       due.push({ name, rank: 1 });
     } else if (row.has && (!row.fetchedAt || now.getTime() - row.fetchedAt.getTime() >= LOGO_REFRESH_DAYS * DAY_MS)) {
       due.push({ name, rank: 2 });
@@ -298,6 +318,10 @@ export async function refreshInstitutionLogos(options: {
       if (result.ok) {
         await keep(name, domain, result.icon);
         log(`${name}: icon from ${domain}`);
+      } else if (result.transient) {
+        // Nothing answered: nothing is written, so the next run asks again rather than in 30 days.
+        report.failed += 1;
+        log(`${name}: ${domain} did not answer (${result.reason}); asking again next run`);
       } else {
         await none(name, `${domain}: ${result.reason}`);
       }

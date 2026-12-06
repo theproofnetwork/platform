@@ -12,8 +12,8 @@ import { institutionLogoPath, markFor } from '@/lib/institution-mark';
 /** What an icon is served with, what the fetcher calls itself, and the link to have an icon removed. */
 
 describe('the User-Agent of the icon fetcher', () => {
-  it('I-icon-66: a plain product token by default, no address and no link', () => {
-    expect(DEFAULT_LOGO_USER_AGENT).toBe('qedmarket-logo-cache/1.0');
+  it('I-icon-66: a product token in the form crawlers use by default, no address and no link', () => {
+    expect(DEFAULT_LOGO_USER_AGENT).toBe('Mozilla/5.0 (compatible; qedmarket-logo-cache/1.0)');
     expect(DEFAULT_LOGO_USER_AGENT).not.toMatch(/@|https?:|\+/);
     for (const unset of [undefined, null, '', '   ']) expect(logoUserAgent(unset)).toBe(DEFAULT_LOGO_USER_AGENT);
   });

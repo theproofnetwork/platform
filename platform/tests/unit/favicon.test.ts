@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   checkIcon,
@@ -160,6 +161,31 @@ describe('what is kept', () => {
     }
   });
 
+  it('I-icon-112: an ICO of bitmaps becomes a PNG of its largest one, with the AND mask as transparency', () => {
+    // A 2×2 bitmap of 24 bits, rows bottom-up: red, green on the top row; blue, white below; the top-left transparent.
+    const header = new Uint8Array(40);
+    const v = new DataView(header.buffer);
+    v.setUint32(0, 40, true);
+    v.setInt32(4, 2, true);
+    v.setInt32(8, 4, true); // twice the height: the mask is counted
+    v.setUint16(12, 1, true);
+    v.setUint16(14, 24, true);
+    // Rows padded to 4 bytes, BGR. Bottom row first: blue, white.
+    const pixels = new Uint8Array([255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0]);
+    // Mask rows padded to 4 bytes, bottom row first: none transparent; the top row's first pixel transparent.
+    const mask = new Uint8Array([0, 0, 0, 0, 0x80, 0, 0, 0]);
+    const entry = new Uint8Array([...header, ...pixels, ...mask]);
+    const verdict = checkIcon(ico([{ size: 2, data: entry }]), 'image/x-icon');
+    expect(verdict).toMatchObject({ ok: true, mime: 'image/png' });
+    const bytes = verdict.ok ? verdict.bytes : new Uint8Array();
+    const view = new DataView(bytes.buffer, bytes.byteOffset);
+    expect([view.getUint32(16), view.getUint32(20)]).toEqual([2, 2]);
+    // The pixels, read back through zlib: each row a filter byte, then RGBA.
+    const idat = bytes.subarray(41, 41 + view.getUint32(33));
+    const raw = inflateSync(idat);
+    expect([...raw]).toEqual([0, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255]);
+  });
+
   it('I-icon-34: an icon served as image/x-icon may hold a PNG, an ICO becomes its largest PNG', () => {
     expect(checkIcon(png(), 'image/x-icon')).toMatchObject({ ok: true, mime: 'image/png' });
     expect(checkIcon(png(), 'image/vnd.microsoft.icon')).toMatchObject({ ok: true, mime: 'image/png' });
@@ -172,7 +198,7 @@ describe('what is kept', () => {
     expect(verdict.ok && verdict.bytes.length).toBe(200);
     expect(checkIcon(ico([{ size: 16, data: bitmap() }]), 'image/x-icon')).toEqual({
       ok: false,
-      reason: 'ICO without a PNG',
+      reason: 'ICO with no picture we can read',
     });
     expect(checkIcon(file, 'image/png')).toMatchObject({ ok: false });
   });
