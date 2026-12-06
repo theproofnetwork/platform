@@ -10,6 +10,12 @@
 
 /** How long a name with no icon is left alone before it is looked up again, in days. */
 export const LOGO_NEGATIVE_DAYS = 30;
+/**
+ * A "not found" written before this is looked at again on the next run, not after {@link LOGO_NEGATIVE_DAYS}: set a few
+ * days past the deploy of a fetcher that finds more icons, so what the old one missed is found at once. Last: bitmap
+ * ICOs, a home page on another site and a crawler's user agent. Until then a name with no icon is asked about daily.
+ */
+export const LOGO_FETCHER_CHANGED_AT = new Date('2026-12-10T00:00:00Z');
 /** How long a kept icon is trusted before it is asked for again (with a conditional request), in days. */
 export const LOGO_REFRESH_DAYS = 90;
 /** The most institutions looked up in one run: the daily job, or `npm run institutions:logos`. */
@@ -18,11 +24,14 @@ export const LOGOS_PER_RUN = 20;
 export const LOGO_PAUSE_MS = 500;
 /** The longest a request may take, in milliseconds. */
 export const LOGO_TIMEOUT_MS = 5_000;
-/** The most redirects followed, each only to the same site. */
+/** The most redirects followed. */
 export const LOGO_MAX_REDIRECTS = 3;
 
-/** What the fetcher calls itself when `LOGO_FETCH_USER_AGENT` is not set: a plain product token, no address, no link. */
-export const DEFAULT_LOGO_USER_AGENT = 'qedmarket-logo-cache/1.0';
+/**
+ * What the fetcher calls itself when `LOGO_FETCH_USER_AGENT` is not set: a product token, no address, no link, in the
+ * `Mozilla/5.0 (compatible; …)` form crawlers use. Some university sites refuse a bare token with a 403 (Princeton's does).
+ */
+export const DEFAULT_LOGO_USER_AGENT = 'Mozilla/5.0 (compatible; qedmarket-logo-cache/1.0)';
 
 /** The setting's value as a `User-Agent`: printable ASCII, at most 200 characters, else the default. */
 export function logoUserAgent(setting: string | undefined | null): string {

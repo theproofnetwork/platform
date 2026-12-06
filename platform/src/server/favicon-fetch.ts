@@ -1,5 +1,6 @@
 import { checkIcon, ICON_MAX_BYTES, iconCandidates, rankIcons, type IconMime } from '@/lib/favicon';
 import { LOGO_MAX_REDIRECTS, LOGO_TIMEOUT_MS } from '@/lib/institution-logo';
+import { registrableDomain } from '@/lib/institution-domain';
 import { hostRefusal, isPublicIp, isSameSite } from '@/lib/ssrf';
 
 /**
@@ -7,8 +8,9 @@ import { hostRefusal, isPublicIp, isSameSite } from '@/lib/ssrf';
  * asks a stranger's site for a file, so every request is held to rules (`guardedGet`) and every answer is vetted
  * (`lib/favicon.ts`) before it is kept.
  *
- * What a request may do: https only, the default port, no credentials; to `domain` or a name below it and nowhere
- * else, also after a redirect (at most {@link LOGO_MAX_REDIRECTS}); never to an IP literal, `localhost` or an
+ * What a request may do: https only, the default port, no credentials; to `domain` or a name below it, also after a
+ * redirect (at most {@link LOGO_MAX_REDIRECTS}). The one exception is the home page, which may redirect to another site
+ * (uw.edu sends every visitor to www.washington.edu): that site is then the institution's too, for its icons. Never to an IP literal, `localhost` or an
  * internal-looking name; never to a name that resolves to a private, loopback, link-local, carrier-grade NAT or metadata
  * address, where the runtime can look a name up (`deps.resolve`, Node). It reads at most {@link ICON_MAX_BYTES} of an
  * answer, and gives up after {@link LOGO_TIMEOUT_MS}.
@@ -74,14 +76,14 @@ async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Arr
   return { bytes, truncated };
 }
 
-/** Throws {@link FetchRefused} unless `url` may be asked for: see the rules above. */
-async function allowed(url: URL, domain: string, deps: FetchDeps): Promise<void> {
+/** Throws {@link FetchRefused} unless `url` may be asked for: see the rules above. `sites`: null for any public one. */
+async function allowed(url: URL, sites: readonly string[] | null, deps: FetchDeps): Promise<void> {
   if (url.protocol !== 'https:') throw new FetchRefused('not https');
   if (url.username || url.password) throw new FetchRefused('credentials in the address');
   if (url.port !== '') throw new FetchRefused('not the default port');
   const refusal = hostRefusal(url.hostname);
   if (refusal) throw new FetchRefused(refusal);
-  if (!isSameSite(url.hostname, domain)) throw new FetchRefused('another site');
+  if (sites && !sites.some((site) => isSameSite(url.hostname, site))) throw new FetchRefused('another site');
   if (deps.resolve) {
     const addresses = await deps.resolve(url.hostname);
     if (addresses.length === 0 || !addresses.every(isPublicIp)) throw new FetchRefused('not a public address');
@@ -95,13 +97,15 @@ async function allowed(url: URL, domain: string, deps: FetchDeps): Promise<void>
  */
 export async function guardedGet(
   start: string,
-  domain: string,
+  /** The sites it may ask: a domain each, and the names below it. `null`: any public site (only the home page). */
+  sites: string | readonly string[] | null,
   deps: FetchDeps,
   options: { accept: string; max: number; ifNoneMatch?: string | null; ifModifiedSince?: string | null },
 ): Promise<Got> {
   let url = new URL(start);
+  const allowedSites = typeof sites === 'string' ? [sites] : sites;
   for (let hop = 0; ; hop++) {
-    await allowed(url, domain, deps);
+    await allowed(url, allowedSites, deps);
     await deps.pace?.();
     const headers: Record<string, string> = { 'User-Agent': deps.userAgent, Accept: options.accept };
     if (options.ifNoneMatch) headers['If-None-Match'] = options.ifNoneMatch;
@@ -143,7 +147,8 @@ export interface FoundIcon {
   lastModified: string | null;
 }
 
-export type IconResult = { ok: true; icon: FoundIcon } | { ok: false; reason: string };
+/** `transient`: no site answered at all (a timeout, a network error), so nothing was learned: ask again soon. */
+export type IconResult = { ok: true; icon: FoundIcon } | { ok: false; reason: string; transient: boolean };
 
 /** How many candidates are tried for one site. */
 const TRIES = 4;
@@ -159,15 +164,18 @@ const isHtml = (contentType: string | null) => /^(text\/html|application\/xhtml\
 export async function discoverIcon(domain: string, deps: FetchDeps): Promise<IconResult> {
   let page: { url: string; html: string } | null = null;
   const reasons: string[] = [];
+  let answered = false;
   const note = (reason: string) => {
     if (!reasons.includes(reason)) reasons.push(reason);
   };
   for (const start of [`https://${domain}/`, `https://www.${domain}/`]) {
     try {
-      const got = await guardedGet(start, domain, deps, {
+      // The address is the institution's own; a redirect from it may go to another site (see above).
+      const got = await guardedGet(start, null, deps, {
         accept: 'text/html,application/xhtml+xml',
         max: ICON_MAX_BYTES,
       });
+      answered = true;
       if (got.status === 200 && isHtml(got.contentType)) {
         page = { url: got.url, html: new TextDecoder('utf-8').decode(got.bytes) };
         break;
@@ -178,12 +186,16 @@ export async function discoverIcon(domain: string, deps: FetchDeps): Promise<Ico
     }
   }
   const base = page?.url ?? `https://${domain}/`;
+  // Where the home page ended up is the institution's site too: its icons may be on either.
+  const pageHost = new URL(base).hostname;
+  const sites = [domain, registrableDomain(pageHost) ?? pageHost];
   const wanted = rankIcons(page ? iconCandidates(page.html, page.url) : []).map((c) => c.url);
   const fallback = new URL('/favicon.ico', base).toString();
   const urls = [...wanted.filter((u) => u !== fallback), fallback].slice(0, TRIES);
   for (const url of urls) {
     try {
-      const got = await guardedGet(url, domain, deps, { accept: 'image/*', max: ICON_MAX_BYTES });
+      const got = await guardedGet(url, sites, deps, { accept: 'image/*', max: ICON_MAX_BYTES });
+      answered = true;
       if (got.status !== 200) {
         note(`icon answered ${got.status}`);
       } else if (got.truncated) {
@@ -206,7 +218,7 @@ export async function discoverIcon(domain: string, deps: FetchDeps): Promise<Ico
       note(err instanceof FetchRefused ? `refused: ${err.message}` : 'icon unreachable');
     }
   }
-  return { ok: false, reason: reasons.slice(0, 3).join('; ') };
+  return { ok: false, reason: reasons.slice(0, 3).join('; '), transient: !answered };
 }
 
 export type Revalidation =
@@ -228,7 +240,9 @@ export async function revalidateIcon(
   deps: FetchDeps,
 ): Promise<Revalidation> {
   try {
-    const got = await guardedGet(sourceUrl, domain, deps, {
+    // The icon was vetted where it is: on the institution's domain, or the site its home page sends visitors to.
+    const sourceHost = new URL(sourceUrl).hostname;
+    const got = await guardedGet(sourceUrl, [domain, registrableDomain(sourceHost) ?? sourceHost], deps, {
       accept: 'image/*',
       max: ICON_MAX_BYTES,
       ifNoneMatch: previous.etag,

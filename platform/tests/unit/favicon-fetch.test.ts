@@ -39,7 +39,7 @@ describe('finding the icon of a site', () => {
     });
     expect(site.asked.map((a) => a.url)).toEqual(['https://example.edu/', 'https://example.edu/touch.png']);
     for (const a of site.asked) {
-      expect(a.headers.get('user-agent')).toBe('qedmarket-logo-cache/1.0');
+      expect(a.headers.get('user-agent')).toBe(DEFAULT_LOGO_USER_AGENT);
       expect(a.redirect).toBe('manual');
       expect([...a.headers.keys()].sort()).toEqual(['accept', 'user-agent']);
     }
@@ -95,7 +95,7 @@ describe('finding the icon of a site', () => {
       ),
     });
     const result = await discoverIcon(DOMAIN, depsFor(site.fetch));
-    expect(result).toEqual({ ok: false, reason: 'icon answered 404' });
+    expect(result).toEqual({ ok: false, reason: 'icon answered 404', transient: false });
     expect(site.asked).toHaveLength(1 + 4);
   });
 
@@ -133,12 +133,14 @@ describe('finding the icon of a site', () => {
     expect(await discoverIcon(DOMAIN, depsFor(wrongType.fetch))).toEqual({
       ok: false,
       reason: 'home page unreachable; content type does not match the file',
+      transient: false,
     });
 
     const tooLarge = fakeFetch({ 'https://example.edu/favicon.ico': image(png(ICON_MAX_BYTES + 1)) });
     expect(await discoverIcon(DOMAIN, depsFor(tooLarge.fetch))).toEqual({
       ok: false,
       reason: 'home page unreachable; icon too large',
+      transient: false,
     });
 
     const bitmapOnly = fakeFetch({
@@ -146,7 +148,8 @@ describe('finding the icon of a site', () => {
     });
     expect(await discoverIcon(DOMAIN, depsFor(bitmapOnly.fetch))).toEqual({
       ok: false,
-      reason: 'home page unreachable; ICO without a PNG',
+      reason: 'home page unreachable; ICO with no picture we can read',
+      transient: false,
     });
 
     const unsafe = fakeFetch({
@@ -158,6 +161,7 @@ describe('finding the icon of a site', () => {
     expect(await discoverIcon(DOMAIN, depsFor(unsafe.fetch))).toEqual({
       ok: false,
       reason: 'home page unreachable; unsafe SVG',
+      transient: false,
     });
   });
 
@@ -165,6 +169,8 @@ describe('finding the icon of a site', () => {
     const result = await discoverIcon(DOMAIN, depsFor(fakeFetch({}).fetch));
     expect(result.ok).toBe(false);
     expect(!result.ok && result.reason).toBe('home page unreachable; icon unreachable');
+    // Nothing answered: nothing was learned, so the job asks again on its next run.
+    expect(!result.ok && result.transient).toBe(true);
   });
 
   it('I-icon-51: a site that never answers is given up on after the time allowed', async () => {
@@ -199,7 +205,8 @@ describe('finding the icon of a site', () => {
     });
     expect(await discoverIcon(DOMAIN, depsFor(old.fetch))).toEqual({
       ok: false,
-      reason: 'ICO without a PNG; icon answered 404',
+      reason: 'ICO with no picture we can read; icon answered 404',
+      transient: false,
     });
     // A declared icon on another host (a CDN): refused, and not asked for.
     const cdn = fakeFetch({
@@ -209,6 +216,7 @@ describe('finding the icon of a site', () => {
     expect(await discoverIcon(DOMAIN, depsFor(cdn.fetch))).toEqual({
       ok: false,
       reason: 'refused: another site; icon answered 404',
+      transient: false,
     });
     expect(cdn.asked.map((a) => a.url)).not.toContain('https://cdn.other.org/f.ico');
     // A site that turns the job away from its home page and its icon: both are said, once each.
@@ -220,7 +228,31 @@ describe('finding the icon of a site', () => {
     expect(await discoverIcon(DOMAIN, depsFor(closed.fetch))).toEqual({
       ok: false,
       reason: 'home page answered 403; icon answered 403',
+      transient: false,
     });
+  });
+
+  it('I-icon-110: a home page that redirects to another site is followed, and its icons there are fetched', async () => {
+    // uw.edu sends every visitor to www.washington.edu, whose icon is on uw.edu again.
+    const site = fakeFetch({
+      'https://example.edu/': redirectTo('https://www.example-university.org/'),
+      'https://www.example-university.org/': html(
+        '<link rel="icon" href="https://static.example-university.org/i.png" sizes="64x64">' +
+          '<link rel="apple-touch-icon" href="https://cdn.other.org/t.png">',
+      ),
+      'https://static.example-university.org/i.png': image(png()),
+    });
+    const result = await discoverIcon(DOMAIN, depsFor(site.fetch));
+    expect(result.ok && result.icon.sourceUrl).toBe('https://static.example-university.org/i.png');
+    // A third site is still refused.
+    expect(site.asked.map((a) => a.url)).not.toContain('https://cdn.other.org/t.png');
+  });
+
+  it('I-icon-111: a home page may not redirect to a private or internal name', async () => {
+    const site = fakeFetch({ 'https://example.edu/': redirectTo('https://localhost/') });
+    const result = await discoverIcon(DOMAIN, depsFor(site.fetch));
+    expect(result.ok).toBe(false);
+    expect(site.asked.map((a) => a.url)).not.toContain('https://localhost/');
   });
 });
 

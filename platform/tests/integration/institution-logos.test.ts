@@ -35,7 +35,12 @@ import InstitutionsPage from '@/app/institutions/page';
 import { GET as logoRoute } from '@/app/institutions/[name]/logo/route';
 import { user as authUser } from '@/db/auth-schema';
 import { accounts, institutionLogos } from '@/db/schema';
-import { DEFAULT_LOGO_USER_AGENT, LOGO_NEGATIVE_DAYS, LOGO_REFRESH_DAYS } from '@/lib/institution-logo';
+import {
+  DEFAULT_LOGO_USER_AGENT,
+  LOGO_FETCHER_CHANGED_AT,
+  LOGO_NEGATIVE_DAYS,
+  LOGO_REFRESH_DAYS,
+} from '@/lib/institution-logo';
 import { setAdmin } from '@/server/admins';
 import type { FetchDeps } from '@/server/favicon-fetch';
 import {
@@ -59,7 +64,8 @@ afterAll(closePool);
 type Person = Awaited<ReturnType<typeof personWithToken>>;
 
 const DAY_MS = 86_400_000;
-const T0 = new Date('2026-06-01T12:00:00Z');
+// After `LOGO_FETCHER_CHANGED_AT`, so a "not found" waits its 30 days; I-icon-114 is the one before it.
+const T0 = new Date('2027-01-04T12:00:00Z');
 const later = (days: number) => new Date(T0.getTime() + days * DAY_MS);
 const quiet = () => {};
 
@@ -269,6 +275,68 @@ describe('the daily job', () => {
     expect(row.notFoundReason).toMatch(/^bare\.edu: /);
     expect(await institutionLogoNames(db)).toEqual(new Set());
     expect((await getLogo('Bare%20College')).status).toBe(404);
+  });
+
+  it('I-icon-113: a site that does not answer at all is asked again on the next run, not in 30 days', async () => {
+    await twoAt('Down College', 'down.edu');
+    const down = await refreshInstitutionLogos({
+      deps: depsFor(fakeFetch({}).fetch),
+      database: db,
+      now: T0,
+      log: quiet,
+    });
+    expect(down).toEqual({ looked: 1, found: [], notFound: 0, failed: 1 });
+    expect(await rowOf('Down College')).toBeUndefined();
+    const up = await refreshInstitutionLogos({
+      deps: depsFor(siteAt('down.edu').fetch),
+      database: db,
+      now: later(1),
+      log: quiet,
+    });
+    expect(up.found).toEqual(['Down College']);
+  });
+
+  it('I-icon-114: a "not found" from before the fetcher last changed is looked at again on the next run', async () => {
+    await twoAt('Old College', 'old.edu');
+    const before = new Date(LOGO_FETCHER_CHANGED_AT.getTime() - DAY_MS);
+    const bare = fakeFetch({ 'https://old.edu/': { type: 'text/html', body: page('') } });
+    await refreshInstitutionLogos({ deps: depsFor(bare.fetch), database: db, now: before, log: quiet });
+    expect(await rowOf('Old College')).toMatchObject({ notFoundAt: before });
+    // The next day, not 30 days later: the new fetcher may find what the old one missed.
+    const again = await refreshInstitutionLogos({
+      deps: depsFor(siteAt('old.edu').fetch),
+      database: db,
+      now: new Date(before.getTime() + DAY_MS),
+      log: quiet,
+    });
+    expect(again.found).toEqual(['Old College']);
+  });
+
+  it('I-icon-115: a run for one institution (a new account’s) looks at that one only', async () => {
+    await twoAt('First College', 'first.edu', 'f');
+    await twoAt('Second College', 'second.edu', 's');
+    const site = fakeFetch({
+      'https://first.edu/': { type: 'text/html', body: page('<link rel="apple-touch-icon" href="/touch.png">') },
+      'https://first.edu/touch.png': { type: 'image/png', body: png() },
+    });
+    const one = await refreshInstitutionLogos({
+      deps: depsFor(site.fetch),
+      database: db,
+      now: T0,
+      names: ['First College'],
+      log: quiet,
+    });
+    expect(one).toEqual({ looked: 1, found: ['First College'], notFound: 0, failed: 0 });
+    expect(site.asked.every((a) => a.url.startsWith('https://first.edu/'))).toBe(true);
+    // Once it has an icon, another account from it asks nobody.
+    const again = await refreshInstitutionLogos({
+      deps: depsFor(site.fetch),
+      database: db,
+      now: T0,
+      names: ['First College'],
+      log: quiet,
+    });
+    expect(again.looked).toBe(0);
   });
 
   it('I-icon-79: a hidden institution is never looked up, however many accounts it has', async () => {
