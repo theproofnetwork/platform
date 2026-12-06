@@ -1,3 +1,5 @@
+import { decodeIcoBitmap, encodePng } from './ico-bitmap';
+
 /**
  * Finding and vetting a website's icon, as pure functions on what a site answered. Nothing here fetches:
  * `server/favicon-fetch.ts` asks, these decide. The icon is served from our own origin (`app/institutions/[name]/logo`),
@@ -8,7 +10,7 @@
 /** The biggest icon kept, and the most of a page read, in bytes. */
 export const ICON_MAX_BYTES = 150_000;
 
-/** The kinds of picture we serve. An ICO is not one: its largest PNG is. */
+/** The kinds of picture we serve. An ICO is not one: its largest picture, as a PNG, is. */
 export const ICON_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'] as const;
 export type IconMime = (typeof ICON_MIMES)[number];
 
@@ -130,15 +132,16 @@ export function sniffIcon(bytes: Uint8Array): IconMime | 'ico' | null {
 }
 
 /**
- * The largest PNG inside an ICO file, or null when it has none (an ICO of bitmaps is not decoded here: the site then
- * has no icon for us, and the monogram shows).
+ * The largest picture inside an ICO file, as a PNG, or null when it has none we can read: a PNG entry as it is, a bitmap
+ * entry decoded (`lib/ico-bitmap.ts`; most universities' `/favicon.ico` holds only bitmaps). Of two the same size, a PNG
+ * or the deeper bitmap; a bitmap whose PNG would be over {@link ICON_MAX_BYTES} gives way to the next.
  */
 export function icoLargestPng(bytes: Uint8Array): Uint8Array | null {
   if (bytes.length < 22 || bytes[0] !== 0 || bytes[1] !== 0 || bytes[2] !== 1 || bytes[3] !== 0) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = view.getUint16(4, true);
   if (count < 1 || count > 64 || 6 + count * 16 > bytes.length) return null;
-  let best: { size: number; data: Uint8Array } | null = null;
+  const entries: { size: number; depth: number; data: Uint8Array }[] = [];
   for (let i = 0; i < count; i++) {
     const entry = 6 + i * 16;
     const width = bytes[entry] || 256;
@@ -147,11 +150,18 @@ export function icoLargestPng(bytes: Uint8Array): Uint8Array | null {
     const offset = view.getUint32(entry + 12, true);
     if (length < 8 || offset > bytes.length || length > bytes.length - offset) continue;
     const data = bytes.subarray(offset, offset + length);
-    if (sniffIcon(data) !== 'image/png') continue;
-    const size = Math.max(width, height);
-    if (!best || size > best.size) best = { size, data };
+    const png = sniffIcon(data) === 'image/png';
+    entries.push({ size: Math.max(width, height), depth: png ? 64 : view.getUint16(entry + 6, true), data });
   }
-  return best ? best.data.slice() : null;
+  entries.sort((a, b) => b.size - a.size || b.depth - a.depth);
+  for (const { data } of entries) {
+    if (sniffIcon(data) === 'image/png') return data.slice();
+    const bitmap = decodeIcoBitmap(data);
+    // Written uncompressed: a large bitmap can be over the limit, and a smaller entry is the next best.
+    const png = bitmap && encodePng(bitmap);
+    if (png && png.length <= ICON_MAX_BYTES) return png;
+  }
+  return null;
 }
 
 /** The only addresses an SVG may point at: a part of itself, or a small picture inside it. */
@@ -194,7 +204,7 @@ function declaredKind(contentType: string | null | undefined): string | null {
 /**
  * Whether downloaded bytes may be kept, and what to keep: at most {@link ICON_MAX_BYTES}; of a kind we serve, which the bytes
  * themselves show; and the site's `Content-Type` must name the same kind (a PNG sent as `text/html` is refused, an
- * `image/x-icon` holding a PNG is accepted as the PNG it is). An ICO becomes its largest PNG. An SVG must pass
+ * `image/x-icon` holding a PNG is accepted as the PNG it is). An ICO becomes its largest picture, as a PNG. An SVG must pass
  * {@link svgProblem}.
  */
 export function checkIcon(bytes: Uint8Array, contentType: string | null | undefined): IconVerdict {
@@ -212,7 +222,7 @@ export function checkIcon(bytes: Uint8Array, contentType: string | null | undefi
     const png = icoLargestPng(bytes);
     return png && png.length <= ICON_MAX_BYTES
       ? { ok: true, mime: 'image/png', bytes: png }
-      : { ok: false, reason: 'ICO without a PNG' };
+      : { ok: false, reason: 'ICO with no picture we can read' };
   }
   if (kind === 'image/svg+xml' && svgProblem(new TextDecoder('utf-8').decode(bytes)) !== null) {
     return { ok: false, reason: 'unsafe SVG' };

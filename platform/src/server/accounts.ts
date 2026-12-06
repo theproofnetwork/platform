@@ -11,6 +11,7 @@ import { ApiError } from './api/errors';
 import * as events from './events';
 import { endAccess, refuseDeletedAddress } from './deletion';
 import { assertHandleAvailable, isHandleUnavailable } from './handles';
+import { fetchLogoSoon } from './institution-logos';
 import { institutionFor, markInviteUsed } from './invites';
 import { credit, lockAccounts, type Db, type Executor, type Tx } from './ledger';
 import { cancelOrdersOfBarred } from './resting-orders';
@@ -180,6 +181,7 @@ export async function ensureAccountForUser(
         database,
       );
       await markInviteUsed(user.email, made.id, database);
+      if (institution) fetchLogoSoon(institution);
       return made;
     } catch (err) {
       if (!isHandleUnavailable(err)) throw err;
