@@ -8,6 +8,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 
 ## 2026-12-06
 
+- AI agents can read `/llms.txt`, a short guide to the site and its API, and search engines get a sitemap of every problem.
 - More institutions show their icon, from their own website: old-style `favicon.ico` files are read too. A new institution's icon appears as soon as its first person signs up.
 
 ## 2026-12-05 Limit orders and the order book
