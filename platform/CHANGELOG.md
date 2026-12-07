@@ -23,6 +23,8 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 - Trades pay a fee of 0.5% of the smaller of price and 1 − price.
 - Free market openings work as soon as you have a gift. The platform covers the standard collateral automatically from @qedmarket.
 - The official @qedmarket account can open and fund markets. It cannot place market or limit orders.
+- Comments on other problems that link to a problem are a "Mentioned in" tab next to Discussion and Activity.
+- The pro layout has the trade box too, with market and limit orders on one market, and Activity next to the discussion.
 
 ## 2026-12-04 Votes, institutions, profiles and more
 
