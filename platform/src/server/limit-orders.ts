@@ -53,6 +53,7 @@ import { getMaker } from './makers';
 import { participate, takenPartAt } from './participants';
 import { lockedSharesOf, matchView, openOrdersOf } from './resting-orders';
 import { getTradeFeeBps } from './settings';
+import { recordTradingDays } from './trading-days';
 
 /**
  * Limit orders on a market whose maker is a book (issue #219, `specs/market-maker.md` section 9 step 8, `MONEY.md`):
@@ -661,6 +662,8 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
     // are on the first of its rows.
     const rowOf = new Map<string, string>();
     const counted = new Set<string>();
+    // Each resting order's fill, for its owner's trading day (#223).
+    const restingFills: { accountId: string; orderId: string; cashMicro: bigint }[] = [];
     for (const s of steps) {
       const o = s.order;
       const buys = o.action === 'buy';
@@ -682,6 +685,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
         .returning();
       counted.add(o.accountId);
       if (!rowOf.has(o.accountId)) rowOf.set(o.accountId, row.id);
+      restingFills.push({ accountId: o.accountId, orderId: row.id, cashMicro: s.legs.cashMicro });
       const left = o.remainingMicro - s.sizeMicro;
       await tx
         .update(restingOrders)
@@ -771,6 +775,19 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       await credit(tx, makerId, -redeemPays(p), 'redeem', { orderId, marketId: market.id });
       if (id === accountId) balanceAfterMicro = after;
     }
+    // The first qualifying fill of the UTC day pays the daily trading bonus (#223), to the order's account and to the
+    // owners of the resting orders it filled alike, in this transaction: their rows are locked above.
+    const lockedRow = (id: string) => locked.find((a) => a.id === id)!;
+    const bonus = await recordTradingDays(tx, [
+      { account, orderId: mine.id, cashMicro: walk.costMicro, at: mine.createdAt },
+      ...restingFills.map((f) => ({
+        account: lockedRow(f.accountId),
+        orderId: f.orderId,
+        cashMicro: f.cashMicro,
+        at: mine.createdAt,
+      })),
+    ]);
+    balanceAfterMicro += bonus.get(accountId) ?? 0n;
     const [position] = await tx
       .select({ sharesMicro: positions.sharesMicro })
       .from(positions)

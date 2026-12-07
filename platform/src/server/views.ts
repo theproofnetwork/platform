@@ -89,6 +89,7 @@ import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
 import { presentDeprecation } from './verifier-deprecation';
 import { progressOf } from './progress';
+import { streakOf } from './trading-days';
 import type { RunProgress } from '@/lib/run-progress';
 
 /**
@@ -1430,7 +1431,12 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     })
     .from(sql`(select 1) one`);
   // Its links (#371) are read beside the counts, so the profile costs no extra round trip.
-  const [[counts], links] = await Promise.all([countsQuery, listProfileLinks(a.id, database)]);
+  const [[counts], links, tradingStreak] = await Promise.all([
+    countsQuery,
+    listProfileLinks(a.id, database),
+    // The UTC days in a row with a qualifying fill (#223).
+    streakOf(a.id, database),
+  ]);
   return {
     id: a.id,
     handle: a.handle,
@@ -1447,6 +1453,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     // The day it joined, not the moment (the review of #24).
     createdAt: new Date(`${a.createdAt.toISOString().slice(0, 10)}T00:00:00.000Z`),
     links,
+    tradingStreak,
   };
 }
 

@@ -77,11 +77,13 @@ export default function AboutPage() {
             [2]
           </ProseLink>
           . It always quotes a price, so you can buy or sell YES and NO shares at any time, even in a market that no one
-          else has traded yet. Trading uses play money ({CURRENCY}). Every trader gets one free market creation, funded
-          by the platform. For paid markets, the creator posts the collateral, which is the most the market maker can
-          lose. A larger collateral makes a deeper market, where the odds move less per trade. Whoever funded the market
-          gets back whatever the market maker has left once the winning shares are paid. Once there are enough traders,
-          we may replace the LMSR system with an order book system.
+          else has traded yet. Trading uses play money ({CURRENCY}). A trader&apos;s first fill of each UTC day above a
+          small minimum, from a market order or a limit order, pays a daily trading bonus while the platform has it on.
+          Every trader gets one free market creation, funded by the platform. For paid markets, the creator posts the
+          collateral, which is the most the market maker can lose. A larger collateral makes a deeper market, where the
+          odds move less per trade. Whoever funded the market gets back whatever the market maker has left once the
+          winning shares are paid. Once there are enough traders, we may replace the LMSR system with an order book
+          system.
         </p>
         <p>
           Every reward comes from trading. A YES share pays {money(1_000_000n)} if the market settles YES and nothing if

@@ -21,6 +21,8 @@ Tests check it (`tests/integration/money-*.test.ts`) and so does `npm run money:
 
 - The starting grant, one `grant` row for each new account (`STARTING_BALANCE_MICRO`, 1,000 credits by default).
 - A treasury top-up, one market-linked `grant` row when its balance falls short of a gift's collateral at opening.
+- The daily trading bonus (#223), one `grant` row for an account's first qualifying fill of a UTC day, linked to that
+  fill's row of `orders` and to no market (below).
 
 **Sinks**: none. No ledger row takes money out. Shares that end worthless are not a sink: what was paid for them
 stays in the market's pool and pays the winners, and the rest goes to the market's funders (below).
@@ -73,6 +75,7 @@ Resolve and void lock positions before accounts, which is safe under the market'
 | Resolve YES or NO    | `settlement`  | The pool pays each winning share 1, positions are cleared, the rest of the pool goes to the funder.                                                                                                     |
 | Its fee pot          | `fee`         | At the same time: out of the pot to the funder (its loss repaid, its share) and to the treasury (the rest).                                                                                             |
 | Void (admin)         | `refund`      | Each account gets back its net cost and fees, less its redeems; one that gained pays back as far as it can; the treasury pays the rest.                                                                 |
+| First fill of a day  | `grant`       | The daily trading bonus is made (a source), to the account whose fill it was, in the fill's transaction (below).                                                                                       |
 | Send money           | `transfer`    | Sender to recipient. Paused today (#285).                                                                                                                                                               |
 | Ban, pause, block    | none          | Nothing moves. A ban leaves balance and positions as they are, and the account still receives payouts, refunds and transfers.                                                                           |
 
@@ -111,6 +114,22 @@ A change of the setting touches only the markets opened after it, and a market k
 
 A void gives every account its cost and its fee back, each funder its collateral, and keeps no fee: it is the refund of
 every order, and the pot is paid out with it.
+
+## The daily trading bonus (#223)
+
+An account's first qualifying fill of a UTC day pays it the bonus, `daily_trading_bonus_micro` (50 when unset, 0 is off,
+at most 1,000), set at `PATCH /api/v1/admin/settings` (`server/settings.ts`). A fill qualifies when its cash, the
+absolute cost of the order's row, is at least `daily_trading_bonus_min_fill_bps` of the bonus (2500, a quarter, when
+unset; `lib/trading-days.ts` `qualifies`), so a trade of a few micro-units can't collect it. Both sides of a fill count:
+a market order, the crossing part of a limit order, and each resting order that someone else's order fills, each on its
+own row of `orders`. A house account (a market's maker, the treasury), the platform's account and an admin's never get it.
+
+It is written in the fill's transaction (`server/trading-days.ts`, called from `runTrade` and `bookTrade`), after the
+accounts are locked: a row of `trading_days`, keyed by (account, day), and one `grant` ledger row with the fill's
+`order_id` and no `market_id`. A second fill that day, or a fill on another market at the same time, finds the key and
+pays nothing; a refused order rolls both back. A grant is a source like the starting grant, so the ranking and the
+transfers already count it apart from what was earned by trading. The days also give the trading streak on a profile;
+while the bonus is 0 a day is still recorded, with `bonus_micro` 0.
 
 ## What must hold
 
@@ -172,6 +191,11 @@ cashAt(P, remaining - t)`), so a resting buy never pays more than its escrow; on
     reads. `money:check` reads every layered book against `K`; the fuzz runs a scenario with the gradual fade and no
     hold (`F-219-fuzz-fade`).
 
+13. The daily trading bonus (#223): each day of `trading_days` that paid a bonus has one `grant` row for its fill, of
+    its `bonus_micro`, to its account, and no `grant` row names a fill without such a day; an account has at most one day
+    a UTC day (the key). `money:check` lists the bonuses among the sources; `tests/integration/daily-trading-bonus.test.ts`
+    checks the rules above, with fills started together.
+
 ## The money fuzz (#219)
 
 The pieces of the book market (the maker, limit orders, the fee, the redeem, a reversible fade) are tested one by one.
@@ -215,7 +239,7 @@ run is a finding: reproduce it with the seed and write the smallest failing case
 
 Named here so that the rule has a place for them (#363):
 
-- A daily bonus (#223), a source. A funded treasury (#195). Crowdfunded collateral (#196). Account deletion (#360).
+- A funded treasury (#195). Crowdfunded collateral (#196). Account deletion (#360).
   Deposits (a source) and withdrawals (a sink) once the chain service exists.
 
 ## Where the code differs from other documents

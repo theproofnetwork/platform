@@ -37,10 +37,15 @@ const DEFAULTS = {
   defaultMarketMaker: 'book',
   tradeFeeBps: 50,
   creatorFeeShareBps: 0,
+  // The daily trading bonus (#223): 50, for a fill of at least a quarter of it.
+  dailyTradingBonusMicro: '50000000',
+  dailyTradingBonusMinFillBps: 2500,
   allowed: {
     defaultMarketMaker: ['lmsr', 'book'],
     tradeFeeBps: { min: 0, max: 500 },
     creatorFeeShareBps: { min: 0, max: 5000 },
+    dailyTradingBonusMicro: { min: '0', max: '1000000000' },
+    dailyTradingBonusMinFillBps: { min: 0, max: 10000 },
   },
   updatedAt: null,
   updatedBy: null,

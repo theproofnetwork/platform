@@ -30,6 +30,7 @@ import { problemForChallenge } from './problems';
 import { cancelAllOpen, escrowByAccount, ownersOfOpen } from './resting-orders';
 import { marketColumns, orderColumns, referenceAfter, tradeYes } from './reference';
 import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
+import { recordTradingDays } from './trading-days';
 import { requireCurrent } from './verifier-deprecation';
 import {
   OUTCOMES,
@@ -665,6 +666,12 @@ async function runTrade(
       balanceAfterMicro = await credit(tx, accountId, payoutMicro, 'redeem', { orderId: order.id, marketId });
       await credit(tx, market.makerAccountId, -payoutMicro, 'redeem', { orderId: order.id, marketId });
     }
+
+    // The account's first qualifying fill of the UTC day pays the daily trading bonus (#223), in this transaction.
+    const bonus = await recordTradingDays(tx, [
+      { account, orderId: order.id, cashMicro: priced.costMicro, at: order.createdAt },
+    ]);
+    balanceAfterMicro += bonus.get(accountId) ?? 0n;
 
     return {
       ...priced,

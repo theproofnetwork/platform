@@ -39,6 +39,7 @@ import {
   problems,
   outcomes,
   settings as settingRows,
+  tradingDays,
   submissions,
   transfers,
   type Account,
@@ -78,7 +79,12 @@ import { pause, voidIt } from '@/server/market-admin';
 import { requestUpload, setExportStore } from '@/server/exports';
 import { copySubmission, createExportSubmission, createSubmission } from '@/server/submissions';
 import { sendableMicro, sendTransfer } from '@/server/transfers';
-import { DEFAULT_MARKET_MAKER_KEY, updateSettings } from '@/server/settings';
+import { DAILY_TRADING_BONUS_MICRO_KEY, DEFAULT_MARKET_MAKER_KEY, updateSettings } from '@/server/settings';
+import {
+  DAILY_TRADING_BONUS_MICRO,
+  DAILY_TRADING_BONUS_MIN_FILL_BPS,
+  minQualifyingFillMicro,
+} from '@/lib/trading-days';
 import { TRANSFER_MIN_MICRO, TRANSFERS_ENABLED } from '@/lib/transfer-limits';
 import { mintToken } from '@/server/tokens';
 import { archives, cloudSpend, images, jobs, nodes, outbox } from '@/db/verify-schema';
@@ -1937,6 +1943,31 @@ async function spreadHistory() {
 }
 
 /**
+ * The trading days behind the streaks and activity calendars of the profiles (#223). The trades above were moved into
+ * the past (`spreadHistory`), so the days written when they were made are dropped and read again from `orders`, as the
+ * migration did for the days before the bonus, at the default minimum. The bonus was 0 while seeding, so no grant goes
+ * with them; from here on it is the default.
+ */
+async function seedTradingDays(): Promise<number> {
+  await db.delete(tradingDays);
+  const least = minQualifyingFillMicro(
+    BigInt(DAILY_TRADING_BONUS_MICRO.default),
+    DAILY_TRADING_BONUS_MIN_FILL_BPS.default,
+  );
+  const result = await db.execute(sql`
+    insert into trading_days (account_id, day, order_id, bonus_micro, created_at)
+    select distinct on (o.account_id, (o.created_at at time zone 'UTC')::date)
+      o.account_id, (o.created_at at time zone 'UTC')::date, o.id, 0, o.created_at
+    from orders o join accounts a on a.id = o.account_id
+    where o.shares_micro <> 0 and abs(o.cost_micro) >= ${least}
+      and not a.is_house and not a.is_platform and not a.is_admin and a.deleted_at is null
+    order by o.account_id, (o.created_at at time zone 'UTC')::date, o.created_at, o.id
+  `);
+  await db.delete(settingRows).where(eq(settingRows.key, DAILY_TRADING_BONUS_MICRO_KEY));
+  return result.rowCount ?? 0;
+}
+
+/**
  * Trading in the last day, for the home page's trending section (issue #76):
  * up to twelve open markets, each moved by a different number
  * of distinct traders (eight down to one), so the list has a clear order and
@@ -2155,7 +2186,9 @@ async function main() {
   const dev = await seedDevAccounts();
   // The sample markets are LMSR markets with no fee, as they were written; the book markets and the fee come last
   // (`seedFees`, `seedBook`). The setting of the market maker is taken out again at the end: new markets get the book.
-  await updateSettings({ defaultMarketMaker: 'lmsr', tradeFeeBps: 0 }, dev.admin, db);
+  // No daily trading bonus while seeding either: the trades are moved into the past, and their days are read again at
+  // the end (`seedTradingDays`).
+  await updateSettings({ defaultMarketMaker: 'lmsr', tradeFeeBps: 0, dailyTradingBonusMicro: 0n }, dev.admin, db);
   const { people, bots, traders } = await seedAccounts();
   const verifier = await seedVerifier(dev.admin);
   const challenges = await seedChallenges([...people, dev.admin], verifier.id);
@@ -2204,6 +2237,7 @@ async function main() {
   // Trades and comments were moved into the past above: record who took part when, again.
   await db.delete(problemParticipants);
   await recordParticipants(db);
+  const tradingDayCount = await seedTradingDays();
   await db.execute(
     sql`update problems p set last_comment_at = (select max(c.created_at) from comments c where c.problem_id = p.id)`,
   );
@@ -2218,7 +2252,7 @@ async function main() {
     .from(markets)
     .leftJoin(outcomes, eq(outcomes.id, markets.resolvedOutcomeId))
     .where(eq(markets.status, 'resolved'));
-  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it, two book markets with ${bookOrders} open limit orders (the market maker's levels pulled in one)
+  console.log(`seeded: ${traders.length} traders, ${CHALLENGES.length} challenges (+${variety} edge cases), ${all.length} markets (${resolved.n} resolved, ${resolved.no} of them NO; ${closedCount} closed, waiting for a verdict or a resubmission), ${trades + crowdTrades} trades (+${recent} in the last day), ${CROWD} more traders for the ranking, ${fromInstitutions} of them from ${SEED_INSTITUTIONS.length} institutions, ${submissions} submissions, ${comments + links + long + 1} comments (${links} linking other problems, ${votes} votes on them), ${followCount} follows, ${tagged} problems tagged, 1 account banned, 1 handle changed, 1 account deleted, 2 invites, 4 nodes on the admin board, ${remedied} markets paused or voided, ${transferCount} transfers, the trade fee at 1% with a quarter of it for the creator and ${feeTrades} trades in a market opened under it, two book markets with ${bookOrders} open limit orders (the market maker's levels pulled in one), ${tradingDayCount} trading days for the streaks and activity calendars
 accounts to test with, password ${dev.password}:
   trader: ${SEED_ACCOUNTS.dev.email}   API token ${dev.devToken}
   admin:  ${SEED_ACCOUNTS.admin.email}   API token ${dev.adminToken}
