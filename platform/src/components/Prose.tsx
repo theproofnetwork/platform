@@ -10,6 +10,7 @@ export function ProsePage({
   title,
   subtitle,
   intro,
+  aside,
   centered = false,
   justified = false,
   children,
@@ -18,6 +19,8 @@ export function ProsePage({
   /** A line under the title, small (`/about`). */
   subtitle?: React.ReactNode;
   intro?: React.ReactNode;
+  /** A small link at the right of the title, on its line (`/about`: the changelog). */
+  aside?: React.ReactNode;
   /** The column in the middle of the page rather than at its left edge (`/about`). */
   centered?: boolean;
   /** Paragraphs justified, hyphenated where words would leave wide gaps (`/about`). */
@@ -26,7 +29,10 @@ export function ProsePage({
 }) {
   return (
     <main className={cn('max-w-[75ch]', centered && 'mx-auto', justified && '[&_p]:text-justify [&_p]:hyphens-auto')}>
-      <h1 className="mt-2 font-serif text-[26px] leading-tight font-normal">{title}</h1>
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4">
+        <h1 className="font-serif text-[26px] leading-tight font-normal">{title}</h1>
+        {aside && <div className="font-sans text-[13px] text-muted">{aside}</div>}
+      </div>
       {subtitle && <p className="mt-1 font-serif text-[15px] text-subtle italic">{subtitle}</p>}
       {intro && <p className="mt-4 leading-relaxed">{intro}</p>}
       {children}

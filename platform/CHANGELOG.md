@@ -11,6 +11,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 - Your first fill of each UTC day pays a daily trading bonus of 50, when the fill is at least a quarter of the bonus. A market order counts, and so does a limit order, also when someone else fills it.
 - The trade box says what fill earns today’s bonus, or that it is earned, with your streak. An order that earns it says so, and the portfolio’s trade history lists each bonus, also one a resting limit order earned while you were away.
 - Profiles show an activity calendar of the last year, one square a day, shaded by the volume traded that day, and the trading streak: the days in a row with a fill, the current run and the longest.
+- A quieter header and home page: the GitHub icon shows without the version number beside it, and "How it works", once hidden, is a small link in the middle. The About page links the changelog beside its title.
 
 ## 2026-12-06
 

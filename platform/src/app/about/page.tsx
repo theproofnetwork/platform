@@ -1,4 +1,6 @@
+import Link from 'next/link';
 import { ABOUT_INTRO } from '@/lib/about';
+import { changelogPath } from '@/lib/nav';
 import { CURRENCY, money } from '@/lib/format';
 import type { Metadata } from 'next';
 import { ProseLink, ProsePage, ProseSection } from '@/components/Prose';
@@ -35,6 +37,11 @@ export default function AboutPage() {
         </>
       }
       intro={ABOUT_INTRO}
+      aside={
+        <Link href={changelogPath} className="underline-offset-4 hover:text-ink hover:underline">
+          Changelog
+        </Link>
+      }
       centered
       justified
     >

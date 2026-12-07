@@ -3,8 +3,10 @@
 import { useRef } from 'react';
 import { cn } from './cn';
 
-const heading =
-  'font-serif text-lg leading-snug font-normal [font-variant-caps:small-caps] text-ink cursor-pointer list-none [&::-webkit-details-marker]:hidden';
+const marker = 'cursor-pointer list-none [&::-webkit-details-marker]:hidden';
+const heading = `font-serif text-lg leading-snug font-normal [font-variant-caps:small-caps] text-ink ${marker}`;
+/** The quiet text button that folds a section with `dismiss`, and, folded, the heading that unfolds it. */
+const textButton = 'font-sans text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline';
 
 /** Stores whether a section was left open, for a year, in the cookie the next page load reads. */
 export function rememberOpen(cookie: string, open: boolean) {
@@ -17,8 +19,9 @@ export function rememberOpen(cookie: string, open: boolean) {
  * page renders it that way with no flash. A preference only: no account, no
  * API. From acceptodds.
  *
- * With `dismiss`, the heading shows only while folded: open, the section
- * folds away by a quiet text button below its content, reading `dismiss`.
+ * With `dismiss`, the heading shows only while folded, as a small centred
+ * text link: open, the section folds away by a quiet text button below its
+ * content, reading `dismiss`.
  */
 export function Collapsible({
   cookie,
@@ -83,7 +86,10 @@ export function Collapsible({
       onToggle={(e) => rememberOpen(cookie, (e.currentTarget as HTMLDetailsElement).open)}
     >
       <summary
-        className={cn('mt-7 mb-2', heading, summaryClassName, dismiss && 'group-open:hidden')}
+        className={cn(
+          dismiss ? cn('mx-auto block w-fit group-open:hidden', marker, textButton) : cn('mt-7 mb-2', heading),
+          summaryClassName,
+        )}
         onClick={(e) => {
           // The browser's own toggle is instant: animated here instead (Enter and Space click it too).
           e.preventDefault();
@@ -102,7 +108,7 @@ export function Collapsible({
             <button
               type="button"
               data-dismiss
-              className="cursor-pointer font-sans text-[13px] text-muted underline-offset-4 hover:text-ink hover:underline"
+              className={cn('cursor-pointer', textButton)}
               onClick={() => toggle(false)}
             >
               {dismiss}
