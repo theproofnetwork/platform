@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, events, ledgerEntries, markets, orders, settings, tradingDays } from '@/db/schema';
+import { coarseStakeMicro } from '@/lib/stake';
 import { addDays, utcDay } from '@/lib/trading-days';
 import { trade } from '@/server/engine';
 import { placeLimitOrder } from '@/server/limit-orders';
@@ -264,13 +265,13 @@ describe('the daily trading bonus (issue #223)', () => {
     await sound();
   });
 
-  it('F-223-profile: the profile carries the streak, and the activity endpoint the fills per UTC day', async () => {
+  it('F-223-profile: the profile carries the streak, and the activity endpoint the volume per UTC day, coarsened', async () => {
     await setBonus(BONUS);
     const creator = await makeTrader('creator', 5_000n * M);
     const m = await makeMarket(creator.id, 'bonus-profile');
     const trader = await makeTrader('streaker');
-    await buy(trader.id, m, 40n * M);
-    await buy(trader.id, m, 2n * M);
+    const a = await buy(trader.id, m, 40n * M);
+    const b = await buy(trader.id, m, 2n * M);
     // Two more days in a row before today, and an older run of three.
     const today = utcDay(new Date());
     await db
@@ -282,8 +283,100 @@ describe('the daily trading bonus (issue #223)', () => {
 
     const activity = await api('GET', `/accounts/${trader.handle}/activity`);
     expect(activity.status).toBe(200);
-    expect(activity.body).toEqual({ from: addDays(today, -364), to: today, days: [{ date: today, fills: 2 }] });
+    // Volume as the ranking counts it, the cash of its orders by size, to two significant figures: never a count.
+    const volume = coarseStakeMicro(a.costMicro + b.costMicro);
+    expect(activity.body).toEqual({
+      from: addDays(today, -364),
+      to: today,
+      days: [{ date: today, volumeMicro: volume.toString() }],
+    });
+    expect(volume.toString()).toMatch(/^\d{2}0+$/);
     expect((await api('GET', '/accounts/nobody-here/activity')).status).toBe(404);
+  });
+
+  it('F-223-fill-answer: an order’s answer says the bonus it earned and the streak; then null, and null below the minimum', async () => {
+    await setBonus(BONUS);
+    const creator = await makeTrader('creator', 5_000n * M);
+    const m = await makeMarket(creator.id, 'bonus-answer');
+    const small = await personWithToken('small');
+    const order = (token: string, sharesMicro: bigint, idempotencyKey?: string) =>
+      api('POST', `/markets/${m.marketId}/orders`, {
+        token,
+        body: { outcome: 'yes', sharesMicro: sharesMicro.toString(), maxCostMicro: MAX.toString(), idempotencyKey },
+      });
+    // Below the minimum: no bonus, and the day is still open.
+    const tiny = await order(small.token, 2n * M);
+    expect(tiny.status).toBe(201);
+    expect(tiny.body.dailyBonus).toBeNull();
+
+    const trader = await personWithToken('answered');
+    // Yesterday was a trading day: today's fill makes a streak of 2.
+    await db.insert(tradingDays).values({ accountId: trader.account.id, day: addDays(utcDay(new Date()), -1) });
+    const first = await order(trader.token, 40n * M, 'bonus-key-1');
+    expect(first.status).toBe(201);
+    expect(first.body.dailyBonus).toEqual({ paidMicro: BONUS.toString(), streak: 2 });
+    // A retry with the key answers the same fill, the bonus with it, and pays nothing more.
+    const replay = await order(trader.token, 40n * M, 'bonus-key-1');
+    expect(replay.status).toBe(200);
+    expect(replay.body.dailyBonus).toEqual({ paidMicro: BONUS.toString(), streak: 2 });
+    const second = await order(trader.token, 40n * M);
+    expect(second.body.dailyBonus).toBeNull();
+    expect(await bonusRows(trader.account.id)).toHaveLength(1);
+
+    // /me/orders marks the fill that earned it, and no other.
+    const mine = await api('GET', '/me/orders', { token: trader.token });
+    const marked = mine.body.items.map((o: { id: string; dailyBonusMicro: string | null }) => [
+      o.id,
+      o.dailyBonusMicro,
+    ]);
+    expect(marked).toEqual([
+      [second.body.orderId, null],
+      [first.body.orderId, BONUS.toString()],
+    ]);
+    await sound();
+  });
+
+  it('F-223-limit-answer: a limit order that crosses on placement says the bonus in its fill', async () => {
+    await setBonus(BONUS);
+    const creator = await makeTrader('creator', 5_000n * M);
+    const m = await makeMarket(creator.id, 'bonus-limit-answer', 'bonus-limit-answer', 'book');
+    const trader = await personWithToken('crosser');
+    const placed = await api('POST', `/markets/${m.marketId}/limit-orders`, {
+      token: trader.token,
+      body: { outcome: 'yes', side: 'buy', sharesMicro: (40n * M).toString(), limitLevel: 99 },
+    });
+    expect(placed.status).toBe(201);
+    expect(placed.body.fill.dailyBonus).toEqual({ paidMicro: BONUS.toString(), streak: 1 });
+  });
+
+  it('F-223-me: GET /me says the bonus, the least fill and whether today’s is earned; null when off or for an admin', async () => {
+    await setBonus(BONUS);
+    const creator = await makeTrader('creator', 5_000n * M);
+    const m = await makeMarket(creator.id, 'bonus-me');
+    const trader = await personWithToken('me-trader');
+    const me = async (token: string) => (await api('GET', '/me', { token })).body.dailyBonus;
+    expect(await me(trader.token)).toEqual({
+      amountMicro: BONUS.toString(),
+      minFillMicro: '12500000',
+      earnedToday: false,
+      streak: { current: 0, longest: 0 },
+    });
+    await buy(trader.account.id, m, 40n * M);
+    expect(await me(trader.token)).toEqual({
+      amountMicro: BONUS.toString(),
+      minFillMicro: '12500000',
+      earnedToday: true,
+      streak: { current: 1, longest: 1 },
+    });
+    // The amounts are the settings', not written anywhere else.
+    await setBonus(20n * M, 5000);
+    expect(await me(trader.token)).toMatchObject({ amountMicro: '20000000', minFillMicro: '10000000' });
+    // An admin can't get it, and nobody can while it is off.
+    const root = await personWithToken('root-me', ['read', 'trade', 'admin']);
+    await db.update(accounts).set({ isAdmin: true }).where(eq(accounts.id, root.account.id));
+    expect(await me(root.token)).toBeNull();
+    await setBonus(0n);
+    expect(await me(trader.token)).toBeNull();
   });
 });
 

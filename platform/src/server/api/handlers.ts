@@ -27,7 +27,7 @@ import {
   setMarketFade,
 } from '../book-fade';
 import { getSettings, updateSettings } from '../settings';
-import { activityOf } from '../trading-days';
+import { activityOf, dailyBonusStatus } from '../trading-days';
 import {
   getComment,
   getCommentEntry,
@@ -1016,6 +1016,8 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     banned: account.bannedAt !== null,
     handleChange: await handleChangeState(account),
     links: await listProfileLinks(account.id),
+    // Where the daily trading bonus stands for them today (#223), or null while it is off or they can't get it.
+    dailyBonus: await dailyBonusStatus(account),
   };
 }
 

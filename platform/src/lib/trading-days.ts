@@ -80,34 +80,45 @@ export function tradingStreak(days: Iterable<string>, today: string): TradingStr
 /** How many days the calendar shows: a year, ending today. */
 export const ACTIVITY_DAYS = 365;
 
+export type Level = 0 | 1 | 2 | 3 | 4;
+
 /**
- * The shade of a day by its number of fills: 0 for none, then 1 to 4. Fixed steps rather than a share of the busiest
- * day, so that a square means the same on every profile.
+ * The 25th, 50th and 75th percentiles (nearest rank) of a trader's days with trades, by volume: the steps between the
+ * four shades of their calendar, as GitHub's are taken from each person's own days. Days with no volume are left out.
  */
-export const FILL_LEVELS = [1, 2, 5, 10] as const;
-
-export function fillLevel(fills: number): 0 | 1 | 2 | 3 | 4 {
-  let level = 0;
-  for (const least of FILL_LEVELS) if (fills >= least) level += 1;
-  return level as 0 | 1 | 2 | 3 | 4;
+export function volumeQuartiles(volumes: Iterable<bigint>): [bigint, bigint, bigint] | null {
+  const sorted = [...volumes].filter((v) => v > 0n).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sorted.length === 0) return null;
+  const at = (p: number) => sorted[Math.max(0, Math.ceil((p * sorted.length) / 100) - 1)];
+  return [at(25), at(50), at(75)];
 }
 
-/** What each shade stands for, for the legend: "1", "2–4", "5–9", "10+". */
-export function levelLabels(): string[] {
-  return FILL_LEVELS.map((least, i) => {
-    const next = FILL_LEVELS[i + 1];
-    if (next === undefined) return `${least}+`;
-    return next - 1 === least ? `${least}` : `${least}–${next - 1}`;
-  });
+/**
+ * The shade of each of a trader's days by its volume: 0 for a day without trades, then 1 to 4 against their own days.
+ *
+ * - From four trading days on, by the quartiles of those days (`volumeQuartiles`): up to the 25th percentile is 1, up
+ *   to the median 2, up to the 75th percentile 3, above it 4.
+ * - With fewer, quartiles mean nothing: the busiest day is 4 and each smaller volume one shade lighter, so a single
+ *   day of trading shows as the trader's busiest, and two different days as 3 and 4.
+ */
+export function volumeLeveler(volumes: Iterable<bigint>): (volumeMicro: bigint) => Level {
+  const days = [...volumes].filter((v) => v > 0n);
+  if (days.length < 4) {
+    const distinct = [...new Set(days)];
+    return (v) => (v <= 0n ? 0 : (Math.max(1, 4 - distinct.filter((d) => d > v).length) as Level));
+  }
+  const [q1, q2, q3] = volumeQuartiles(days)!;
+  return (v) => (v <= 0n ? 0 : v <= q1 ? 1 : v <= q2 ? 2 : v <= q3 ? 3 : 4);
 }
 
+/** A day of the calendar: its volume traded, in micro-units, to two significant figures as the API gives it. */
 export interface ActivityDay {
   date: string;
-  fills: number;
+  volumeMicro: bigint;
 }
 
 export interface CalendarCell extends ActivityDay {
-  level: 0 | 1 | 2 | 3 | 4;
+  level: Level;
 }
 
 export interface ActivityCalendar {
@@ -115,8 +126,7 @@ export interface ActivityCalendar {
   weeks: (CalendarCell | null)[][];
   /** A month's short name over the column where it starts, as GitHub does. */
   months: { column: number; label: string }[];
-  /** Fills in the days shown, and on how many days. */
-  totalFills: number;
+  /** The days shown with trades. */
   activeDays: number;
 }
 
@@ -124,17 +134,19 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 
 /**
  * The grid of the last `days` days up to `today`, weeks as columns and Sunday to Saturday down each, every day shaded by
- * its fills. Days missing from `counts` had none; days outside the range are left out.
+ * its volume against the trader's other days (`volumeLeveler`). Days missing from `volumes` had no trades; days
+ * outside the range are left out.
  */
-export function activityCalendar(counts: ActivityDay[], today: string, days = ACTIVITY_DAYS): ActivityCalendar {
-  const byDay = new Map(counts.map((c) => [c.date, c.fills]));
+export function activityCalendar(volumes: ActivityDay[], today: string, days = ACTIVITY_DAYS): ActivityCalendar {
   const end = dayNumber(today);
   const start = end - (days - 1);
+  const inRange = volumes.filter((d) => dayNumber(d.date) >= start && dayNumber(d.date) <= end);
+  const byDay = new Map(inRange.map((d) => [d.date, d.volumeMicro]));
+  const level = volumeLeveler(inRange.map((d) => d.volumeMicro));
   // 1970-01-01 was a Thursday: (n + 4) % 7 is the weekday, 0 for Sunday.
   const first = start - ((start + 4) % 7);
   const weeks: (CalendarCell | null)[][] = [];
   const months: { column: number; label: string }[] = [];
-  let totalFills = 0;
   let activeDays = 0;
   let lastMonth = -1;
   for (let sunday = first, column = 0; sunday <= end; sunday += 7, column += 1) {
@@ -145,10 +157,9 @@ export function activityCalendar(counts: ActivityDay[], today: string, days = AC
         continue;
       }
       const date = dayOf(n);
-      const fills = byDay.get(date) ?? 0;
-      totalFills += fills;
-      if (fills > 0) activeDays += 1;
-      week.push({ date, fills, level: fillLevel(fills) });
+      const volumeMicro = byDay.get(date) ?? 0n;
+      if (volumeMicro > 0n) activeDays += 1;
+      week.push({ date, volumeMicro, level: level(volumeMicro) });
     }
     const shown = week.find((c) => c !== null)!;
     const month = Number(shown.date.slice(5, 7)) - 1;
@@ -160,5 +171,5 @@ export function activityCalendar(counts: ActivityDay[], today: string, days = AC
   }
   // A month that starts in the last days of the first column would be squeezed against the next one's label.
   if (months.length > 1 && months[1].column - months[0].column < 3) months.shift();
-  return { weeks, months, totalFills, activeDays };
+  return { weeks, months, activeDays };
 }

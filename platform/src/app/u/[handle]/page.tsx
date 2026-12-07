@@ -55,12 +55,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 /**
  * Someone's public profile, in three groups (#389): who they are (name, whether an agent, institution, links), what
- * they did (the markets they hold a position in, exact shares per problem (issue #47), their fills per day and trading
- * streak (#223), then what they have written,
+ * they did (what they traded each day and their trading streak (#223), the markets they hold a position in, exact
+ * shares per problem (issue #47), then what they have written,
  * newest first), and the rest folded: more markets, their resolved positions, and for a signed-in viewer sending them money
  * (`POST /api/v1/me/transfers`, issue #70, unless transfers are paused, #285) and for an admin the ban (#80). What
- * `GET /api/v1/accounts/{handle}`, its `/positions`, `/activity` and `/comments` return; never a balance, and no count
- * of trades or markets (#78) but the fills per day of the calendar, which the owner asked for (#223). Comments are paged with plain links, so it works without JavaScript.
+ * `GET /api/v1/accounts/{handle}`, its `/positions`, `/activity` and `/comments` return; never a balance, and never how
+ * many trades or markets (#78): the calendar shows volume, coarsened as on the ranking. Comments are paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const { viewer, profile } = await find(params);
@@ -87,17 +87,17 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     <main>
       <ProfileWho profile={profile} />
 
-      {/* On the first page of comments only: the later pages are for reading back. */}
-      {!cursor && (
-        <Suspense fallback={<BlockSkeleton className="mt-10 h-40 w-full" />}>
-          <Markets id={profile.id} />
-        </Suspense>
-      )}
-
-      {/* The platform's account and the admins don't trade (#335): no calendar for them. */}
+      {/* On the first page of comments only: the later pages are for reading back. The platform's account and the
+          admins don't trade (#335): no calendar for them. */}
       {!cursor && !profile.official && (
         <Suspense fallback={<BlockSkeleton className="mt-10 h-32 w-full" />}>
           <Activity profile={profile} />
+        </Suspense>
+      )}
+
+      {!cursor && (
+        <Suspense fallback={<BlockSkeleton className="mt-10 h-40 w-full" />}>
+          <Markets id={profile.id} />
         </Suspense>
       )}
 
@@ -160,15 +160,19 @@ async function More({ viewer, profile, first }: { viewer: FoundViewer | null; pr
 }
 
 /**
- * The activity calendar (#223): fills per UTC day for the last year, and the trading streak. What
- * `GET /api/v1/accounts/{handle}/activity` returns, and the streak of the profile.
+ * The activity calendar (#223): what they traded on each UTC day of the last year, to two significant figures, and the
+ * trading streak. What `GET /api/v1/accounts/{handle}/activity` returns, and the streak of the profile.
  */
 async function Activity({ profile }: { profile: ProfileView }) {
   const activity = await activityOf(profile.id);
   return (
-    <section className="mt-10" data-profile-activity>
-      <SectionHeading className="mb-2">Activity</SectionHeading>
-      <ActivityCalendar days={activity.days} today={activity.to} streak={profile.tradingStreak} />
+    // No heading (owner, #223): the calendar and its streak line stand on their own, named for a screen reader.
+    <section className="mt-8" aria-label="Trading activity" data-profile-activity>
+      <ActivityCalendar
+        days={activity.days.map((d) => ({ date: d.date, volumeMicro: d.volumeMicro.toString() }))}
+        today={activity.to}
+        streak={profile.tradingStreak}
+      />
     </section>
   );
 }

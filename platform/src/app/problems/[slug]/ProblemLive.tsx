@@ -81,6 +81,7 @@ import { TitleText } from '@/components/TitleText';
 import { OpenOrders } from '@/components/OpenOrders';
 import { hasBook } from '@/lib/orders-ui';
 import { plainTitle } from '@/lib/title-math';
+import type { DailyBonusStatusJson } from '@/lib/daily-bonus';
 
 export interface Initial {
   problem: ProblemJson;
@@ -116,6 +117,8 @@ export interface Initial {
     isAdmin: boolean;
     /** Wants the pro layout (#211): the trading widget under the charts and the trades in their tabs, as before #171. */
     proLayout: boolean;
+    /** Where the daily trading bonus stands for them (#223, `GET /me`'s `dailyBonus`), for the trade box's line. */
+    dailyBonus: DailyBonusStatusJson | null;
   };
 }
 
@@ -221,7 +224,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
       if (initial.viewer.signedIn) {
         const ids = new Set(p.markets.map((m) => m.id));
         const [me, pos, mine] = await Promise.all([
-          json<{ balanceMicro: string }>('/api/v1/me', 'same-origin'),
+          json<{ balanceMicro: string; dailyBonus?: DailyBonusStatusJson | null }>('/api/v1/me', 'same-origin'),
           json<{ items: PositionJson[] }>('/api/v1/me/positions', 'same-origin'),
           waiting.current
             ? json<{ items: SubmissionJson[] }>(
@@ -234,6 +237,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
         setViewer((v) => ({
           ...v,
           balanceMicro: me.balanceMicro,
+          dailyBonus: me.dailyBonus ?? null,
           positions: pos.items.filter((x) => ids.has(x.marketId)),
           ...(mine && { submissions: mine.items }),
         }));
@@ -547,6 +551,7 @@ export function ProblemLive({ initial }: { initial: Initial }) {
                     signedIn={viewer.signedIn}
                     positions={viewer.positions}
                     onFilled={onFilled}
+                    dailyBonus={viewer.dailyBonus}
                     onTimeline={
                       timelineMarkets.filter((m) => m.status === 'open').length > 1
                         ? (kind = 'market') => {

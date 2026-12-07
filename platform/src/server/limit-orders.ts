@@ -53,7 +53,7 @@ import { getMaker } from './makers';
 import { participate, takenPartAt } from './participants';
 import { lockedSharesOf, matchView, openOrdersOf } from './resting-orders';
 import { getTradeFeeBps } from './settings';
-import { recordTradingDays } from './trading-days';
+import { bonusOfFill, recordTradingDays } from './trading-days';
 
 /**
  * Limit orders on a market whose maker is a book (issue #219, `specs/market-maker.md` section 9 step 8, `MONEY.md`):
@@ -788,6 +788,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       })),
     ]);
     balanceAfterMicro += bonus.get(accountId) ?? 0n;
+    const dailyBonus = await bonusOfFill(tx, accountId, bonus, mine.createdAt);
     const [position] = await tx
       .select({ sharesMicro: positions.sharesMicro })
       .from(positions)
@@ -810,6 +811,7 @@ export async function bookTrade(tx: Executor, input: BookTradeInput): Promise<Bo
       positionAfterMicro,
       createdAt: mine.createdAt,
       replayed: false,
+      dailyBonus,
     };
   }
 

@@ -50,6 +50,11 @@ export interface Fill extends Quote {
   createdAt: Date;
   /** True when an `idempotencyKey` replay returned the original fill. */
   replayed: boolean;
+  /**
+   * The daily trading bonus this order earned (#223, `trading-days.ts`): what it paid the account, as a grant, and the
+   * streak of UTC days with a qualifying fill that the day continues; `null` when it paid none.
+   */
+  dailyBonus: { paidMicro: bigint; streak: number } | null;
 }
 
 export type OrderVia = 'web' | 'api' | null;

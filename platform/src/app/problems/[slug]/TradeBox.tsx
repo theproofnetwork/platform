@@ -12,6 +12,7 @@ import { sharesForStake, useQuote, useRestingDepth } from '@/components/quote';
 import { SignInLink } from '@/components/SignInLink';
 import { OUTCOME } from '@/components/outcome';
 import { Button, cn, SegmentedControl, Tabs, TabsContent, TabsList, TabsTrigger, Tip } from '@/components/ui';
+import { bonusStatusLine, type DailyBonusStatusJson } from '@/lib/daily-bonus';
 import { CURRENCY, money, pct, shares as sharesText } from '@/lib/format';
 import { makerUi, type MakerUi } from '@/lib/maker-ui';
 import { parseAmount } from '@/lib/money';
@@ -176,6 +177,7 @@ export function TradeBox({
   problemTitle,
   shareUrl,
   shareImage,
+  dailyBonus = null,
 }: {
   /** The problem's title and link, for the first-trade screen (#171). */
   problemTitle: string;
@@ -194,6 +196,11 @@ export function TradeBox({
   onTimeline?: (kind?: 'market' | 'limit') => void;
   /** Its picture, for "Include image" there (#383): a path on this site, and its file's name without `.png`. */
   shareImage?: { path: string; fileName: string };
+  /**
+   * Where the daily trading bonus stands for the signed-in trader (#223, `GET /me`'s `dailyBonus`): one quiet line
+   * under the ticket. `null` hides it: signed out, the bonus off, or an account that can't get it.
+   */
+  dailyBonus?: DailyBonusStatusJson | null;
 }) {
   const mixed = forecastGroups(markets).length > 1;
   const [mode, setMode] = useState<'buy' | 'sell'>('buy');
@@ -449,6 +456,11 @@ export function TradeBox({
             )}
             {redeemPairs > 0n && <RedeemNote pairsMicro={redeemPairs} side={side} mode={mode} />}
             {note && <p className={cn('mt-1', note.ok ? 'text-up' : 'text-down')}>{note.text}</p>}
+            {note?.bonus && (
+              <p className="mt-1 font-medium text-up" data-testid="daily-bonus-paid">
+                {note.bonus}
+              </p>
+            )}
           </div>
 
           {signedIn ? (
@@ -511,6 +523,11 @@ export function TradeBox({
           </TabsContent>
         )}
       </Tabs>
+      {signedIn && bonusStatusLine(dailyBonus) && (
+        <p className="px-5 pb-3 text-center text-[12px] text-muted" data-testid="daily-bonus">
+          {bonusStatusLine(dailyBonus)}
+        </p>
+      )}
       <FirstTradeDialog trade={first} onClose={() => setFirst(null)} />
       <p className="border-t border-rule-soft px-5 py-2.5 text-center text-[12px] text-faint">
         Play money. By trading, you agree to the{' '}

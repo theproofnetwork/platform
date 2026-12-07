@@ -13,8 +13,8 @@ import { ProfileLinks } from './ProfileLinks';
  * comments), and the rest folded (`ProfileFold`). Who: the name, a line with the handle, the institution (only when
  * the person shows it, #370), when they joined and, once there is one, how many proofs they submitted; then their
  * links (#371). That count is the submissions the viewer may see (#144), and nothing else is counted: never how many
- * trades or markets (#78) here, and no comment count, as the comments' heading has it. The fills per day are in the
- * activity calendar below (#223).
+ * trades or markets (#78), and no comment count, as the comments' heading has it. What they traded each day is in
+ * the activity calendar below (#223), as volume.
  */
 export function ProfileWho({ profile }: { profile: ProfileView }) {
   const proofs = profile.submissionCount;

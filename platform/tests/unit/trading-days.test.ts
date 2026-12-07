@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   activityCalendar,
   addDays,
-  fillLevel,
-  levelLabels,
+  volumeLeveler,
+  volumeQuartiles,
   minQualifyingFillMicro,
   qualifies,
   tradingStreak,
   utcDay,
 } from '@/lib/trading-days';
 import { earnsTradingDays } from '@/server/trading-days';
+import { bonusAmount, bonusPaidLine, bonusStatusLine, type DailyBonusStatusJson } from '@/lib/daily-bonus';
+import { describeDay } from '@/app/u/[handle]/ActivityCalendar';
 
 /** Issue #223: the rules behind the daily trading bonus, the streak and the activity calendar, without a database. */
 
@@ -89,9 +91,31 @@ describe('the trading streak (issue #223)', () => {
 });
 
 describe('the activity calendar (issue #223)', () => {
-  it('F-223-levels: no fill is 0, then 1, 2–4, 5–9 and 10 or more', () => {
-    expect([0, 1, 2, 4, 5, 9, 10, 500].map(fillLevel)).toEqual([0, 1, 2, 2, 3, 3, 4, 4]);
-    expect(levelLabels()).toEqual(['1', '2–4', '5–9', '10+']);
+  const M = 1_000_000n;
+
+  it('F-223-quartiles: the 25th, 50th and 75th percentiles of the days with trades, by nearest rank', () => {
+    expect(volumeQuartiles([])).toBeNull();
+    expect(volumeQuartiles([0n, 0n])).toBeNull();
+    expect(volumeQuartiles([4n, 1n, 3n, 2n])).toEqual([1n, 2n, 3n]);
+    expect(volumeQuartiles([10n, 20n, 30n, 40n, 50n, 60n, 70n, 80n])).toEqual([20n, 40n, 60n]);
+  });
+
+  it('F-223-levels: no trades is 0; then by the trader’s own quartiles, the busiest days darkest', () => {
+    const level = volumeLeveler([10n, 20n, 30n, 40n, 50n, 60n, 70n, 80n].map((v) => v * M));
+    expect([0n, 10n, 20n, 30n, 40n, 50n, 60n, 70n, 80n, 500n].map((v) => level(v * M))).toEqual([
+      0, 1, 1, 2, 2, 3, 3, 4, 4, 4,
+    ]);
+  });
+
+  it('F-223-levels-few: with one to three days the busiest is darkest and each smaller one a shade lighter', () => {
+    expect(volumeLeveler([5n])(5n)).toBe(4);
+    const two = volumeLeveler([5n, 9n]);
+    expect([two(5n), two(9n), two(0n)]).toEqual([3, 4, 0]);
+    const three = volumeLeveler([5n, 9n, 7n]);
+    expect([three(5n), three(7n), three(9n)]).toEqual([2, 3, 4]);
+    // The same volume twice is the same shade.
+    const ties = volumeLeveler([5n, 5n, 9n]);
+    expect([ties(5n), ties(9n)]).toEqual([3, 4]);
   });
 
   it('F-223-calendar-shape: 365 days up to today, weeks as columns from Sunday, nothing after today', () => {
@@ -109,16 +133,17 @@ describe('the activity calendar (issue #223)', () => {
     const last = calendar.weeks.at(-1)!;
     expect(last.map((c) => c?.date ?? null)).toEqual(['2026-12-06', '2026-12-07', null, null, null, null, null]);
     expect(calendar.weeks).toHaveLength(53);
-    expect(calendar).toMatchObject({ totalFills: 0, activeDays: 0 });
+    expect(calendar.activeDays).toBe(0);
   });
 
-  it('F-223-calendar-counts: each day is shaded by its fills; days outside the year are left out', () => {
+  it('F-223-calendar-volume: each day shaded by its volume against the year’s other days; days outside it left out', () => {
     const calendar = activityCalendar(
       [
-        { date: '2025-01-01', fills: 99 },
-        { date: '2026-03-02', fills: 1 },
-        { date: '2026-12-06', fills: 3 },
-        { date: '2026-12-07', fills: 12 },
+        // Outside the year: neither shown nor counted for the quartiles.
+        { date: '2025-01-01', volumeMicro: 9_000n * M },
+        { date: '2026-03-02', volumeMicro: 12n * M },
+        { date: '2026-12-06', volumeMicro: 30n * M },
+        { date: '2026-12-07', volumeMicro: 1_200n * M },
       ],
       '2026-12-07',
     );
@@ -128,12 +153,12 @@ describe('the activity calendar (issue #223)', () => {
         .filter((c) => c !== null)
         .map((c) => [c.date, c]),
     );
-    expect(byDate.get('2026-03-02')).toEqual({ date: '2026-03-02', fills: 1, level: 1 });
-    expect(byDate.get('2026-12-06')).toMatchObject({ fills: 3, level: 2 });
-    expect(byDate.get('2026-12-07')).toMatchObject({ fills: 12, level: 4 });
-    expect(byDate.get('2026-12-05')).toMatchObject({ fills: 0, level: 0 });
+    expect(byDate.get('2026-03-02')).toEqual({ date: '2026-03-02', volumeMicro: 12n * M, level: 2 });
+    expect(byDate.get('2026-12-06')).toMatchObject({ level: 3 });
+    expect(byDate.get('2026-12-07')).toMatchObject({ volumeMicro: 1_200n * M, level: 4 });
+    expect(byDate.get('2026-12-05')).toMatchObject({ volumeMicro: 0n, level: 0 });
     expect(byDate.has('2025-01-01')).toBe(false);
-    expect(calendar).toMatchObject({ totalFills: 16, activeDays: 3 });
+    expect(calendar.activeDays).toBe(3);
   });
 
   it('F-223-calendar-months: a label over the column where each month starts, none crowded', () => {
@@ -156,5 +181,50 @@ describe('the activity calendar (issue #223)', () => {
     ]);
     const columns = months.map((m) => m.column);
     for (let i = 1; i < columns.length; i += 1) expect(columns[i] - columns[i - 1]).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('the daily trading bonus lines (issue #223)', () => {
+  const status = (over: Partial<DailyBonusStatusJson> = {}): DailyBonusStatusJson => ({
+    amountMicro: '50000000',
+    minFillMicro: '12500000',
+    earnedToday: false,
+    streak: { current: 0, longest: 0 },
+    ...over,
+  });
+
+  it('F-223-line-amounts: amounts exact to the cent and no longer', () => {
+    expect([bonusAmount('50000000'), bonusAmount('12500000'), bonusAmount(10_000n), bonusAmount('12340000')]).toEqual(
+      ['50 $𝕚', '12.5 $𝕚', '0.01 $𝕚', '12.34 $𝕚'].map((t) => t.replace(' ', ' ')),
+    );
+  });
+
+  it('F-223-line-before: what to trade for today’s bonus, from the settings’ amounts', () => {
+    expect(bonusStatusLine(status())).toBe('Trade 12.5 $𝕚 or more today for your 50 $𝕚 daily bonus');
+    expect(bonusStatusLine(status({ amountMicro: '100000000', minFillMicro: '1000000' }))).toBe(
+      'Trade 1 $𝕚 or more today for your 100 $𝕚 daily bonus',
+    );
+  });
+
+  it('F-223-line-after: earned, with the streak', () => {
+    expect(bonusStatusLine(status({ earnedToday: true, streak: { current: 4, longest: 9 } }))).toBe(
+      'Today’s bonus earned ✓ · 4-day streak',
+    );
+  });
+
+  it('F-223-line-hidden: no status (off, signed out, or an account that can’t get it) is no line', () => {
+    expect(bonusStatusLine(null)).toBeNull();
+    expect(bonusStatusLine(undefined)).toBeNull();
+  });
+
+  it('F-223-line-paid: the confirmation of an order that earned it', () => {
+    expect(bonusPaidLine({ paidMicro: '50000000', streak: 4 })).toBe('+50 $𝕚 daily trading bonus · 4-day streak');
+    expect(bonusPaidLine({ paidMicro: '50000000', streak: 1 })).toBe('+50 $𝕚 daily trading bonus · 1-day streak');
+    expect(bonusPaidLine(null)).toBeNull();
+  });
+
+  it('F-223-day-hover: a day with trades says what was traded, compactly; an empty day only its date', () => {
+    expect(describeDay('2026-12-04', 1_200n * M)).toBe('1.2k $𝕚 traded · 4 Dec 2026');
+    expect(describeDay('2026-12-04', 0n)).toBe('4 Dec 2026');
   });
 });

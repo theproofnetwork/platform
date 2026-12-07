@@ -1,3 +1,4 @@
+import { bonusPaidLine } from './daily-bonus';
 import type { OutcomeLabel } from '@/components/market-types';
 import { money, pairs, pct, shares as sharesText } from '@/lib/format';
 import { parseAmount } from '@/lib/money';
@@ -297,6 +298,16 @@ function averageText(cashMicro: bigint, sharesMicro: bigint): string {
  * 100 YES at 58%. On hold: 58.00 $𝕚." when nothing filled.
  */
 export function placedText(result: LimitOrderResultJson): string {
+  // The daily trading bonus the crossing part earned (#223), on a line of its own.
+  const bonus = bonusPaidLine(result.fill?.dailyBonus);
+  const text = placedTextOnly(result);
+  return bonus
+    ? `${text}
+${bonus}`
+    : text;
+}
+
+function placedTextOnly(result: LimitOrderResultJson): string {
   const { order: o, fill } = result;
   const name = nameOf(o.outcome);
   const left = BigInt(o.remainingMicro);
