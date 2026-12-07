@@ -43,22 +43,20 @@ describe('the version shown in the header (#366)', () => {
     }
   });
 
-  it('F-366-V5: the link shows the mark and the version, the version only in the tooltip on a phone', () => {
+  it('F-366-V5: the mark alone, the version only in its tooltip', () => {
     const html = renderToStaticMarkup(createElement(ReleaseLink, { release: releaseFrom('v0.2.0-0-g1a2b3c4') }));
     expect(html).toContain(`href="${REPOSITORY_URL}/releases/tag/v0.2.0"`);
     expect(html).toContain('<svg');
     expect(html).toContain('title="Source on GitHub, version v0.2.0"');
-    expect(html).toMatch(/max-sm:hidden[^>]*>v0\.2\.0</);
+    expect(html).not.toMatch(/>v0\.2\.0</);
   });
 
-  it('F-221-V1: the mark leads to GitHub and the version to the changelog', () => {
+  it('F-221-V1: the mark leads to the commit on GitHub; the version is not shown beside it', () => {
     const html = renderToStaticMarkup(createElement(ReleaseLink, { release: releaseFrom('v0.2.0-4-g1a2b3c4') }));
     const links = [...html.matchAll(/<a [^>]*>/g)].map((m) => m[0]);
-    expect(links).toHaveLength(2);
-    // The mark: the commit it is on; the version: what changed in it.
+    expect(links).toHaveLength(1);
     expect(links[0]).toContain(`href="${REPOSITORY_URL}/commit/1a2b3c4"`);
-    expect(links[1]).toContain('href="/changelog"');
-    expect(html).toMatch(/<a [^>]*href="\/changelog"[^>]*>v0\.2\.0\+4<\/a>/);
+    expect(html).not.toContain('>v0.2.0+4<');
   });
 
   it('F-221-V2: with no version there is no link to the changelog from the header', () => {

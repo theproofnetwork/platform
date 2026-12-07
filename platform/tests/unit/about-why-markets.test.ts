@@ -36,7 +36,7 @@ describe('About: why prediction markets, and how rewards work (#235)', () => {
     );
     // Under the title, after Hanson's question about science.
     expect(html).toMatch(
-      /<\/h1><p[^>]*>Could gambling save mathematics\?<span[^>]*>We know the question is provocative\./,
+      /<\/h1>(?:<div[^>]*><a[^>]*>Changelog<\/a><\/div>)?<\/div><p[^>]*>Could gambling save mathematics\?<span[^>]*>We know the question is provocative\./,
     );
     expect(text(html)).toContain('how to coordinate large-scale collaborative research');
     const refs = section('References');
