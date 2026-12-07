@@ -5,8 +5,11 @@
 #   CLOUDFLARE_PROD_TOKEN  an account token of proofmarket with "Workers Scripts Write",
 #                          "Account Settings Read", and "Workers Routes Edit" and "DNS Edit" on qedmarket.com
 #                          (custom domains)
-# Migrations are not run here (PRODUCTION.md, step 6). The node bundle is named in wrangler.verify.prod.jsonc.
-# But the deploy stops before uploading anything when the database hasn't run every migration in this
+#   PROD_MIGRATOR_PASSWORD, PROD_DB_ACCESS_CLIENT_ID, PROD_DB_ACCESS_CLIENT_SECRET
+#                          the prod database's `migrator` and a Cloudflare Access service token for pg-prod.qedmarket.com
+# The deploy runs the migrations first (platform/scripts/ci-migrate.sh). Without those secrets it doesn't, and they
+# are run by hand (PRODUCTION.md, step 6). The node bundle is named in wrangler.verify.prod.jsonc.
+# Either way the deploy stops before uploading anything when the database hasn't run every migration in this
 # checkout: the running Worker's /healthz says which it has (scripts/check-deployed-migrations.ts, #241).
 #
 # The web Worker's configuration is cloudflare.config.ts with DEPLOY_ENV=prod, for the build and the deploy.
@@ -53,6 +56,18 @@ jobs:
           node-version-file: platform/.node-version
       - run: npm ci
       - run: npm run typecheck && npm test
+      # Migrations as their own step (invariant 8), before anything is uploaded. cloudflared pinned by its digest.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/cloudflared" https://github.com/cloudflare/cloudflared/releases/download/2026.12.0/cloudflared-linux-amd64
+          echo "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef  $RUNNER_TEMP/bin/cloudflared" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/cloudflared"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: scripts/ci-migrate.sh pg-prod.qedmarket.com
+        env:
+          MIGRATOR_PASSWORD: ${{ secrets.PROD_MIGRATOR_PASSWORD }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.PROD_DB_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.PROD_DB_ACCESS_CLIENT_SECRET }}
       - run: npm run db:check-deployed -- https://qedmarket.com
       # The token only where it is needed, so a dependency's install script never sees it.
       - run: npx vinext-cloudflare deploy

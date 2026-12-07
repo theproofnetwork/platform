@@ -76,6 +76,8 @@ module "environment" {
     host        = "pg-dev.qedmarket.com"
     zone_id     = "77cde78d385a431cf359d7b3204612bc"
     owner_email = var.owner_email
+    # "proofexchange dev deploys", made by hand on 2026-12-07, until 2027-12-07: Deploy dev's migrations (#453).
+    deploy_token_id = "3502b622-2f61-4802-af26-6c7b0e3d4756"
   }
 }
 

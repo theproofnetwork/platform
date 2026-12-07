@@ -32,6 +32,6 @@ tofu init && tofu plan
 | `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | R2 and a key for the bucket `proofexchange-tofu-state` only |
 | `TF_VAR_state_passphrase` | at least 16 characters. Without it the state is lost |
 | `TF_VAR_passwords` | `{"app":"…","verify":"…"}` of that environment's database |
-| `TF_VAR_owner_email` | dev only: who besides the agent may use the database route |
+| `TF_VAR_owner_email` | dev only: who besides the agent and the deploys may use the database route |
 
 Not here: the AWS side (`../aws`), Postgres (`../postgres`), the Workers' secrets (`wrangler secret put`), the R2 key the verification Worker signs with.
