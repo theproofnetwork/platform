@@ -355,11 +355,11 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
                   </tr>
                 </thead>
                 <TableBody>
-                  {trades.items.map((t) => {
+                  {trades.items.flatMap((t) => {
                     const sold = t.sharesMicro < 0n;
                     const size = sold ? -t.sharesMicro : t.sharesMicro;
                     const paid = sold ? -t.costMicro : t.costMicro;
-                    return (
+                    const row = (
                       <tr key={t.id}>
                         <Td className="text-muted">
                           <Link href={tradePath(t.id)} className="hover:text-ink hover:underline">
@@ -391,6 +391,28 @@ async function PortfolioContent({ query }: { query: Record<string, string | stri
                         </Td>
                       </tr>
                     );
+                    if (t.dailyBonusMicro === null) return [row];
+                    // The daily trading bonus this fill earned (#223), as an entry of its own above it (newest first):
+                    // also when a resting order of theirs was filled while they were away.
+                    return [
+                      <tr key={`${t.id}:bonus`} data-trade-bonus>
+                        <Td className="text-muted">
+                          {day(t.createdAt)} {clock(t.createdAt)}
+                        </Td>
+                        <Td className="w-full max-w-0 pl-4">
+                          <span className="block truncate font-serif text-[15px] text-ink">Daily trading bonus</span>
+                          <span className="block truncate text-muted">
+                            for the fill below · a grant, not trading profit
+                          </span>
+                        </Td>
+                        <Td numeric className="pl-6" />
+                        <Td numeric className="pl-6" />
+                        <Td numeric className="pl-6 text-up">
+                          {signedMoney(t.dailyBonusMicro)}
+                        </Td>
+                      </tr>,
+                      row,
+                    ];
                   })}
                 </TableBody>
               </Table>

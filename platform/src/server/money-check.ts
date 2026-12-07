@@ -46,6 +46,8 @@ export interface Store {
 export interface MoneyReport {
   /** Sources: everything that entered, the sum of the `grant` rows. */
   sourcesMicro: bigint;
+  /** Of the sources, the daily trading bonuses (#223): the grants paid for a fill. */
+  bonusesMicro: bigint;
   /** Sinks: everything that left. No ledger row takes money out today, so 0. */
   sinksMicro: bigint;
   ledgerRows: number;
@@ -276,6 +278,37 @@ async function checkFees(ex: Executor, problems: string[]): Promise<void> {
 }
 
 /**
+ * The daily trading bonus (#223) is one `grant` row for each trading day that paid one, naming the fill that earned it,
+ * for the day's `bonus_micro`, to the same account: a day that paid without its row, or a grant for a fill with no day
+ * (a second bonus), shows here. A bonus is a source, so the totals above count it either way.
+ */
+async function checkTradingBonuses(ex: Executor, problems: string[]): Promise<void> {
+  const wrong = await rows(
+    ex,
+    sql`
+      select coalesce(d.account_id, g.account_id) as account_id, coalesce(d.order_id, g.order_id) as order_id,
+        coalesce(d.bonus, 0) as bonus, coalesce(g.paid, 0) as paid
+      from (
+        select account_id, order_id, sum(bonus_micro) as bonus from trading_days where bonus_micro > 0 group by 1, 2
+      ) d
+      full join (
+        select account_id, order_id, sum(delta_micro) as paid
+        from ledger_entries where reason = 'grant' and order_id is not null group by 1, 2
+      ) g on g.account_id = d.account_id and g.order_id = d.order_id
+      where coalesce(d.bonus, 0) <> coalesce(g.paid, 0)
+      order by 1, 2`,
+  );
+  if (wrong.length > 0) {
+    problems.push(
+      `${wrong.length} daily trading bonuses are not what their grant rows paid, for example ${wrong
+        .slice(0, EXAMPLES)
+        .map((r) => `${asText(r.account_id)} for ${asText(r.order_id)}: bonus ${asBig(r.bonus)}, paid ${asBig(r.paid)}`)
+        .join('; ')}${more(wrong.length)}`,
+    );
+  }
+}
+
+/**
  * The shares an account's open sales hold are in its position (issue #219): they are never more than it holds, or an
  * order would sell what is not there. Escrow is checked with the pool above.
  */
@@ -315,7 +348,8 @@ async function readReport(ex: Executor): Promise<MoneyReport> {
         count(*)::int as ledger_rows,
         coalesce(sum(delta_micro), 0) as ledger,
         coalesce(sum(delta_micro) filter (where reason::text = any(${textArray(sources)})), 0) as sources,
-        coalesce(-sum(delta_micro) filter (where reason::text = any(${textArray(sinks)})), 0) as sinks
+        coalesce(-sum(delta_micro) filter (where reason::text = any(${textArray(sinks)})), 0) as sinks,
+        coalesce(sum(delta_micro) filter (where reason = 'grant' and order_id is not null), 0) as bonuses
       from ledger_entries`,
   );
   const stores = await readStores(ex);
@@ -379,8 +413,10 @@ async function readReport(ex: Executor): Promise<MoneyReport> {
   await checkRedeems(ex, problems);
   await checkFees(ex, problems);
   await checkLockedShares(ex, problems);
+  await checkTradingBonuses(ex, problems);
   return {
     sourcesMicro,
+    bonusesMicro: asBig(totals.bonuses),
     sinksMicro,
     ledgerRows: Number(totals.ledger_rows),
     ledgerMicro,
@@ -419,6 +455,7 @@ export function formatMoneyReport(report: MoneyReport): string {
     `${label.padEnd(34)}${micro.toString().padStart(18)}  ${`(${formatMicro(micro, 6)})`.padEnd(20)}${note}`.trimEnd();
   const lines = [
     line('sources (grants)', report.sourcesMicro),
+    line('  of which daily trading bonuses', report.bonusesMicro),
     line('sinks', report.sinksMicro),
     line(`ledger (${report.ledgerRows} rows)`, report.ledgerMicro),
     'stores:',

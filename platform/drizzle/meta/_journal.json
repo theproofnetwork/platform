@@ -428,6 +428,13 @@
       "when": 1796493710003,
       "tag": "0060_market_gift_treasury",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796664564160,
+      "tag": "0061_trading_days",
+      "breakpoints": true
     }
   ]
 }

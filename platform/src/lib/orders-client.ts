@@ -1,3 +1,4 @@
+import type { DailyBonusPaidJson } from './daily-bonus';
 import type { OutcomeLabel } from '@/components/market-types';
 
 /**
@@ -97,6 +98,8 @@ export interface FillJson {
   feeMicro: string;
   redeemedPairsMicro?: string;
   redeemPayoutMicro?: string;
+  /** The daily trading bonus the order earned (#223); `null` or absent when none. */
+  dailyBonus?: DailyBonusPaidJson | null;
 }
 
 /** `LimitOrderResult`: 201 for a new order, 200 for an idempotent retry. */

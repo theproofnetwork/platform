@@ -30,6 +30,7 @@ import { problemForChallenge } from './problems';
 import { cancelAllOpen, escrowByAccount, ownersOfOpen } from './resting-orders';
 import { marketColumns, orderColumns, referenceAfter, tradeYes } from './reference';
 import { getCreatorFeeShareBps, getDefaultMarketMaker, getTradeFeeBps } from './settings';
+import { bonusOfFill, bonusOfOrder, recordTradingDays } from './trading-days';
 import { requireCurrent } from './verifier-deprecation';
 import {
   OUTCOMES,
@@ -666,6 +667,13 @@ async function runTrade(
       await credit(tx, market.makerAccountId, -payoutMicro, 'redeem', { orderId: order.id, marketId });
     }
 
+    // The account's first qualifying fill of the UTC day pays the daily trading bonus (#223), in this transaction.
+    const bonus = await recordTradingDays(tx, [
+      { account, orderId: order.id, cashMicro: priced.costMicro, at: order.createdAt },
+    ]);
+    balanceAfterMicro += bonus.get(accountId) ?? 0n;
+    const dailyBonus = await bonusOfFill(tx, accountId, bonus, order.createdAt);
+
     return {
       ...priced,
       feeMicro,
@@ -677,6 +685,7 @@ async function runTrade(
       positionAfterMicro,
       createdAt: order.createdAt,
       replayed: false,
+      dailyBonus,
     };
   });
 }
@@ -715,6 +724,8 @@ export async function findFillByIdempotencyKey(
     positionAfterMicro: position?.sharesMicro ?? 0n,
     createdAt: order.createdAt,
     replayed: true,
+    // The bonus this order earned, if it earned the day's (#223), with the streak as it is now.
+    dailyBonus: await bonusOfOrder(ex, accountId, order.id),
   };
 }
 

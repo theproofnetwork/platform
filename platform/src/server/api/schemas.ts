@@ -22,6 +22,7 @@ import { STATS_PERIODS } from '@/lib/site-stats';
 import { SEARCH_MAX_LENGTH } from '@/lib/search';
 import { ExportLocator, UploadRequest } from '@/lib/exports';
 import { CREATOR_FEE_SHARE_BPS, TRADE_FEE_BPS } from '@/lib/fee';
+import { ACTIVITY_DAYS, DAILY_TRADING_BONUS_MICRO, DAILY_TRADING_BONUS_MIN_FILL_BPS } from '@/lib/trading-days';
 import { FADE_RULE_LIMITS } from '@/lib/book-fade';
 import { ChallengeLocator, Snapshot, SubmissionLocator, VERDICTS, VerifierLocator } from '@/lib/locators';
 import { MARKET_KINDS } from '@/lib/market-kinds';
@@ -1117,14 +1118,37 @@ export const OrderRequest = TradeRequest.extend({
   }),
 }).meta({ id: 'OrderRequest' });
 
+/** The rule of the daily trading bonus (#223), as the API's descriptions say it. */
+export const DAILY_BONUS_RULE =
+  'Once per UTC day, an account’s first fill whose cash is at least the minimum (`minFillMicro`) pays it the daily trading bonus: a market order, the crossing part of a limit order, or a resting order someone else fills. It is booked as a grant, not as trading profit, so the ranking does not count it as a gain. Admins set the bonus and the minimum; `GET /me` says what they are now. The streak counts consecutive UTC days with such a fill.';
+
+export const DailyBonusPaid = z
+  .object({
+    paidMicro: Micro.meta({ description: 'The bonus paid to you, as a grant, on top of the fill.' }),
+    streak: z
+      .number()
+      .int()
+      .meta({ description: 'Your trading streak with today: the UTC days in a row with a qualifying fill.' }),
+  })
+  .meta({
+    id: 'DailyBonusPaid',
+    description: `Added 2026-12-07 (issue #223). This order earned today’s daily trading bonus. ${DAILY_BONUS_RULE}`,
+  });
+
 export const Fill = Quote.omit({ maxSharesMicro: true })
   .extend({
     orderId: Id,
     url: PageUrl.meta({ description: 'The trade’s page, absolute.' }),
-    balanceAfterMicro: Micro,
+    balanceAfterMicro: Micro.meta({
+      description: 'Your balance after it, the daily trading bonus included when it paid one.',
+    }),
     positionAfterMicro: Micro,
     createdAt: Timestamp,
     replayed: z.boolean(),
+    dailyBonus: DailyBonusPaid.nullable().meta({
+      description:
+        'Added 2026-12-07 (issue #223). The daily trading bonus this order earned you, with your streak; `null` when it earned none: the day already had its qualifying fill, the cash was below the minimum, or the bonus is off. On a replay, the bonus the original order earned.',
+    }),
   })
   .meta({ id: 'Fill' });
 
@@ -1728,6 +1752,51 @@ export const ProfileLink = z
   })
   .meta({ id: 'ProfileLink' });
 
+/** A UTC day, `YYYY-MM-DD`. */
+const UtcDay = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .meta({ description: 'A UTC day, `YYYY-MM-DD`.', example: '2026-12-07' });
+
+export const TradingStreak = z
+  .object({
+    current: z.number().int().meta({
+      description:
+        'The UTC days in a row, up to today, with a qualifying fill. A run that reached yesterday still counts while today has none yet; 0 once a whole day passed without one.',
+    }),
+    longest: z.number().int().meta({ description: 'The longest such run there has been.' }),
+    lastDay: UtcDay.nullable().meta({ description: 'The newest day with a qualifying fill; null if none.' }),
+  })
+  .meta({
+    id: 'TradingStreak',
+    description:
+      'The trading streak (#223): UTC days with a fill whose cash is at least the minimum for the daily trading bonus (`dailyTradingBonusMinFillBps` of the bonus). Days before 2026-12-07 were counted from the fills on record, at the default minimum.',
+  });
+
+export const ProfileActivity = z
+  .object({
+    from: UtcDay.meta({ description: `The first day counted: ${ACTIVITY_DAYS - 1} days before \`to\`.` }),
+    to: UtcDay.meta({ description: 'Today, UTC.' }),
+    days: z
+      .array(
+        z.object({
+          date: UtcDay,
+          volumeMicro: Micro.meta({
+            description:
+              'What it traded that day: its orders by size, buys and sales alike, to two significant figures, as the ranking’s `volumeMicro`.',
+          }),
+        }),
+      )
+      .meta({
+        description: 'Each day from `from` to `to` with trades, oldest first; a day left out had none.',
+      }),
+  })
+  .meta({
+    id: 'ProfileActivity',
+    description:
+      'What an account traded on each UTC day of the last year (#223), for the activity calendar on its profile: the volume of its market orders, the crossing part of its limit orders and its resting orders that someone else filled, coarsened as on the ranking. Never a count of trades.',
+  });
+
 const ProfileLinks = z.array(ProfileLink).meta({
   description:
     'Links to GitHub, ORCID, X, Bluesky, Mastodon, LinkedIn and a website, at most one per site, in that order. The person’s own words, public, and **not verified** (`verifiedAt` is `null`).',
@@ -1752,6 +1821,7 @@ export const Profile = z
     }),
     createdAt: Timestamp,
     links: ProfileLinks,
+    tradingStreak: TradingStreak,
   })
   .meta({
     id: 'Profile',
@@ -1998,6 +2068,31 @@ export const Me = z
       description:
         'Your links, as others see them on your profile (`PATCH /me` with `links` changes them). Not verified.',
     }),
+    dailyBonus: z
+      .object({
+        amountMicro: Micro.meta({ description: 'What the bonus pays now.' }),
+        minFillMicro: Micro.meta({
+          description:
+            'The least cash of a fill that earns it now: a buy’s cost or a sale’s proceeds, without the fee.',
+        }),
+        earnedToday: z.boolean().meta({
+          description:
+            'Today (UTC) already has your qualifying fill, so no other fill today pays the bonus. It resets at 00:00 UTC.',
+        }),
+        streak: z
+          .object({
+            current: z.number().int().meta({
+              description:
+                'The UTC days in a row with a qualifying fill, up to today, or up to yesterday while today has none yet.',
+            }),
+            longest: z.number().int(),
+          })
+          .meta({ description: 'Your trading streak, as on your profile (`tradingStreak`).' }),
+      })
+      .nullable()
+      .meta({
+        description: `Added 2026-12-07 (issue #223). The daily trading bonus as it stands for you. ${DAILY_BONUS_RULE} It is \`null\` while the bonus is off, and for an account that can’t get it (the platform’s, an admin’s, a banned one).`,
+      }),
   })
   .meta({ id: 'Me' });
 
@@ -2227,6 +2322,10 @@ export const Orders = z
         priceBefore: OutcomePriceBefore,
         priceAfter: OutcomePriceAfter,
         createdAt: Timestamp,
+        dailyBonusMicro: Micro.nullable().meta({
+          description:
+            'Added 2026-12-07 (issue #223). The daily trading bonus this fill earned you, as a grant on top of it; `null` when it earned none. A resting order filled while you were away earns it too.',
+        }),
       }),
     ),
     nextCursor: Cursor,
@@ -2551,6 +2650,20 @@ export const AdminSettingsRequest = z
         description: `The share of the fees a market's creator gets on top of its loss repaid, in basis points: 100 = 1%. A whole number from ${CREATOR_FEE_SHARE_BPS.min} to ${CREATOR_FEE_SHARE_BPS.max} (50%); 0 gives the creator its loss back and no more. Stored on each market when it opens: it changes only the markets opened after.`,
         example: 0,
       }),
+    dailyTradingBonusMicro: MicroInput.optional().meta({
+      description: `The daily trading bonus (#223): what an account's first qualifying fill of a UTC day pays it, as a grant, in micro-units. From ${DAILY_TRADING_BONUS_MICRO.min} to ${DAILY_TRADING_BONUS_MICRO.max} (1,000); 0 turns it off. ${DAILY_TRADING_BONUS_MICRO.default} (50) until it is set. Applies to the next fill.`,
+      example: '50000000',
+    }),
+    dailyTradingBonusMinFillBps: z
+      .number()
+      .int()
+      .min(DAILY_TRADING_BONUS_MIN_FILL_BPS.min)
+      .max(DAILY_TRADING_BONUS_MIN_FILL_BPS.max)
+      .optional()
+      .meta({
+        description: `The least cash of a fill that qualifies for the daily trading bonus, in basis points of the bonus: 10000 = the whole bonus. A whole number from ${DAILY_TRADING_BONUS_MIN_FILL_BPS.min} to ${DAILY_TRADING_BONUS_MIN_FILL_BPS.max}; ${DAILY_TRADING_BONUS_MIN_FILL_BPS.default} (a quarter) until it is set.`,
+        example: 2500,
+      }),
   })
   .strict()
   .meta({
@@ -2563,11 +2676,18 @@ export const AdminSettings = z
     defaultMarketMaker: z.string(),
     tradeFeeBps: z.number().int(),
     creatorFeeShareBps: z.number().int(),
+    dailyTradingBonusMicro: Micro.meta({ description: 'The daily trading bonus (#223); `0` is off.' }),
+    dailyTradingBonusMinFillBps: z
+      .number()
+      .int()
+      .meta({ description: 'The least cash of a qualifying fill, in basis points of the bonus.' }),
     allowed: z
       .object({
         defaultMarketMaker: z.array(z.string()).meta({ description: 'The market makers there are.' }),
         tradeFeeBps: BpsRange,
         creatorFeeShareBps: BpsRange,
+        dailyTradingBonusMicro: z.object({ min: Micro, max: Micro }),
+        dailyTradingBonusMinFillBps: BpsRange,
       })
       .meta({ description: 'What each setting may be set to: the dashboard builds its fields from this.' }),
     updatedAt: TimestampOrNull.meta({ description: 'When a setting last changed; null while none ever has.' }),

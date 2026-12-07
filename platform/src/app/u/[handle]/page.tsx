@@ -16,6 +16,8 @@ import { listAccountComments } from '@/server/comments';
 import { formerHolderOf } from '@/server/handles';
 import { userPath } from '@/lib/paths';
 import { findProfile, profilePositions, readerOf, type ProfileView } from '@/server/views';
+import { activityOf } from '@/server/trading-days';
+import { ActivityCalendar } from './ActivityCalendar';
 import { BanControl } from './BanControl';
 import { MARKETS_SHOWN, OpenPositions, ResolvedPositions } from './Positions';
 import { ProfileFold, ProfileWho } from './ProfileSections';
@@ -53,11 +55,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 /**
  * Someone's public profile, in three groups (#389): who they are (name, whether an agent, institution, links), what
- * they did (the markets they hold a position in, exact shares per problem (issue #47), then what they have written,
+ * they did (what they traded each day and their trading streak (#223), the markets they hold a position in, exact
+ * shares per problem (issue #47), then what they have written,
  * newest first), and the rest folded: more markets, their resolved positions, and for a signed-in viewer sending them money
  * (`POST /api/v1/me/transfers`, issue #70, unless transfers are paused, #285) and for an admin the ban (#80). What
- * `GET /api/v1/accounts/{handle}`, its `/positions` and its `/comments` return; never a balance, and never how
- * many trades or markets (#78). Comments are paged with plain links, so it works without JavaScript.
+ * `GET /api/v1/accounts/{handle}`, its `/positions`, `/activity` and `/comments` return; never a balance, and never how
+ * many trades or markets (#78): the calendar shows volume, coarsened as on the ranking. Comments are paged with plain links, so it works without JavaScript.
  */
 export default async function ProfilePage({ params, searchParams }: Props) {
   const { viewer, profile } = await find(params);
@@ -84,7 +87,14 @@ export default async function ProfilePage({ params, searchParams }: Props) {
     <main>
       <ProfileWho profile={profile} />
 
-      {/* On the first page of comments only: the later pages are for reading back. */}
+      {/* On the first page of comments only: the later pages are for reading back. The platform's account and the
+          admins don't trade (#335): no calendar for them. */}
+      {!cursor && !profile.official && (
+        <Suspense fallback={<BlockSkeleton className="mt-10 h-32 w-full" />}>
+          <Activity profile={profile} />
+        </Suspense>
+      )}
+
       {!cursor && (
         <Suspense fallback={<BlockSkeleton className="mt-10 h-40 w-full" />}>
           <Markets id={profile.id} />
@@ -146,6 +156,24 @@ async function More({ viewer, profile, first }: { viewer: FoundViewer | null; pr
       {sendable !== null && <SendMoney to={profile.handle} sendableMicro={sendable.toString()} className="max-w-sm" />}
       {ban && <BanControl ban={{ ...ban, bannedAt: ban.bannedAt?.toISOString() ?? null }} maxReason={BAN_REASON_MAX} />}
     </ProfileFold>
+  );
+}
+
+/**
+ * The activity calendar (#223): what they traded on each UTC day of the last year, to two significant figures, and the
+ * trading streak. What `GET /api/v1/accounts/{handle}/activity` returns, and the streak of the profile.
+ */
+async function Activity({ profile }: { profile: ProfileView }) {
+  const activity = await activityOf(profile.id);
+  return (
+    // No heading (owner, #223): the calendar and its streak line stand on their own, named for a screen reader.
+    <section className="mt-8" aria-label="Trading activity" data-profile-activity>
+      <ActivityCalendar
+        days={activity.days.map((d) => ({ date: d.date, volumeMicro: d.volumeMicro.toString() }))}
+        today={activity.to}
+        streak={profile.tradingStreak}
+      />
+    </section>
   );
 }
 

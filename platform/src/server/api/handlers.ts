@@ -27,6 +27,7 @@ import {
   setMarketFade,
 } from '../book-fade';
 import { getSettings, updateSettings } from '../settings';
+import { activityOf, dailyBonusStatus } from '../trading-days';
 import {
   getComment,
   getCommentEntry,
@@ -901,7 +902,7 @@ async function profileOr404(handle: string, principal: Principal | null) {
 async function profileOrMoved(
   req: Request,
   handle: string,
-  suffix: '' | '/comments' | '/positions',
+  suffix: '' | '/comments' | '/positions' | '/activity',
   principal: Principal | null,
 ) {
   const profile = await views.findProfile(handle, views.readerOf(principal));
@@ -956,6 +957,13 @@ export const getProfilePositions = route(async (req, params) => {
   return respond(S.ProfilePositions, await views.profilePositions(profile.id), { principal });
 });
 
+/** How many fills someone had on each UTC day of the last year (#223), for the calendar on their profile. */
+export const getProfileActivity = route(async (req, params) => {
+  const principal = await authenticate(req);
+  const profile = await profileOrMoved(req, parseParam(params.handle, S.Ref, 'handle'), '/activity', principal);
+  return respond(S.ProfileActivity, await activityOf(profile.id), { principal });
+});
+
 /** An account's ban: who banned it, when and why. Admins only. */
 export const getBan = route(async (req, params) => {
   const principal = await requireAuth(req, 'admin');
@@ -1008,6 +1016,8 @@ async function presentMe(account: typeof accounts.$inferSelect, scopes: Iterable
     banned: account.bannedAt !== null,
     handleChange: await handleChangeState(account),
     links: await listProfileLinks(account.id),
+    // Where the daily trading bonus stands for them today (#223), or null while it is off or they can't get it.
+    dailyBonus: await dailyBonusStatus(account),
   };
 }
 

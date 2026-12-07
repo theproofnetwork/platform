@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
+import { bonusPaidLine } from '@/lib/daily-bonus';
 import { money, pairs, shares } from '@/lib/format';
 import type { OutcomeLabel } from './market-types';
 import { track } from '@/lib/track';
@@ -17,7 +18,8 @@ export const MESSAGES: Record<string, string> = {
   rate_limited: 'Too many requests. Wait a moment.',
 };
 
-export type OrderResult = { ok: boolean; text: string; code?: string };
+/** `bonus`: the line for the daily trading bonus the order earned (#223), when it earned one. */
+export type OrderResult = { ok: boolean; text: string; code?: string; bonus?: string | null };
 
 /**
  * What a refused order means to the page: the message, whether a retry may
@@ -89,6 +91,7 @@ export function useOrder(marketId: string, onFilled: () => void) {
             : closed > 0n
               ? `Staked ${money(c + fee)} on ${label}${withFee}. It closed ${pairs(closed)} of your ${other} and returned ${money(BigInt(body.redeemPayoutMicro))}.`
               : `Staked ${money(c + fee)} on ${label}${withFee}: pays ${money(BigInt(sharesMicro))} if it resolves ${label}.`,
+          bonus: bonusPaidLine(body.dailyBonus),
         };
         idempotencyKey.current = null;
         onFilled();

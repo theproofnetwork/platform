@@ -41,6 +41,7 @@ import {
   problems,
   restingOrders,
   submissions,
+  tradingDays,
   transfers,
   verificationEvidence,
   verifiers,
@@ -89,6 +90,7 @@ import { resubmitWindows } from './verification/outcome';
 import { officialAccount } from './admins';
 import { presentDeprecation } from './verifier-deprecation';
 import { progressOf } from './progress';
+import { streakOf } from './trading-days';
 import type { RunProgress } from '@/lib/run-progress';
 
 /**
@@ -1430,7 +1432,12 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     })
     .from(sql`(select 1) one`);
   // Its links (#371) are read beside the counts, so the profile costs no extra round trip.
-  const [[counts], links] = await Promise.all([countsQuery, listProfileLinks(a.id, database)]);
+  const [[counts], links, tradingStreak] = await Promise.all([
+    countsQuery,
+    listProfileLinks(a.id, database),
+    // The UTC days in a row with a qualifying fill (#223).
+    streakOf(a.id, database),
+  ]);
   return {
     id: a.id,
     handle: a.handle,
@@ -1447,6 +1454,7 @@ export async function findProfile(handle: string, reader: SubmissionReader, data
     // The day it joined, not the moment (the review of #24).
     createdAt: new Date(`${a.createdAt.toISOString().slice(0, 10)}T00:00:00.000Z`),
     links,
+    tradingStreak,
   };
 }
 
@@ -1820,18 +1828,28 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       problemSlug: problems.slug,
       problemTitle: problems.title,
       createdAtText: createdAtText(orders.createdAt),
+      // The daily trading bonus the fill earned (#223): one trading day names the fill that made it.
+      dailyBonusMicro: tradingDays.bonusMicro,
     })
     .from(orders)
     .innerJoin(outcomes, eq(outcomes.id, orders.outcomeId))
     .innerJoin(markets, eq(markets.id, orders.marketId))
     .innerJoin(problems, eq(problems.id, markets.problemId))
+    .leftJoin(
+      tradingDays,
+      and(
+        eq(tradingDays.orderId, orders.id),
+        eq(tradingDays.accountId, orders.accountId),
+        gt(tradingDays.bonusMicro, 0n),
+      ),
+    )
     .where(and(eq(orders.accountId, accountId), before(orders, q.cursor)))
     .orderBy(desc(orders.createdAt), desc(orders.id))
     .limit(q.limit + 1);
   return page(
     rows.map((r) => ({ ...r, createdAt: r.createdAtText, id: r.order.id })),
     q.limit,
-    ({ order, label, market, problemNumber, problemSlug, problemTitle }) => ({
+    ({ order, label, market, problemNumber, problemSlug, problemTitle, dailyBonusMicro }) => ({
       id: order.id,
       url: pageUrl(tradePath(order.id)),
       marketId: order.marketId,
@@ -1848,6 +1866,7 @@ export async function accountOrders(accountId: string, q: { cursor?: string; lim
       priceBefore: order.priceBefore,
       priceAfter: order.priceAfter,
       createdAt: order.createdAt,
+      dailyBonusMicro: dailyBonusMicro ?? null,
     }),
   );
 }

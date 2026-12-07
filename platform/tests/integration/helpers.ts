@@ -5,7 +5,7 @@ import { accounts, challenges, settings, verifiers } from '@/db/schema';
 import { createAccount } from '@/server/accounts';
 import { images } from '@/db/verify-schema';
 import { createMarket, marketCollateralMicro, treasuryAccount } from '@/server/engine';
-import { DEFAULT_MARKET_MAKER_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
+import { DAILY_TRADING_BONUS_MICRO_KEY, DEFAULT_MARKET_MAKER_KEY, TRADE_FEE_BPS_KEY } from '@/server/settings';
 import { credit } from '@/server/ledger';
 import type { Manifest } from '@/lib/contract';
 import { digestOf, imagesOf } from '@/server/compute/images';
@@ -52,7 +52,7 @@ export async function resetDatabase(): Promise<void> {
 }
 
 /**
- * The settings the tests were written against: new markets are LMSR markets and trades pay no fee. Since Dec 5 (#219)
+ * The settings the tests were written against: new markets are LMSR markets, trades pay no fee and earn no daily bonus. Since Dec 5 (#219)
  * the code's defaults are the book and 0.5%; a test that needs another value sets it, and `clearSettings` takes these
  * rows out for a test of the defaults themselves.
  */
@@ -60,6 +60,8 @@ async function pinTestSettings(): Promise<void> {
   await db.insert(settings).values([
     { key: DEFAULT_MARKET_MAKER_KEY, value: 'lmsr' },
     { key: TRADE_FEE_BPS_KEY, value: 0 },
+    // No daily trading bonus (#223): a test of it sets one (`daily-trading-bonus.test.ts`).
+    { key: DAILY_TRADING_BONUS_MICRO_KEY, value: 0 },
   ]);
 }
 
@@ -73,7 +75,7 @@ async function truncateAll(): Promise<void> {
     truncate table
       verify.outbox, verify.results, verify.steps, verify.jobs, verify.runs, verify.usage_entries, verify.wallets, verify.cloud_spend, verify.nodes, verify.run_fetches, verify.fetches, verify.fetch_usage, verify.archives, verify.images, verify.stale_objects, verify.pools,
       events, account_ban_events, rate_limit_buckets, market_mail_items, market_mail_deliveries, market_mails, follows, comment_reactions, comment_mentions, comments, verification_evidence, submissions,
-      ledger_entries, transfers, positions, book_fade_events, resting_orders, orders, outcomes, pending_markets, market_admin_events, markets, problems, challenges, verifiers, handle_history, deleted_emails, accounts,
+      trading_days, ledger_entries, transfers, positions, book_fade_events, resting_orders, orders, outcomes, pending_markets, market_admin_events, markets, problems, challenges, verifiers, handle_history, deleted_emails, accounts,
       invites, settings, agent_codes, agent_links, institution_logos, apikey, session, account, verification, "user"
     restart identity cascade
   `);

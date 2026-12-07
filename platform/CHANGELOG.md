@@ -6,6 +6,12 @@ A pull request that changes what people see adds a line here: under the newest e
 
 A line a person writes by hand is a quote that starts with `> **From the team:**`, with a blank line after it. The page shows it in a box with a label, tags the entry "By the team" beside its date, and the feed keeps the words. Lines without it are drafts, made from the merged pull requests and meant to be edited. A team line is optional: most entries have none, and none is left as a placeholder.
 
+## 2026-12-07 Daily trading bonus and activity
+
+- Your first fill of each UTC day pays a daily trading bonus of 50, when the fill is at least a quarter of the bonus. A market order counts, and so does a limit order, also when someone else fills it.
+- The trade box says what fill earns today’s bonus, or that it is earned, with your streak. An order that earns it says so, and the portfolio’s trade history lists each bonus, also one a resting limit order earned while you were away.
+- Profiles show an activity calendar of the last year, one square a day, shaded by the volume traded that day, and the trading streak: the days in a row with a fill, the current run and the longest.
+
 ## 2026-12-06
 
 - More institutions show their icon, from their own website: old-style `favicon.ico` files are read too. A new institution's icon appears as soon as its first person signs up.

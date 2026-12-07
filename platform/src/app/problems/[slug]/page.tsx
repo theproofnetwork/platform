@@ -7,6 +7,8 @@ import { COMMENT_PAGE } from '@/lib/comment-limits';
 import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
 import { toWire } from '@/server/api/http';
+import type { DailyBonusStatusJson } from '@/lib/daily-bonus';
+import { dailyBonusStatus } from '@/server/trading-days';
 import { viewerFromHeaders } from '@/server/auth';
 import { commentThread, getCommentEntry, listCommentFeed, listComments } from '@/server/comments';
 import { cardsFor } from '@/server/cards';
@@ -144,6 +146,8 @@ async function ProblemContent({
   const problemRead = presentProblem(found);
   const viewerRead = headers().then(viewerFromHeaders);
   const accountRead = viewerRead.then((v) => v?.account ?? null);
+  // Where the daily trading bonus stands for the viewer (#223), for the line in the trade box; read beside the rest.
+  const bonusRead = accountRead.then((a) => (a ? dailyBonusStatus(a) : null));
   // How the problem links to others (`server/links.ts`): one market per problem.
   const linkFilter = { status: 'all', grouped: true, limit: LINKS_SHOWN, summary: true } as const;
   const linksRead = Promise.all([
@@ -201,6 +205,7 @@ async function ProblemContent({
     ),
   ]);
   const account = viewer?.account ?? null;
+  const dailyBonus = await bonusRead;
   const linked = thread && thread.problemId === problem.id ? thread : null;
   const proof = passed.items.at(-1) ?? null;
 
@@ -229,6 +234,7 @@ async function ProblemContent({
       isAdmin: viewer?.isAdmin ?? false,
       proLayout: account?.proLayout ?? false,
       submissions: mine ? (toWire(mine.items) as SubmissionJson[]) : [],
+      dailyBonus: dailyBonus && (toWire(dailyBonus) as DailyBonusStatusJson),
     },
   };
 

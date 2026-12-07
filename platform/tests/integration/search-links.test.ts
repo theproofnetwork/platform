@@ -1062,6 +1062,8 @@ describe('permalinks and profiles', () => {
       'links',
       'official',
       'submissionCount',
+      // The UTC days in a row with a fill (#223): public, as the fills on the tape are.
+      'tradingStreak',
     ]);
     expect(profile).toMatchObject({ handle: 'alice', displayName: 'alice', isBot: false, deleted: false });
     // The day it joined, not the moment.

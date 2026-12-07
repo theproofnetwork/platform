@@ -7,6 +7,7 @@ import {
   bigserial,
   boolean,
   customType,
+  date,
   halfvec,
   doublePrecision,
   type AnyPgColumn,
@@ -1118,6 +1119,36 @@ export const ledgerEntries = pgTable(
     index('ledger_entries_transfer_id_idx').on(t.transferId),
     index('ledger_entries_order_id_idx').on(t.orderId),
     index('ledger_entries_market_id_idx').on(t.marketId),
+  ],
+);
+
+/**
+ * The UTC days on which an account had a qualifying fill (#223, `server/trading-days.ts`): one row per account and
+ * day, written in the transaction of the day's first fill whose cash is at least the minimum (a share of the daily
+ * trading bonus, `daily_trading_bonus_min_fill_bps`). The key is what makes the bonus once a day: the row and its
+ * `grant` ledger row are written together, and a second fill that day finds the row and pays nothing. `bonus_micro`
+ * is what the bonus paid, 0 while it is off; the streak on a profile is read from the days. Never a house account,
+ * the platform's or an admin's. Days before #223 were filled in from `orders` by the migration, with no bonus.
+ */
+export const tradingDays = pgTable(
+  'trading_days',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    /** The UTC day, as `YYYY-MM-DD`. */
+    day: date('day', { mode: 'string' }).notNull(),
+    /** The fill that made the day: the account's row of `orders`. */
+    orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
+    /** What the bonus paid: one `grant` ledger row with this order, or 0 and no row. */
+    bonusMicro: money('bonus_micro')
+      .notNull()
+      .default(sql`0`),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.day] }),
+    check('trading_days_bonus_not_negative', sql`${t.bonusMicro} >= 0`),
   ],
 );
 
