@@ -74,6 +74,13 @@ module "environment" {
     host           = "proofexchange-verify-prod.proofmarket.workers.dev"
     nodes_token_id = "5b9195a6-4d73-4b19-8805-3e33585bf922"
   }
+  # For Deploy prod's migrations only (#453, platform/scripts/ci-migrate.sh). Its token "proofexchange prod deploys" was
+  # made by hand on 2026-12-07 and expires on 2027-12-07; the secret is in the repository secrets PROD_DB_ACCESS_*.
+  postgres_route = {
+    host            = "pg-prod.qedmarket.com"
+    zone_id         = "77cde78d385a431cf359d7b3204612bc"
+    deploy_token_id = "99573250-24ab-45eb-9edc-7eefe9f6f0b5"
+  }
 }
 
 output "worker_bindings" { value = module.environment.worker_bindings }

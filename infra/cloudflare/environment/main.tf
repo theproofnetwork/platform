@@ -41,9 +41,14 @@ variable "web_host" {
 }
 
 variable "postgres_route" {
-  description = "A hostname for migrations, behind Access. Null: none."
-  type        = object({ host = string, zone_id = string, owner_email = string })
-  default     = null
+  description = "A hostname for migrations, behind Access. Null: none. deploy_token_id: the Access service token of the deploy workflows (made by hand, its secret in GitHub; platform/scripts/ci-migrate.sh). owner_email: who else may use it."
+  type = object({
+    host            = string
+    zone_id         = string
+    owner_email     = optional(string)
+    deploy_token_id = optional(string)
+  })
+  default = null
 }
 
 variable "keep_forever" {
@@ -157,7 +162,7 @@ resource "cloudflare_r2_bucket_cors" "files" {
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.files.name
   rules = [{
-    id      = "export-uploads"
+    id = "export-uploads"
     allowed = {
       methods = ["PUT"]
       origins = ["https://${var.web_host.name}"]
@@ -255,20 +260,24 @@ resource "cloudflare_zero_trust_access_application" "postgres" {
   session_duration     = "24h"
   app_launcher_visible = false
   destinations         = [{ type = "public", uri = var.postgres_route.host }]
-  policies = [
-    {
-      name       = "migrations agent"
-      decision   = "non_identity"
-      precedence = 1
-      include    = [{ service_token = { token_id = var.agent_token_id } }]
-    },
-    {
-      name       = "owner"
-      decision   = "allow"
-      precedence = 2
-      include    = [{ email = { email = var.postgres_route.owner_email } }]
-    },
-  ]
+  # Each only when it is set, in this order.
+  policies = [for i, p in concat(
+    var.agent_token_id == null ? [] : [{
+      name     = "migrations agent"
+      decision = "non_identity"
+      include  = [{ service_token = { token_id = var.agent_token_id } }]
+    }],
+    var.postgres_route.deploy_token_id == null ? [] : [{
+      name     = "deploys"
+      decision = "non_identity"
+      include  = [{ service_token = { token_id = var.postgres_route.deploy_token_id } }]
+    }],
+    var.postgres_route.owner_email == null ? [] : [{
+      name     = "owner"
+      decision = "allow"
+      include  = [{ email = { email = var.postgres_route.owner_email } }]
+    }],
+  ) : merge(p, { precedence = i + 1 })]
 }
 
 resource "cloudflare_zero_trust_tunnel_cloudflared_config" "postgres" {

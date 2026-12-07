@@ -107,11 +107,11 @@ the same step), then the verification Worker in full.
 
 `npm run db:migrate` as `migrator` against prod. `scripts/dev-db.sh` is dev only, on purpose. For prod, use the SSH
 route of [infra/postgres](../infra/postgres/README.md) (`5434`, `pg-prod.internal`) and set `DATABASE_URL` to it.
-Deploy prod runs them itself (`scripts/ci-migrate.sh`) once prod has a hostname for migrations, as dev has
-`pg-dev.qedmarket.com`: `postgres_route` and `agent_token_id` in [infra/cloudflare/prod](../infra/cloudflare/prod/main.tf),
-with a service token of its own, and the repository secrets `PROD_MIGRATOR_PASSWORD`, `PROD_DB_ACCESS_CLIENT_ID` and
-`PROD_DB_ACCESS_CLIENT_SECRET` (that token). Until then, migrate before deploying: Deploy prod stops when the database
-is missing a migration of the commit it deploys (#241).
+Deploy prod runs them itself (`scripts/ci-migrate.sh`) through `pg-prod.qedmarket.com`, behind Access: `postgres_route`
+in [infra/cloudflare/prod](../infra/cloudflare/prod/main.tf), whose only policy is the service token "proofexchange prod
+deploys" (until 2027-12-07), and the repository secrets `PROD_MIGRATOR_PASSWORD`, `PROD_DB_ACCESS_CLIENT_ID` and
+`PROD_DB_ACCESS_CLIENT_SECRET` (that token). When the token is renewed, set the last two again. Without them, migrate
+before deploying: Deploy prod stops when the database is missing a migration of the commit it deploys (#241).
 **Never run `npm run db:seed` on production:** it writes made-up accounts and markets (it refuses
 `NODE_ENV=production` without `--allow-production`).
 
