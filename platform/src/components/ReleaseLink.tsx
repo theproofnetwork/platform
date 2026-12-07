@@ -1,5 +1,3 @@
-import Link from 'next/link';
-import { changelogPath } from '@/lib/nav';
 import type { Release } from '@/lib/release';
 
 /** The GitHub mark (Octicons `mark-github`, MIT): lucide-react has no brand icons. */
@@ -12,27 +10,21 @@ function GithubMark({ className }: { className?: string }) {
 }
 
 /**
- * The header's link to the source on GitHub, left of the sign-in: the mark and the version that is live
- * (`lib/release.ts`). The mark leads to the release on GitHub, the version to the changelog (#221, #337 step 6), which
- * says what is in it. On a phone it is left out: the net worth and the handle need the room, and the footer links the source on every page (#333). With no version known, the mark
- * alone, linking to the repository.
+ * The header's link to the source on GitHub, left of the sign-in: the mark alone, leading to the release that is live
+ * (`lib/release.ts`), or to the repository with no version known. The version itself is in its title, not shown: the
+ * footer links the changelog (#221, #337 step 6). On a phone it is left out: the net worth and the handle need the
+ * room, and the footer links the source on every page (#333).
  */
 export function ReleaseLink({ release }: { release: Release }) {
   const text = release.label ? `Source on GitHub, version ${release.label}` : 'Source on GitHub';
   return (
-    <div className="flex items-center gap-1.5 max-sm:hidden">
-      <a href={release.href} title={text} aria-label={text} className="flex items-center text-ink/55 hover:text-ink">
-        <GithubMark className="size-[18px] shrink-0" />
-      </a>
-      {release.label && (
-        <Link
-          href={changelogPath}
-          title={`What changed in ${release.label}`}
-          className="font-mono text-xs whitespace-nowrap text-ink/55 hover:text-ink max-sm:hidden"
-        >
-          {release.label}
-        </Link>
-      )}
-    </div>
+    <a
+      href={release.href}
+      title={text}
+      aria-label={text}
+      className="flex items-center text-ink/55 hover:text-ink max-sm:hidden"
+    >
+      <GithubMark className="size-[18px] shrink-0" />
+    </a>
   );
 }
