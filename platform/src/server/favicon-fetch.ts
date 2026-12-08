@@ -161,14 +161,15 @@ const isHtml = (contentType: string | null) => /^(text\/html|application\/xhtml\
  * resort. The first that passes `checkIcon` is the result; else why none did: every distinct reason in the order it
  * happened (at most three), so a declared icon that was refused is not hidden behind a 404 for the blind `/favicon.ico`.
  */
-export async function discoverIcon(domain: string, deps: FetchDeps): Promise<IconResult> {
+export async function discoverIcon(domain: string, deps: FetchDeps, website?: string): Promise<IconResult> {
   let page: { url: string; html: string } | null = null;
   const reasons: string[] = [];
   let answered = false;
   const note = (reason: string) => {
     if (!reasons.includes(reason)) reasons.push(reason);
   };
-  for (const start of [`https://${domain}/`, `https://www.${domain}/`]) {
+  const starts = website ? [website] : [`https://${domain}/`, `https://www.${domain}/`];
+  for (const start of starts) {
     try {
       // The address is the institution's own; a redirect from it may go to another site (see above).
       const got = await guardedGet(start, null, deps, {
@@ -185,7 +186,7 @@ export async function discoverIcon(domain: string, deps: FetchDeps): Promise<Ico
       note(err instanceof FetchRefused ? `refused: ${err.message}` : 'home page unreachable');
     }
   }
-  const base = page?.url ?? `https://${domain}/`;
+  const base = page?.url ?? website ?? `https://${domain}/`;
   // Where the home page ended up is the institution's site too: its icons may be on either.
   const pageHost = new URL(base).hostname;
   const sites = [domain, registrableDomain(pageHost) ?? pageHost];

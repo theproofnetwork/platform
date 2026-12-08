@@ -68,6 +68,12 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
   has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
   queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
+- **ROR connects institution aliases and official websites.** The allowlist builder writes admission sources and an identity
+  index from the official ROR data dump into the same snapshot. For an admitted address, use the closest ROR domain at or below its registrable
+  domain, using the Public Suffix List. A distinct record wins and an ambiguous or ineligible claim stops the search.
+  New accounts use the ROR display name where
+  it can identify a single group. The icon job discovers images from the ROR website when available, so alternate
+  mail domains can share a website without changing eligibility or rewriting existing accounts.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every

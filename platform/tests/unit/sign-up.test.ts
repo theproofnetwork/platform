@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { agentCodeMail, confirmationMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { handleFrom } from '@/server/accounts';
@@ -9,6 +12,31 @@ describe('institution allowlist', () => {
     expect(institutionForEmail('ada@ethz.ch')).toEqual({ domain: 'ethz.ch', name: 'ETH Zurich' });
     expect(institutionForEmail('ada@inf.ETHZ.ch')).toEqual({ domain: 'ethz.ch', name: 'ETH Zurich' });
     expect(institutionForEmail('ada@example.org.')).toEqual({ domain: 'example.org', name: 'Example University' });
+  });
+
+  it('uses the same ROR identity for a university and its student mail domain', () => {
+    expect(institutionForEmail('ada@stu.pku.edu.cn')).toEqual({ domain: 'stu.pku.edu.cn', name: 'Peking University' });
+    expect(institutionForEmail('ada@pku.edu.cn')?.name).toBe('Peking University');
+    expect(institutionForEmail('ada@ifu.ethz.ch')?.name).toBe('Institute of Environmental Engineering');
+    expect(institutionForEmail('ada@inf.ethz.ch')?.name).toBe('ETH Zurich');
+    expect(institutionForEmail('ada@lab.eth-its.ethz.ch')).toEqual({
+      domain: 'ethz.ch',
+      name: 'ETH Institute for Theoretical Studies',
+    });
+  });
+
+  it('uses a legacy override without borrowing identities from a different snapshot', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'institution-snapshot-'));
+    const path = join(dir, 'domains.json');
+    try {
+      writeFileSync(path, JSON.stringify({ domains: { 'stu.pku.edu.cn': 'Local Test Label' } }));
+      vi.stubEnv('INSTITUTION_DOMAINS_PATH', path);
+      expect(institutionForEmail('ada@stu.pku.edu.cn')?.name).toBe('Local Test Label');
+      expect(institutionForEmail('ada@pku.edu.cn')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('F-001-AC17 refuses unlisted domains, lookalikes and a bare TLD even if it is listed', () => {

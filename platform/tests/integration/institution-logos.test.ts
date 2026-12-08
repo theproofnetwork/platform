@@ -178,6 +178,31 @@ describe('which site an institution’s icon comes from', () => {
 });
 
 describe('the daily job', () => {
+  it('uses the ROR website for a legacy university name and replaces a cached mail icon', async () => {
+    const name = '北京大学';
+    const website = 'https://www.pku.edu.cn/';
+    const icon = new URL('/touch.png', website).toString();
+    const now = new Date('2026-12-11T00:00:00Z');
+    await person('pku-student', name, 'ada@stu.pku.edu.cn');
+    await db.insert(institutionLogos).values({
+      name,
+      domain: 'stu.pku.edu.cn',
+      sourceUrl: 'https://mail.stu.pku.edu.cn/favicon.ico',
+      mime: 'image/png',
+      bytes: Buffer.from(png(16)),
+      fetchedAt: new Date('2026-12-09T00:00:00Z'),
+    });
+    const { fetch, asked } = fakeFetch({
+      [website]: { type: 'text/html', body: page('<link rel="apple-touch-icon" href="/touch.png">') },
+      [icon]: { type: 'image/png', body: png(150) },
+    });
+
+    expect(await refreshInstitutionLogos({ database: db, deps: depsFor(fetch), now, log: quiet }))
+      .toMatchObject({ found: [name] });
+    expect(asked.map((request) => request.url)).toEqual([website, icon]);
+    expect(await rowOf(name)).toMatchObject({ domain: 'www.pku.edu.cn', sourceUrl: icon });
+  });
+
   it('I-icon-76: an institution with one account gets the icon of that account’s domain, and only the domain is kept', async () => {
     await person('p1', 'Example University', 'ada@example.edu');
     const site = siteAt('example.edu');

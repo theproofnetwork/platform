@@ -18,6 +18,8 @@ export const LOGO_NEGATIVE_DAYS = 30;
 export const LOGO_FETCHER_CHANGED_AT = new Date('2026-12-10T00:00:00Z');
 /** How long a kept icon is trusted before it is asked for again (with a conditional request), in days. */
 export const LOGO_REFRESH_DAYS = 90;
+/** Revisit older icons after switching from mail to registry-selected homepages. */
+export const ROR_LOGO_DISCOVERY_AT = new Date('2026-12-10T00:00:00Z');
 /** The most institutions looked up in one run: the daily job, or `npm run institutions:logos`. */
 export const LOGOS_PER_RUN = 20;
 /** The pause between two requests of a run, in milliseconds. */

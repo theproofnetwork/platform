@@ -5,6 +5,7 @@ import { accounts, institutionLogos } from '@/db/schema';
 import { chooseInstitutionDomain, registrableDomain } from '@/lib/institution-domain';
 import {
   logoUserAgent,
+  ROR_LOGO_DISCOVERY_AT,
   LOGO_FETCHER_CHANGED_AT,
   LOGO_NEGATIVE_DAYS,
   LOGO_PAUSE_MS,
@@ -13,7 +14,7 @@ import {
 } from '@/lib/institution-logo';
 import { STAFF_EMAIL_DOMAIN } from '@/lib/staff';
 import { discoverIcon, revalidateIcon, type FetchDeps, type FoundIcon } from './favicon-fetch';
-import { institutionForEmail } from './institution-domains';
+import { institutionForEmail, institutionRorForEmail } from './institution-domains';
 import type { Db } from './ledger';
 import { background, onWorkers } from './runtime';
 import { rankedInstitutions } from './views';
@@ -24,8 +25,8 @@ import { rankedInstitutions } from './views';
  * `refreshInstitutionLogos` does the fetching, from the daily job (`src/worker.ts`) and `npm run institutions:logos`.
  *
  * Which institutions: those the ranking shows (`rankedInstitutions`, #370), so an institution that is hidden never has a
- * row made. Which site: the registrable domain most of its accounts' confirmed addresses share; one account is enough
- * (`chooseInstitutionDomain`). Only that domain is stored: no address, no account, no count.
+ * row made. Prefer the site registered in ROR for an account's allowlisted institutional domain, then vote by
+ * confirmed account (`chooseInstitutionDomain`). Only the winning domain is stored.
  */
 
 /** The domains that are ours: an address there never decides an institution's site. */
@@ -63,12 +64,30 @@ async function addressesOf(name: string, database: Db): Promise<{ accountId: str
     );
 }
 
+async function logoSiteFor(name: string, database: Db): Promise<{ domain: string; website?: string } | null> {
+  const websites = new Map<string, Set<string>>();
+  const domain = chooseInstitutionDomain(await addressesOf(name, database), {
+    own: ownDomains(),
+    listed: (email) => {
+      const match = institutionForEmail(email);
+      const website = match && institutionRorForEmail(email, match.domain)?.website;
+      if (!website) return match?.domain ?? null;
+      const host = new URL(website).hostname;
+      const candidates = websites.get(host) ?? new Set<string>();
+      candidates.add(website);
+      websites.set(host, candidates);
+      return host;
+    },
+  });
+  if (!domain) return null;
+  const candidates = websites.get(domain);
+  if (candidates && candidates.size > 1) return null;
+  return { domain, website: candidates?.values().next().value };
+}
+
 /** The site an institution's icon is taken from, or null: see `chooseInstitutionDomain`. */
 export async function logoDomainFor(name: string, database: Db = getDb()): Promise<string | null> {
-  return chooseInstitutionDomain(await addressesOf(name, database), {
-    own: ownDomains(),
-    listed: (email) => institutionForEmail(email)?.domain ?? null,
-  });
+  return (await logoSiteFor(name, database))?.domain ?? null;
 }
 
 /** The names that have an icon to show: found and not blocked. One small read, no pictures. */
@@ -228,7 +247,10 @@ export async function refreshInstitutionLogos(options: {
         row.notFoundAt < LOGO_FETCHER_CHANGED_AT)
     ) {
       due.push({ name, rank: 1 });
-    } else if (row.has && (!row.fetchedAt || now.getTime() - row.fetchedAt.getTime() >= LOGO_REFRESH_DAYS * DAY_MS)) {
+    } else if (
+      row.has && (!row.fetchedAt || row.fetchedAt < ROR_LOGO_DISCOVERY_AT ||
+        now.getTime() - row.fetchedAt.getTime() >= LOGO_REFRESH_DAYS * DAY_MS)
+    ) {
       due.push({ name, rank: 2 });
     }
   }
@@ -289,13 +311,15 @@ export async function refreshInstitutionLogos(options: {
   for (const { name } of batch) {
     report.looked += 1;
     try {
-      const domain = await logoDomainFor(name, database);
-      if (!domain) {
+      const site = await logoSiteFor(name, database);
+      if (!site) {
         await none(name, 'no usable domain among the accounts’ confirmed addresses');
         continue;
       }
+      const { domain, website } = site;
       const row = byName.get(name);
-      if (row?.has && row.domain === domain && row.sourceUrl) {
+      if (row?.has && row.domain === domain && row.sourceUrl &&
+          (!website || (row.fetchedAt && row.fetchedAt >= ROR_LOGO_DISCOVERY_AT))) {
         const again = await revalidateIcon(row.sourceUrl, domain, row, options.deps);
         if (again.kind === 'unchanged') {
           await database
@@ -314,7 +338,7 @@ export async function refreshInstitutionLogos(options: {
         }
         continue;
       }
-      const result = await discoverIcon(domain, options.deps);
+      const result = await discoverIcon(domain, options.deps, website);
       if (result.ok) {
         await keep(name, domain, result.icon);
         log(`${name}: icon from ${domain}`);
