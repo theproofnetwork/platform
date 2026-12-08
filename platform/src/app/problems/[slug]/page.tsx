@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import type { CommentEntryJson, FillJson, MarketJson, PositionJson, ProblemJson } from '@/components/market-types';
 import { COMMENT_PAGE } from '@/lib/comment-limits';
+import { agentAlternates } from '@/lib/crawlers';
 import { plainPreview } from '@/lib/markdown-tree';
 import { COMMENT_IMAGE, commentImagePath, problemPath, queryString, UUID } from '@/lib/paths';
 import { toWire } from '@/server/api/http';
@@ -56,6 +57,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   if (!problem) return {};
   const question = plainTitle((await presentProblem(problem)).question);
   const title = `${question} · P${problem.number} · qedmarket`;
+  // One URL for search engines (#450): a market picked (`?market=`) or a comment linked is the same page.
+  const alternates = agentAlternates(pageUrl(problemPath(problem)));
   const linked = (await searchParams).comment;
   const comment =
     typeof linked === 'string' && UUID.test(linked.toLowerCase()) ? await getCommentEntry(linked.toLowerCase()) : null;
@@ -72,6 +75,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
     return {
       title,
       description,
+      alternates,
       openGraph: {
         type: 'website',
         siteName: 'qedmarket',
@@ -89,6 +93,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const image = { url: pageUrl(commentImagePath(comment.id)), ...COMMENT_IMAGE, alt: `${heading}: ${description}` };
   return {
     title,
+    alternates,
     openGraph: {
       type: 'article',
       siteName: 'qedmarket',

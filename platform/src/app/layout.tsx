@@ -12,6 +12,7 @@ import { headers } from 'next/headers';
 import { Suspense } from 'react';
 import 'katex/dist/katex.min.css';
 import './globals.css';
+import { agentAlternates } from '@/lib/crawlers';
 import { pageUrl } from '@/server/site';
 
 const DESCRIPTION = 'Prediction markets on mathematical statements, resolved by machine-checked proofs.';
@@ -37,7 +38,7 @@ export function generateMetadata(): Metadata {
     },
     twitter: { card: 'summary_large_image', title: 'qedmarket', description: DESCRIPTION, images: [preview] },
     // Agents find the machine-readable docs from any page.
-    alternates: { types: { 'application/json': '/api/v1/openapi.json' } },
+    alternates: agentAlternates(),
   };
 }
 
