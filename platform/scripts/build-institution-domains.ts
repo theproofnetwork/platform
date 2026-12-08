@@ -1,11 +1,12 @@
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { closestRorDomain, readSuffixRules } from './ror-domain-match';
 
 /**
- * Build `config/institution-domains.json`, the sign-up allowlist
- * (`server/institution-domains.ts`), from public sources:
+ * Build `config/institution-domains.json`, the single snapshot used for sign-up
+ * eligibility and ROR identity resolution, from public sources:
  *
  * - **swot** (JetBrains, MIT): academic email domains, each added by a
  *   reviewed pull request, since they grant free licences. The backbone.
@@ -32,13 +33,12 @@ import { closestRorDomain, readSuffixRules } from './ror-domain-match';
  *
  *   npm run institutions:build            # downloads into .cache/, rebuilds
  *   npm run institutions:build -- --offline  # reuse what .cache/ holds
- *   npm run institutions:build -- --ror-only # update ROR identities without changing email eligibility
+ *   npm run institutions:build -- --preserve-eligibility # retain the current admitted domains and labels
  */
 
 const CACHE = '.cache/institution-sources';
 const OUT = 'config/institution-domains.json';
 const CURATED = 'config/institution-domains.curated.json';
-const ROR_OUT = 'config/institution-ror.json';
 
 const SWOT_REPO = 'https://github.com/JetBrains/swot.git';
 const HIPO_URL =
@@ -167,9 +167,10 @@ async function ror() {
   return { domains, records, version: `ROR ${file.replace(/-ror-data\.json$/, '')}` };
 }
 
-async function hipo(): Promise<Map<string, string>> {
+async function hipo() {
   const path = await download(HIPO_URL, 'hipo.json');
-  const list = JSON.parse(readFileSync(path, 'utf8')) as { name: string; domains: string[] }[];
+  const data = readFileSync(path);
+  const list = JSON.parse(data.toString('utf8')) as { name: string; domains: string[] }[];
   const domains = new Map<string, string>();
   for (const u of list) {
     for (const d of u.domains) {
@@ -180,7 +181,8 @@ async function hipo(): Promise<Map<string, string>> {
       if (academic) domains.set(domain, u.name);
     }
   }
-  return domains;
+  const digest = createHash('sha256').update(data).digest('hex');
+  return { domains, version: `Hipo/university-domains-list sha256:${digest}` };
 }
 
 async function publicSuffixes(): Promise<Set<string>> {
@@ -194,7 +196,7 @@ async function freemail(): Promise<Set<string>> {
 }
 
 /** Resolve each admitted domain using official ROR claims and Public Suffix List boundaries. */
-function writeRorIndex(
+function buildRorIndex(
   domains: Record<string, string>,
   registry: Awaited<ReturnType<typeof ror>>,
   suffixes: ReadonlySet<string>,
@@ -255,18 +257,11 @@ function writeRorIndex(
     if (record.name && owners.get(nameKey(record.name))!.size > 1) record.name = null;
   }
 
-  writeFileSync(ROR_OUT, JSON.stringify({ source: registry.version, byDomain, records }) + '\n');
-  console.log(`${ROR_OUT}: ${Object.keys(byDomain).length} domain matches, ${Object.keys(records).length} ROR records`);
+  return { byDomain, records };
 }
 
 async function main() {
   mkdirSync(CACHE, { recursive: true });
-  if (process.argv.includes('--ror-only')) {
-    const { domains } = JSON.parse(readFileSync(OUT, 'utf8')) as { domains: Record<string, string> };
-    const [registry, suffixes] = await Promise.all([ror(), publicSuffixes()]);
-    writeRorIndex(domains, registry, suffixes);
-    return;
-  }
   const curated = JSON.parse(readFileSync(CURATED, 'utf8')) as {
     domains: Record<string, string>;
     exclude: string[];
@@ -275,7 +270,7 @@ async function main() {
 
   const exclude = new Set(curated.exclude.map(normalise));
   // swot's abused and stoplisted domains, less those another source vouches for.
-  const blocked = new Set([...sw.bad].filter((d) => !rr.domains.has(d) && !hp.has(d)));
+  const blocked = new Set([...sw.bad].filter((d) => !rr.domains.has(d) && !hp.domains.has(d)));
   const under = (domain: string, set: Set<string>) => {
     const labels = domain.split('.');
     return labels.some((_, i) => set.has(labels.slice(i).join('.')));
@@ -308,22 +303,47 @@ async function main() {
   for (const [d, n] of Object.entries(curated.domains)) offer(normalise(d), n, 'curated');
   for (const [d, n] of rr.domains) offer(d, n, 'ror');
   for (const [d, n] of sw.domains) offer(d, n, 'swot');
-  for (const [d, n] of hp) offer(d, n, 'hipo');
+  for (const [d, n] of hp.domains) offer(d, n, 'hipo');
 
-  const bySource: Record<Source, number> = { curated: 0, ror: 0, swot: 0, hipo: 0 };
-  for (const { source } of picked.values()) bySource[source]++;
+  const sources = [sw.version, rr.version, hp.version, CURATED];
+  const preserve = process.argv.includes('--preserve-eligibility');
+  const current = preserve
+    ? JSON.parse(readFileSync(OUT, 'utf8')) as {
+        sources: string[];
+        eligibilityBaseline?: string[];
+        domains: Record<string, string | readonly [name: string, source: string, rorId?: string]>;
+      }
+    : null;
+  const labels = current
+    ? Object.entries(current.domains).map(([domain, entry]) => [domain, typeof entry === 'string' ? entry : entry[0]] as const)
+    : [...picked].map(([domain, { name }]) => [domain, name] as const);
+  labels.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const { byDomain, records } = buildRorIndex(Object.fromEntries(labels), rr, psl);
 
-  const domains = Object.fromEntries(
-    [...picked].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([d, { name }]) => [d, name]),
+  const domains = Object.fromEntries(labels.map(([domain, name]) => {
+    const source = picked.get(domain)?.source ?? 'legacy';
+    const rorId = byDomain[domain];
+    return [domain, rorId ? [name, source, rorId] : [name, source]];
+  }));
+  const rorSubdomains = Object.fromEntries(
+    Object.entries(byDomain).filter(([domain]) => !Object.hasOwn(domains, domain)),
   );
   const out = {
     about: `Generated by scripts/build-institution-domains.ts; do not edit. Change ${CURATED} and rebuild.`,
-    sources: [sw.version, rr.version, 'Hipo/university-domains-list', CURATED],
+    sources,
+    ...(current ? { eligibilityBaseline: current.eligibilityBaseline ?? current.sources } : {}),
     domains,
+    rorSubdomains,
+    rorRecords: records,
   };
-  writeRorIndex(domains, rr, psl);
-  writeFileSync(OUT, `${JSON.stringify(out, null, 1)}\n`);
-  console.log(`${OUT}: ${picked.size} domains`, bySource, 'dropped', dropped);
+  const sections = Object.entries(out).map(([key, value]) => {
+    const prefix = ` ${JSON.stringify(key)}: `;
+    if (typeof value === 'string' || Array.isArray(value)) return prefix + JSON.stringify(value);
+    const rows = Object.entries(value).map(([k, v]) => `  ${JSON.stringify(k)}: ${JSON.stringify(v)}`);
+    return `${prefix}{\n${rows.join(',\n')}\n }`;
+  });
+  writeFileSync(OUT, `{\n${sections.join(',\n')}\n}\n`);
+  console.log(`${OUT}: ${labels.length} admitted domains, ${Object.keys(records).length} ROR records`, { dropped });
 }
 
 main().catch((err) => {

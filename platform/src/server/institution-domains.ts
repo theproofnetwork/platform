@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import bundled from '../../config/institution-domains.json';
-import ror from '../../config/institution-ror.json';
 import { hasSubaddress } from '@/lib/email-address';
 
 /**
@@ -13,7 +12,7 @@ import { hasSubaddress } from '@/lib/email-address';
  *
  * The list is a JSON file, `config/institution-domains.json` by default
  * (`INSTITUTION_DOMAINS_PATH` overrides it), mapping a domain to the
- * institution's display name:
+ * institution's display name, admission source and optional ROR ID. A local override can also supply plain names:
  *
  *   { "domains": { "ethz.ch": "ETH Zurich", "ox.ac.uk": "University of Oxford" } }
  *
@@ -37,43 +36,58 @@ interface RorIdentity {
   website: string | null;
 }
 
-const rorDomains: Readonly<Record<string, string | null>> = ror.byDomain;
-const rorRecords: Readonly<Record<string, RorIdentity>> = ror.records;
+interface DomainEntry {
+  name: string;
+  rorId?: string;
+}
+
+interface Snapshot {
+  domains: Map<string, DomainEntry>;
+  rorSubdomains: Readonly<Record<string, string | null>>;
+  rorRecords: Readonly<Record<string, RorIdentity>>;
+}
 
 /** Check more specific ROR claims before the precomputed match for the allowlisted domain. */
 export function institutionRorForEmail(email: string, admittedDomain: string): RorIdentity | null {
+  const { domains, rorSubdomains, rorRecords } = snapshot();
   const labels = normalise(email.slice(email.lastIndexOf('@') + 1)).split('.');
   const bound = admittedDomain.split('.').length;
-  for (let i = 0; labels.length - i >= bound; i++) {
+  for (let i = 0; labels.length - i > bound; i++) {
     const domain = labels.slice(i).join('.');
-    if (!Object.hasOwn(rorDomains, domain)) continue;
-    const id = rorDomains[domain];
-    return id ? rorRecords[id] : null;
+    const admitted = domains.get(domain);
+    if (!admitted && !Object.hasOwn(rorSubdomains, domain)) continue;
+    const id = admitted ? admitted.rorId : rorSubdomains[domain];
+    return id ? rorRecords[id] ?? null : null;
   }
-  return null;
+  const id = domains.get(admittedDomain)?.rorId;
+  return id ? rorRecords[id] ?? null : null;
 }
 
-let cached: { path: string; domains: Map<string, string> } | undefined;
+let cached: { path: string; data: Snapshot } | undefined;
 
-function domains(): Map<string, string> {
-  const path = process.env.INSTITUTION_DOMAINS_PATH || 'config/institution-domains.json';
-  if (cached?.path === path) return cached.domains;
-  // Bundled, because Workers has no file system; the override is for Node only.
-  const parsed = (
-    process.env.INSTITUTION_DOMAINS_PATH ? JSON.parse(readFileSync(/*turbopackIgnore: true*/ path, 'utf8')) : bundled
-  ) as {
+function snapshot(): Snapshot {
+  const override = process.env.INSTITUTION_DOMAINS_PATH;
+  const path = override || 'config/institution-domains.json';
+  if (cached?.path === path) return cached.data;
+  // Bundled for Workers. A Node override replaces the entire snapshot.
+  const parsed = (override ? JSON.parse(readFileSync(/*turbopackIgnore: true*/ path, 'utf8')) : bundled) as {
     domains?: Record<string, unknown>;
+    rorSubdomains?: Snapshot['rorSubdomains'];
+    rorRecords?: Snapshot['rorRecords'];
   };
   if (!parsed.domains || typeof parsed.domains !== 'object') {
-    throw new Error(`${path} must be { "domains": { "<domain>": "<institution name>" } }`);
+    throw new Error(`${path} must have an institutional domain map`);
   }
-  const map = new Map<string, string>();
-  for (const [domain, name] of Object.entries(parsed.domains)) {
+  const domains = new Map<string, DomainEntry>();
+  for (const [domain, entry] of Object.entries(parsed.domains)) {
+    const name = Array.isArray(entry) ? entry[0] : entry;
     if (typeof name !== 'string' || !name) throw new Error(`${path}: "${domain}" needs an institution name`);
-    map.set(normalise(domain), name);
+    const rorId: unknown = Array.isArray(entry) ? entry[2] : undefined;
+    domains.set(normalise(domain), { name, rorId: typeof rorId === 'string' ? rorId : undefined });
   }
-  cached = { path, domains: map };
-  return map;
+  const data = { domains, rorSubdomains: parsed.rorSubdomains ?? {}, rorRecords: parsed.rorRecords ?? {} };
+  cached = { path, data };
+  return data;
 }
 
 function normalise(domain: string): string {
@@ -89,16 +103,16 @@ export function institutionForEmail(email: string): Institution | null {
   const at = email.lastIndexOf('@');
   if (at < 0 || hasSubaddress(email)) return null;
   const labels = normalise(email.slice(at + 1)).split('.');
-  const list = domains();
+  const { domains } = snapshot();
   for (let i = 0; labels.length - i >= 2; i += 1) {
     const domain = labels.slice(i).join('.');
-    const name = list.get(domain);
-    if (name) return { domain, name: institutionRorForEmail(email, domain)?.name ?? name };
+    const entry = domains.get(domain);
+    if (entry) return { domain, name: institutionRorForEmail(email, domain)?.name ?? entry.name };
   }
   return null;
 }
 
 /** How many institutions are on the allowlist, for telling people who may sign up. */
 export function allowedInstitutionCount(): number {
-  return new Set(domains().values()).size;
+  return new Set([...snapshot().domains.values()].map(({ name }) => name)).size;
 }

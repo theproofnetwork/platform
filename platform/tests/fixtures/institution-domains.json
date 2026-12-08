@@ -1,10 +1,19 @@
 {
   "domains": {
     "example.org": "Example University",
-    "ethz.ch": "ETH Zurich",
-    "ifu.ethz.ch": "Institute of Environmental Engineering",
-    "pku.edu.cn": "Peking University",
-    "stu.pku.edu.cn": "北京大学",
+    "ethz.ch": ["ETH Zurich", "ror", "05a28rw58"],
+    "ifu.ethz.ch": ["Institute of Environmental Engineering", "ror", "014vhw898"],
+    "pku.edu.cn": ["Peking University", "ror", "02v51f717"],
+    "stu.pku.edu.cn": ["北京大学", "swot", "02v51f717"],
     "uk": "A bare TLD, which must admit nobody"
+  },
+  "rorSubdomains": {
+    "eth-its.ethz.ch": "051d04622"
+  },
+  "rorRecords": {
+    "05a28rw58": {"name": "ETH Zurich", "website": "https://ethz.ch/"},
+    "014vhw898": {"name": "Institute of Environmental Engineering", "website": "https://ifu.ethz.ch/"},
+    "02v51f717": {"name": "Peking University", "website": "https://www.pku.edu.cn/"},
+    "051d04622": {"name": "ETH Institute for Theoretical Studies", "website": "https://eth-its.ethz.ch/"}
   }
 }
