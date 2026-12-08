@@ -238,11 +238,13 @@ export async function revalidateIcon(
   domain: string,
   previous: { etag: string | null; lastModified: string | null },
   deps: FetchDeps,
+  restrictToDomain = false,
 ): Promise<Revalidation> {
   try {
-    // The icon was vetted where it is: on the institution's domain, or the site its home page sends visitors to.
+    // Discovered icons may be on the site to which the homepage redirects. Reviewed URLs stay on their configured host.
     const sourceHost = new URL(sourceUrl).hostname;
-    const got = await guardedGet(sourceUrl, [domain, registrableDomain(sourceHost) ?? sourceHost], deps, {
+    const sites = restrictToDomain ? [domain] : [domain, registrableDomain(sourceHost) ?? sourceHost];
+    const got = await guardedGet(sourceUrl, sites, deps, {
       accept: 'image/*',
       max: ICON_MAX_BYTES,
       ifNoneMatch: previous.etag,

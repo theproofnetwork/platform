@@ -68,6 +68,11 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   significant figures like the traders', and a count of an account's trades or markets is never read (#78): the page
   has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
   queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
+- **Institution icons can use reviewed image URLs from official sites.** A verified email domain can lead to a student
+  mail portal with its own icon. For known cases, the refresh job uses an official image keyed by the institution's
+  stored name, including aliases. It refreshes older cached icons when the reviewed URL changes. Other institutions
+  still use site discovery. A listed mail domain can move up to a parent within the registrable domain when the
+  allowlist gives both names the same institution. All images are checked and served from our own cache.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with
   the institution its account shows, which the admin sets. An invite admits its exact address (no other on its domain,
   no `+tag`) while neither revoked nor expired, and for good once used, so revoking never locks out an account. Every

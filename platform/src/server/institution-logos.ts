@@ -13,7 +13,7 @@ import {
 } from '@/lib/institution-logo';
 import { STAFF_EMAIL_DOMAIN } from '@/lib/staff';
 import { discoverIcon, revalidateIcon, type FetchDeps, type FoundIcon } from './favicon-fetch';
-import { institutionForEmail } from './institution-domains';
+import { institutionLogoDomainForEmail } from './institution-domains';
 import type { Db } from './ledger';
 import { background, onWorkers } from './runtime';
 import { rankedInstitutions } from './views';
@@ -24,9 +24,26 @@ import { rankedInstitutions } from './views';
  * `refreshInstitutionLogos` does the fetching, from the daily job (`src/worker.ts`) and `npm run institutions:logos`.
  *
  * Which institutions: those the ranking shows (`rankedInstitutions`, #370), so an institution that is hidden never has a
- * row made. Which site: the registrable domain most of its accounts' confirmed addresses share; one account is enough
- * (`chooseInstitutionDomain`). Only that domain is stored: no address, no account, no count.
+ * row made. A reviewed asset on the institution's own website takes precedence. Otherwise, use the registrable domain
+ * most of its accounts' confirmed addresses share (`chooseInstitutionDomain`). Only the domain and asset URL are stored.
  */
+
+/** Official images reviewed against each institution's own site. Keys are the names stored on accounts. */
+const officialAssets = new Map([
+  // Both names are in the sign-up domain list. stu.pku.edu.cn leads to a mail service.
+  ['北京大学', 'https://www.pku.edu.cn/pku_logo_red.png'],
+  ['Peking University', 'https://www.pku.edu.cn/pku_logo_red.png'],
+  // https://www.hdu.edu.cn/news/2016/1028/c8410a189022/page.htm
+  [
+    'Hangzhou Dianzi University',
+    'https://www.hdu.edu.cn/_upload/article/images/78/47/86a18bd343ed9838276f2bb95641/4a48fe8c-9c27-405d-ba5b-860bc579bc3a.jpg',
+  ],
+  // https://www.xjtu.edu.cn/jdgk/xxbs.htm
+  [
+    "Xi'an Jiaotong University",
+    'https://www.xjtu.edu.cn/__local/E/26/06/414ABA4090B26221D9D69928163_9872DAFE_9521.jpg',
+  ],
+]);
 
 /** The domains that are ours: an address there never decides an institution's site. */
 function ownDomains(): string[] {
@@ -67,7 +84,7 @@ async function addressesOf(name: string, database: Db): Promise<{ accountId: str
 export async function logoDomainFor(name: string, database: Db = getDb()): Promise<string | null> {
   return chooseInstitutionDomain(await addressesOf(name, database), {
     own: ownDomains(),
-    listed: (email) => institutionForEmail(email)?.domain ?? null,
+    listed: institutionLogoDomainForEmail,
   });
 }
 
@@ -215,12 +232,13 @@ export async function refreshInstitutionLogos(options: {
     .from(institutionLogos);
   const byName = new Map(rows.map((r) => [r.name, r]));
 
-  // New names first, then "not found" ones due again, then icons due again; the busiest institutions first within each.
+  // New names and changed official sources first, then due negative entries and due icons.
   const due: { name: string; rank: number }[] = [];
   for (const name of shown) {
     const row = byName.get(name);
-    if (!row) due.push({ name, rank: 0 });
-    else if (row.blocked) continue;
+    const official = officialAssets.get(name);
+    if (row?.blocked) continue;
+    if (!row || (official && row.sourceUrl !== official)) due.push({ name, rank: 0 });
     else if (
       !row.has &&
       row.notFoundAt &&
@@ -260,11 +278,11 @@ export async function refreshInstitutionLogos(options: {
       });
     report.found.push(name);
   };
-  /** Remembers that there is no icon (and drops one that was there). */
-  const none = async (name: string, reason: string) => {
+  /** Drops any old icon. Remember a reviewed URL so a changed source can bypass the negative cache. */
+  const none = async (name: string, reason: string, sourceUrl: string | null = null) => {
     const values = {
       domain: null,
-      sourceUrl: null,
+      sourceUrl,
       mime: null,
       bytes: null,
       etag: null,
@@ -289,28 +307,33 @@ export async function refreshInstitutionLogos(options: {
   for (const { name } of batch) {
     report.looked += 1;
     try {
-      const domain = await logoDomainFor(name, database);
+      const official = officialAssets.get(name);
+      const domain = official ? new URL(official).hostname : await logoDomainFor(name, database);
       if (!domain) {
         await none(name, 'no usable domain among the accounts’ confirmed addresses');
         continue;
       }
       const row = byName.get(name);
-      if (row?.has && row.domain === domain && row.sourceUrl) {
-        const again = await revalidateIcon(row.sourceUrl, domain, row, options.deps);
-        if (again.kind === 'unchanged') {
+      const cached = row?.has && row.domain === domain && (!official || row.sourceUrl === official) ? row : null;
+      const source = official ?? cached?.sourceUrl;
+      if (source) {
+        const validators = cached ?? { etag: null, lastModified: null };
+        const again = await revalidateIcon(source, domain, validators, options.deps, Boolean(official));
+        if (again.kind === 'unchanged' && cached) {
           await database
             .update(institutionLogos)
             .set({ fetchedAt: now, updatedAt: now })
             .where(and(eq(institutionLogos.name, name), eq(institutionLogos.blocked, false)));
           report.found.push(name);
         } else if (again.kind === 'changed') {
-          await keep(name, domain, again.icon);
-          log(`${name}: icon replaced (${domain})`);
+          await keep(name, domain, official ? { ...again.icon, sourceUrl: official } : again.icon);
+          log(`${name}: icon ${cached ? 'replaced' : 'from'} ${domain}`);
         } else if (again.kind === 'gone') {
-          await none(name, again.reason);
+          await none(name, again.reason, official);
         } else {
           report.failed += 1;
-          log(`${name}: could not ask ${domain} again (${again.reason}); keeping the icon`);
+          const reason = again.kind === 'failed' ? again.reason : 'unexpected 304 without a cached icon';
+          log(`${name}: could not fetch icon from ${domain} (${reason})`);
         }
         continue;
       }

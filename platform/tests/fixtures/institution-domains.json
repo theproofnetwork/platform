@@ -2,6 +2,10 @@
   "domains": {
     "example.org": "Example University",
     "ethz.ch": "ETH Zurich",
+    "student.ethz.ch": "ETH Zurich",
+    "institute.ethz.ch": "Separate Institute",
+    "uni.edu.cn": "Example University",
+    "students.uni.edu.cn": "Example University",
     "uk": "A bare TLD, which must admit nobody"
   }
 }

@@ -178,6 +178,51 @@ describe('which site an institution’s icon comes from', () => {
 });
 
 describe('the daily job', () => {
+  it('replaces freshly cached mail icons and retries fresh misses when an official source is available', async () => {
+    const sourceUrl = 'https://www.pku.edu.cn/pku_logo_red.png';
+    await person('pku-student', '北京大学', 'ada@stu.pku.edu.cn');
+    await person('pku-staff', 'Peking University', 'bo@pku.edu.cn');
+    await db.insert(institutionLogos).values([
+      {
+        name: '北京大学',
+        domain: 'stu.pku.edu.cn',
+        sourceUrl: 'https://mail.stu.pku.edu.cn/favicon.ico',
+        mime: 'image/png',
+        bytes: Buffer.from(png(16)),
+        etag: '"mail"',
+        fetchedAt: T0,
+      },
+      { name: 'Peking University', notFoundAt: T0 },
+    ]);
+    const { fetch, asked } = fakeFetch({
+      [sourceUrl]: { type: 'image/png', body: png(150), headers: { ETag: '"university"' } },
+    });
+
+    const report = await refreshInstitutionLogos({ database: db, deps: depsFor(fetch), now: later(1), log: quiet });
+
+    expect(report.found).toEqual(expect.arrayContaining(['北京大学', 'Peking University']));
+    expect(asked.map((request) => request.url)).toEqual([sourceUrl, sourceUrl]);
+    for (const name of ['北京大学', 'Peking University']) {
+      expect(await rowOf(name)).toMatchObject({ domain: 'www.pku.edu.cn', sourceUrl, etag: '"university"' });
+    }
+  });
+
+  it('keeps a failed official source on the negative cache and skips blocked institutions', async () => {
+    await person('pku-student', '北京大学', 'ada@stu.pku.edu.cn');
+    await person('pku-staff', 'Peking University', 'bo@pku.edu.cn');
+    await db.insert(institutionLogos).values({ name: 'Peking University', blocked: true });
+    const sourceUrl = 'https://www.pku.edu.cn/pku_logo_red.png';
+    const { fetch } = fakeFetch({
+      [sourceUrl]: { status: 302, headers: { Location: 'https://mail.stu.pku.edu.cn/favicon.ico' } },
+    });
+
+    expect(await refreshInstitutionLogos({ database: db, deps: depsFor(fetch), now: T0, log: quiet }))
+      .toMatchObject({ looked: 1, notFound: 1 });
+    expect(await rowOf('北京大学')).toMatchObject({ sourceUrl, bytes: null, notFoundReason: 'refused: another site' });
+    expect(await refreshInstitutionLogos({ database: db, deps: depsFor(fetch), now: later(1), log: quiet }))
+      .toMatchObject({ looked: 0 });
+  });
+
   it('I-icon-76: an institution with one account gets the icon of that account’s domain, and only the domain is kept', async () => {
     await person('p1', 'Example University', 'ada@example.edu');
     const site = siteAt('example.edu');

@@ -2,13 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { agentCodeMail, confirmationMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { handleFrom } from '@/server/accounts';
-import { institutionForEmail } from '@/server/institution-domains';
+import { institutionForEmail, institutionLogoDomainForEmail } from '@/server/institution-domains';
 
 describe('institution allowlist', () => {
   it('F-001-AC2 matches a listed domain and its subdomains, case-insensitively', () => {
     expect(institutionForEmail('ada@ethz.ch')).toEqual({ domain: 'ethz.ch', name: 'ETH Zurich' });
     expect(institutionForEmail('ada@inf.ETHZ.ch')).toEqual({ domain: 'ethz.ch', name: 'ETH Zurich' });
     expect(institutionForEmail('ada@example.org.')).toEqual({ domain: 'example.org', name: 'Example University' });
+  });
+
+  it('uses a matching parent for logo discovery while keeping the most specific sign-up match', () => {
+    expect(institutionForEmail('ada@student.ethz.ch')?.domain).toBe('student.ethz.ch');
+    expect(institutionLogoDomainForEmail('ada@student.ethz.ch')).toBe('ethz.ch');
+    expect(institutionLogoDomainForEmail('ada@institute.ethz.ch')).toBe('institute.ethz.ch');
+    expect(institutionLogoDomainForEmail('ada@students.uni.edu.cn')).toBe('uni.edu.cn');
+    expect(institutionLogoDomainForEmail('ada@unlisted.edu.cn')).toBeNull();
   });
 
   it('F-001-AC17 refuses unlisted domains, lookalikes and a bare TLD even if it is listed', () => {
