@@ -8,7 +8,7 @@ A line a person writes by hand is a quote that starts with `> **From the team:**
 
 ## 2026-12-08
 
-- Peking University, Hangzhou Dianzi University, and Xi’an Jiaotong University show their official emblems on institution and ranking pages.
+- Institution icons use the official website in the Research Organization Registry when available. New accounts from alternate email domains can appear on the same institution board.
 
 ## 2026-12-07 Daily trading bonus and activity
 

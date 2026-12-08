@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import bundled from '../../config/institution-domains.json';
+import ror from '../../config/institution-ror.json';
 import { hasSubaddress } from '@/lib/email-address';
-import { registrableDomain } from '@/lib/institution-domain';
 
 /**
  * Who may sign up: an allowlist of institutional email domains.
@@ -30,6 +30,18 @@ import { registrableDomain } from '@/lib/institution-domain';
 export interface Institution {
   domain: string;
   name: string;
+}
+
+interface RorIdentity {
+  name: string | null;
+  website: string | null;
+}
+
+const rorDomains: Readonly<Record<string, string>> = ror.byDomain;
+const rorRecords: Readonly<Record<string, RorIdentity>> = ror.records;
+
+export function institutionRorForDomain(domain: string): RorIdentity | null {
+  return Object.hasOwn(rorDomains, domain) ? rorRecords[rorDomains[domain]] : null;
 }
 
 let cached: { path: string; domains: Map<string, string> } | undefined;
@@ -72,32 +84,9 @@ export function institutionForEmail(email: string): Institution | null {
   for (let i = 0; labels.length - i >= 2; i += 1) {
     const domain = labels.slice(i).join('.');
     const name = list.get(domain);
-    if (name) return { domain, name };
+    if (name) return { domain, name: institutionRorForDomain(domain)?.name ?? name };
   }
   return null;
-}
-
-/**
- * Prefer the highest allowlisted domain with the same institution name for logo discovery. Stop at
- * the registrable domain or at a listed parent with a different name, such as a separate university.
- * This only changes logo discovery; sign-up still uses the most specific match.
- */
-export function institutionLogoDomainForEmail(email: string): string | null {
-  const match = institutionForEmail(email);
-  if (!match) return null;
-  const root = registrableDomain(match.domain);
-  if (!root || root === match.domain) return match.domain;
-  const list = domains();
-  let selected = match.domain;
-  const labels = match.domain.split('.');
-  const rootDepth = root.split('.').length;
-  for (let i = 1; labels.length - i >= rootDepth; i++) {
-    const parent = labels.slice(i).join('.');
-    const name = list.get(parent);
-    if (name && name !== match.name) break;
-    if (name) selected = parent;
-  }
-  return selected;
 }
 
 /** How many institutions are on the allowlist, for telling people who may sign up. */

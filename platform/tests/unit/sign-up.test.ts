@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { agentCodeMail, confirmationMail } from '@/lib/auth-mails';
 import { mailLinkUrl } from '@/lib/links';
 import { handleFrom } from '@/server/accounts';
-import { institutionForEmail, institutionLogoDomainForEmail } from '@/server/institution-domains';
+import { institutionForEmail } from '@/server/institution-domains';
 
 describe('institution allowlist', () => {
   it('F-001-AC2 matches a listed domain and its subdomains, case-insensitively', () => {
@@ -11,12 +11,11 @@ describe('institution allowlist', () => {
     expect(institutionForEmail('ada@example.org.')).toEqual({ domain: 'example.org', name: 'Example University' });
   });
 
-  it('uses a matching parent for logo discovery while keeping the most specific sign-up match', () => {
-    expect(institutionForEmail('ada@student.ethz.ch')?.domain).toBe('student.ethz.ch');
-    expect(institutionLogoDomainForEmail('ada@student.ethz.ch')).toBe('ethz.ch');
-    expect(institutionLogoDomainForEmail('ada@institute.ethz.ch')).toBe('institute.ethz.ch');
-    expect(institutionLogoDomainForEmail('ada@students.uni.edu.cn')).toBe('uni.edu.cn');
-    expect(institutionLogoDomainForEmail('ada@unlisted.edu.cn')).toBeNull();
+  it('uses the same ROR identity for a university and its student mail domain', () => {
+    expect(institutionForEmail('ada@stu.pku.edu.cn')).toEqual({ domain: 'stu.pku.edu.cn', name: 'Peking University' });
+    expect(institutionForEmail('ada@pku.edu.cn')?.name).toBe('Peking University');
+    expect(institutionForEmail('ada@ifu.ethz.ch')?.name).toBe('Institute of Environmental Engineering');
+    expect(institutionForEmail('ada@inf.ethz.ch')?.name).toBe('ETH Zurich');
   });
 
   it('F-001-AC17 refuses unlisted domains, lookalikes and a bare TLD even if it is listed', () => {

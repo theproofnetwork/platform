@@ -31,11 +31,13 @@ import { join, relative, sep } from 'node:path';
  *
  *   npm run institutions:build            # downloads into .cache/, rebuilds
  *   npm run institutions:build -- --offline  # reuse what .cache/ holds
+ *   npm run institutions:build -- --ror-only # update ROR identities without changing email eligibility
  */
 
 const CACHE = '.cache/institution-sources';
 const OUT = 'config/institution-domains.json';
 const CURATED = 'config/institution-domains.curated.json';
+const ROR_OUT = 'config/institution-ror.json';
 
 const SWOT_REPO = 'https://github.com/JetBrains/swot.git';
 const HIPO_URL =
@@ -119,6 +121,8 @@ function swot(): { domains: Map<string, string>; bad: Set<string>; version: stri
 }
 
 interface RorOrg {
+  id: string;
+  links?: { type: string; value: string }[];
   status: string;
   types: string[];
   domains?: string[];
@@ -126,7 +130,7 @@ interface RorOrg {
   relationships?: { type: string }[];
 }
 
-async function ror(): Promise<{ domains: Map<string, string>; version: string }> {
+async function ror() {
   let file = readdirSync(CACHE).find((f) => f.endsWith('-ror-data.json'));
   if (!offline || !file) {
     const record = (await (await fetch(ROR_LATEST, { headers: HEADERS })).json()) as {
@@ -145,6 +149,7 @@ async function ror(): Promise<{ domains: Map<string, string>; version: string }>
   // A domain several organisations claim (a university and its institutes)
   // takes the name of the top of the tree: no parent, then the shortest name.
   const claims = new Map<string, { name: string; rank: number }>();
+  const records = new Map<string, RorOrg | null>();
   for (const org of orgs) {
     if (org.status !== 'active' || org.types.includes('company')) continue;
     const name = org.names.find((n) => n.types.includes('ror_display'))?.value;
@@ -152,12 +157,13 @@ async function ror(): Promise<{ domains: Map<string, string>; version: string }>
     const rank = (org.relationships?.some((r) => r.type === 'parent') ? 1e6 : 0) + name.length;
     for (const d of org.domains ?? []) {
       const domain = normalise(d);
+      records.set(domain, records.has(domain) ? null : org);
       const held = claims.get(domain);
       if (!held || rank < held.rank) claims.set(domain, { name, rank });
     }
   }
   const domains = new Map([...claims].map(([d, c]) => [d, c.name]));
-  return { domains, version: `ROR ${file.replace(/-ror-data\.json$/, '')}` };
+  return { domains, records, version: `ROR ${file.replace(/-ror-data\.json$/, '')}` };
 }
 
 async function hipo(): Promise<Map<string, string>> {
@@ -194,8 +200,77 @@ async function freemail(): Promise<Set<string>> {
   return new Set((JSON.parse(readFileSync(path, 'utf8')) as string[]).map(normalise));
 }
 
+/**
+ * Match by domain first. An allowlisted student or department subdomain can inherit a ROR
+ * record only when each listed name on the way is an alias of that record. A distinct or
+ * ambiguous ROR domain stops the search. No match by free-text name alone.
+ */
+function writeRorIndex(domains: Record<string, string>, registry: Awaited<ReturnType<typeof ror>>) {
+  const nameKey = (name: string) => name.normalize('NFKC').trim().toLowerCase();
+  const byDomain: Record<string, string> = {};
+  const records: Record<string, { name: string | null; website: string | null }> = {};
+  for (const [domain, name] of Object.entries(domains)) {
+    const labels = domain.split('.');
+    const names = [name];
+    for (let i = 0; labels.length - i >= 2; i++) {
+      const parent = labels.slice(i).join('.');
+      const listedName = domains[parent];
+      if (!listedName) continue;
+      if (i > 0) names.push(listedName);
+      if (!registry.records.has(parent)) continue;
+      const org = registry.records.get(parent);
+      if (!org) break;
+      const aliases = new Set(org.names.map(({ value }) => nameKey(value)));
+      if (!names.every((n) => aliases.has(nameKey(n)))) break;
+      const id = org.id.replace('https://ror.org/', '');
+      if (!records[id]) {
+        const canonical = org.names.find((n) => n.types.includes('ror_display'))!;
+        const value = org.links?.find((link) => link.type === 'website')?.value;
+        let website: string | null = null;
+        if (value) {
+          try {
+            const url = new URL(value);
+            if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.port && !url.username && !url.password) {
+              url.protocol = 'https:';
+              url.hash = '';
+              website = url.toString();
+            }
+          } catch {
+            // A malformed registry link is unavailable for icon discovery.
+          }
+        }
+        records[id] = { name: canonical.value, website };
+      }
+      byDomain[domain] = id;
+      break;
+    }
+  }
+  // Account groups still use names. Avoid assigning the same name to different ROR identities,
+  // or taking over a name that an unmatched allowlist entry already uses.
+  const owners = new Map<string, Set<string>>();
+  const claim = (name: string, id: string) => {
+    const key = nameKey(name);
+    const ids = owners.get(key) ?? new Set<string>();
+    ids.add(id);
+    owners.set(key, ids);
+  };
+  for (const [domain, name] of Object.entries(domains)) claim(name, byDomain[domain] ?? '');
+  for (const [id, record] of Object.entries(records)) if (record.name) claim(record.name, id);
+  for (const record of Object.values(records)) {
+    if (record.name && owners.get(nameKey(record.name))!.size > 1) record.name = null;
+  }
+
+  writeFileSync(ROR_OUT, JSON.stringify({ source: registry.version, byDomain, records }) + '\n');
+  console.log(`${ROR_OUT}: ${Object.keys(byDomain).length} domain matches, ${Object.keys(records).length} ROR records`);
+}
+
 async function main() {
   mkdirSync(CACHE, { recursive: true });
+  if (process.argv.includes('--ror-only')) {
+    const { domains } = JSON.parse(readFileSync(OUT, 'utf8')) as { domains: Record<string, string> };
+    writeRorIndex(domains, await ror());
+    return;
+  }
   const curated = JSON.parse(readFileSync(CURATED, 'utf8')) as {
     domains: Record<string, string>;
     exclude: string[];
@@ -250,6 +325,7 @@ async function main() {
     sources: [sw.version, rr.version, 'Hipo/university-domains-list', CURATED],
     domains,
   };
+  writeRorIndex(domains, rr);
   writeFileSync(OUT, `${JSON.stringify(out, null, 1)}\n`);
   console.log(`${OUT}: ${picked.size} domains`, bySource, 'dropped', dropped);
 }

@@ -5,6 +5,7 @@ import { accounts, institutionLogos } from '@/db/schema';
 import { chooseInstitutionDomain, registrableDomain } from '@/lib/institution-domain';
 import {
   logoUserAgent,
+  ROR_LOGO_DISCOVERY_AT,
   LOGO_FETCHER_CHANGED_AT,
   LOGO_NEGATIVE_DAYS,
   LOGO_PAUSE_MS,
@@ -13,7 +14,7 @@ import {
 } from '@/lib/institution-logo';
 import { STAFF_EMAIL_DOMAIN } from '@/lib/staff';
 import { discoverIcon, revalidateIcon, type FetchDeps, type FoundIcon } from './favicon-fetch';
-import { institutionLogoDomainForEmail } from './institution-domains';
+import { institutionForEmail, institutionRorForDomain } from './institution-domains';
 import type { Db } from './ledger';
 import { background, onWorkers } from './runtime';
 import { rankedInstitutions } from './views';
@@ -24,26 +25,9 @@ import { rankedInstitutions } from './views';
  * `refreshInstitutionLogos` does the fetching, from the daily job (`src/worker.ts`) and `npm run institutions:logos`.
  *
  * Which institutions: those the ranking shows (`rankedInstitutions`, #370), so an institution that is hidden never has a
- * row made. A reviewed asset on the institution's own website takes precedence. Otherwise, use the registrable domain
- * most of its accounts' confirmed addresses share (`chooseInstitutionDomain`). Only the domain and asset URL are stored.
+ * row made. Prefer the site registered in ROR for an account's allowlisted institutional domain, then vote by
+ * confirmed account (`chooseInstitutionDomain`). Only the winning domain is stored.
  */
-
-/** Official images reviewed against each institution's own site. Keys are the names stored on accounts. */
-const officialAssets = new Map([
-  // Both names are in the sign-up domain list. stu.pku.edu.cn leads to a mail service.
-  ['北京大学', 'https://www.pku.edu.cn/pku_logo_red.png'],
-  ['Peking University', 'https://www.pku.edu.cn/pku_logo_red.png'],
-  // https://www.hdu.edu.cn/news/2016/1028/c8410a189022/page.htm
-  [
-    'Hangzhou Dianzi University',
-    'https://www.hdu.edu.cn/_upload/article/images/78/47/86a18bd343ed9838276f2bb95641/4a48fe8c-9c27-405d-ba5b-860bc579bc3a.jpg',
-  ],
-  // https://www.xjtu.edu.cn/jdgk/xxbs.htm
-  [
-    "Xi'an Jiaotong University",
-    'https://www.xjtu.edu.cn/__local/E/26/06/414ABA4090B26221D9D69928163_9872DAFE_9521.jpg',
-  ],
-]);
 
 /** The domains that are ours: an address there never decides an institution's site. */
 function ownDomains(): string[] {
@@ -80,12 +64,30 @@ async function addressesOf(name: string, database: Db): Promise<{ accountId: str
     );
 }
 
+async function logoSiteFor(name: string, database: Db): Promise<{ domain: string; website?: string } | null> {
+  const websites = new Map<string, Set<string>>();
+  const domain = chooseInstitutionDomain(await addressesOf(name, database), {
+    own: ownDomains(),
+    listed: (email) => {
+      const match = institutionForEmail(email);
+      const website = match && institutionRorForDomain(match.domain)?.website;
+      if (!website) return match?.domain ?? null;
+      const host = new URL(website).hostname;
+      const candidates = websites.get(host) ?? new Set<string>();
+      candidates.add(website);
+      websites.set(host, candidates);
+      return host;
+    },
+  });
+  if (!domain) return null;
+  const candidates = websites.get(domain);
+  if (candidates && candidates.size > 1) return null;
+  return { domain, website: candidates?.values().next().value };
+}
+
 /** The site an institution's icon is taken from, or null: see `chooseInstitutionDomain`. */
 export async function logoDomainFor(name: string, database: Db = getDb()): Promise<string | null> {
-  return chooseInstitutionDomain(await addressesOf(name, database), {
-    own: ownDomains(),
-    listed: institutionLogoDomainForEmail,
-  });
+  return (await logoSiteFor(name, database))?.domain ?? null;
 }
 
 /** The names that have an icon to show: found and not blocked. One small read, no pictures. */
@@ -232,13 +234,12 @@ export async function refreshInstitutionLogos(options: {
     .from(institutionLogos);
   const byName = new Map(rows.map((r) => [r.name, r]));
 
-  // New names and changed official sources first, then due negative entries and due icons.
+  // New names first, then "not found" ones due again, then icons due again; the busiest institutions first within each.
   const due: { name: string; rank: number }[] = [];
   for (const name of shown) {
     const row = byName.get(name);
-    const official = officialAssets.get(name);
-    if (row?.blocked) continue;
-    if (!row || (official && row.sourceUrl !== official)) due.push({ name, rank: 0 });
+    if (!row) due.push({ name, rank: 0 });
+    else if (row.blocked) continue;
     else if (
       !row.has &&
       row.notFoundAt &&
@@ -246,7 +247,10 @@ export async function refreshInstitutionLogos(options: {
         row.notFoundAt < LOGO_FETCHER_CHANGED_AT)
     ) {
       due.push({ name, rank: 1 });
-    } else if (row.has && (!row.fetchedAt || now.getTime() - row.fetchedAt.getTime() >= LOGO_REFRESH_DAYS * DAY_MS)) {
+    } else if (
+      row.has && (!row.fetchedAt || row.fetchedAt < ROR_LOGO_DISCOVERY_AT ||
+        now.getTime() - row.fetchedAt.getTime() >= LOGO_REFRESH_DAYS * DAY_MS)
+    ) {
       due.push({ name, rank: 2 });
     }
   }
@@ -278,11 +282,11 @@ export async function refreshInstitutionLogos(options: {
       });
     report.found.push(name);
   };
-  /** Drops any old icon. Remember a reviewed URL so a changed source can bypass the negative cache. */
-  const none = async (name: string, reason: string, sourceUrl: string | null = null) => {
+  /** Remembers that there is no icon (and drops one that was there). */
+  const none = async (name: string, reason: string) => {
     const values = {
       domain: null,
-      sourceUrl,
+      sourceUrl: null,
       mime: null,
       bytes: null,
       etag: null,
@@ -307,37 +311,34 @@ export async function refreshInstitutionLogos(options: {
   for (const { name } of batch) {
     report.looked += 1;
     try {
-      const official = officialAssets.get(name);
-      const domain = official ? new URL(official).hostname : await logoDomainFor(name, database);
-      if (!domain) {
+      const site = await logoSiteFor(name, database);
+      if (!site) {
         await none(name, 'no usable domain among the accounts’ confirmed addresses');
         continue;
       }
+      const { domain, website } = site;
       const row = byName.get(name);
-      const cached = row?.has && row.domain === domain && (!official || row.sourceUrl === official) ? row : null;
-      const source = official ?? cached?.sourceUrl;
-      if (source) {
-        const validators = cached ?? { etag: null, lastModified: null };
-        const again = await revalidateIcon(source, domain, validators, options.deps, Boolean(official));
-        if (again.kind === 'unchanged' && cached) {
+      if (row?.has && row.domain === domain && row.sourceUrl &&
+          (!website || (row.fetchedAt && row.fetchedAt >= ROR_LOGO_DISCOVERY_AT))) {
+        const again = await revalidateIcon(row.sourceUrl, domain, row, options.deps);
+        if (again.kind === 'unchanged') {
           await database
             .update(institutionLogos)
             .set({ fetchedAt: now, updatedAt: now })
             .where(and(eq(institutionLogos.name, name), eq(institutionLogos.blocked, false)));
           report.found.push(name);
         } else if (again.kind === 'changed') {
-          await keep(name, domain, official ? { ...again.icon, sourceUrl: official } : again.icon);
-          log(`${name}: icon ${cached ? 'replaced' : 'from'} ${domain}`);
+          await keep(name, domain, again.icon);
+          log(`${name}: icon replaced (${domain})`);
         } else if (again.kind === 'gone') {
-          await none(name, again.reason, official);
+          await none(name, again.reason);
         } else {
           report.failed += 1;
-          const reason = again.kind === 'failed' ? again.reason : 'unexpected 304 without a cached icon';
-          log(`${name}: could not fetch icon from ${domain} (${reason})`);
+          log(`${name}: could not ask ${domain} again (${again.reason}); keeping the icon`);
         }
         continue;
       }
-      const result = await discoverIcon(domain, options.deps);
+      const result = await discoverIcon(domain, options.deps, website);
       if (result.ok) {
         await keep(name, domain, result.icon);
         log(`${name}: icon from ${domain}`);
