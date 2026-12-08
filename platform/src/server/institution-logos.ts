@@ -14,7 +14,7 @@ import {
 } from '@/lib/institution-logo';
 import { STAFF_EMAIL_DOMAIN } from '@/lib/staff';
 import { discoverIcon, revalidateIcon, type FetchDeps, type FoundIcon } from './favicon-fetch';
-import { institutionForEmail, institutionRorForDomain } from './institution-domains';
+import { institutionForEmail, institutionRorForEmail } from './institution-domains';
 import type { Db } from './ledger';
 import { background, onWorkers } from './runtime';
 import { rankedInstitutions } from './views';
@@ -70,7 +70,7 @@ async function logoSiteFor(name: string, database: Db): Promise<{ domain: string
     own: ownDomains(),
     listed: (email) => {
       const match = institutionForEmail(email);
-      const website = match && institutionRorForDomain(match.domain)?.website;
+      const website = match && institutionRorForEmail(email, match.domain)?.website;
       if (!website) return match?.domain ?? null;
       const host = new URL(website).hostname;
       const candidates = websites.get(host) ?? new Set<string>();

@@ -69,8 +69,9 @@ The backend in detail, with its decisions and how to run it: [BACKEND.md](BACKEN
   has "traded" (volume) and no "markets traded". No gain over time is drawn, as nothing keeps a net worth by day. The
   queries are in `server/institution-stats.ts`, the sums, sorts and ranks in `lib/institutions.ts`.
 - **ROR connects institution aliases and official websites.** The allowlist builder generates a separate ROR index
-  from its registry dump. The closest registered domain wins when the listed names between it and the email domain
-  are ROR aliases. A distinct or ambiguous record stops the search. New accounts use the ROR display name where
+  from the official ROR data dump. For an admitted address, use the closest ROR domain at or below its registrable
+  domain, using the Public Suffix List. A distinct record wins and an ambiguous or ineligible claim stops the search.
+  New accounts use the ROR display name where
   it can identify a single group. The icon job discovers images from the ROR website when available, so alternate
   mail domains can share a website without changing eligibility or rewriting existing accounts.
 - **Admins invite single addresses** (#276) beside the institution domain list: an `invites` row per address, with

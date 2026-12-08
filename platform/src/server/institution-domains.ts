@@ -37,11 +37,20 @@ interface RorIdentity {
   website: string | null;
 }
 
-const rorDomains: Readonly<Record<string, string>> = ror.byDomain;
+const rorDomains: Readonly<Record<string, string | null>> = ror.byDomain;
 const rorRecords: Readonly<Record<string, RorIdentity>> = ror.records;
 
-export function institutionRorForDomain(domain: string): RorIdentity | null {
-  return Object.hasOwn(rorDomains, domain) ? rorRecords[rorDomains[domain]] : null;
+/** Check more specific ROR claims before the precomputed match for the allowlisted domain. */
+export function institutionRorForEmail(email: string, admittedDomain: string): RorIdentity | null {
+  const labels = normalise(email.slice(email.lastIndexOf('@') + 1)).split('.');
+  const bound = admittedDomain.split('.').length;
+  for (let i = 0; labels.length - i >= bound; i++) {
+    const domain = labels.slice(i).join('.');
+    if (!Object.hasOwn(rorDomains, domain)) continue;
+    const id = rorDomains[domain];
+    return id ? rorRecords[id] : null;
+  }
+  return null;
 }
 
 let cached: { path: string; domains: Map<string, string> } | undefined;
@@ -84,7 +93,7 @@ export function institutionForEmail(email: string): Institution | null {
   for (let i = 0; labels.length - i >= 2; i += 1) {
     const domain = labels.slice(i).join('.');
     const name = list.get(domain);
-    if (name) return { domain, name: institutionRorForDomain(domain)?.name ?? name };
+    if (name) return { domain, name: institutionRorForEmail(email, domain)?.name ?? name };
   }
   return null;
 }

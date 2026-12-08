@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { closestRorDomain, readSuffixRules } from './ror-domain-match';
 
 /**
  * Build `config/institution-domains.json`, the sign-up allowlist
@@ -151,13 +152,13 @@ async function ror() {
   const claims = new Map<string, { name: string; rank: number }>();
   const records = new Map<string, RorOrg | null>();
   for (const org of orgs) {
-    if (org.status !== 'active' || org.types.includes('company')) continue;
+    const eligible = org.status === 'active' && !org.types.includes('company');
     const name = org.names.find((n) => n.types.includes('ror_display'))?.value;
-    if (!name) continue;
-    const rank = (org.relationships?.some((r) => r.type === 'parent') ? 1e6 : 0) + name.length;
+    const rank = (org.relationships?.some((r) => r.type === 'parent') ? 1e6 : 0) + (name?.length ?? 0);
     for (const d of org.domains ?? []) {
       const domain = normalise(d);
-      records.set(domain, records.has(domain) ? null : org);
+      records.set(domain, !eligible || !name || records.has(domain) ? null : org);
+      if (!eligible || !name) continue;
       const held = claims.get(domain);
       if (!held || rank < held.rank) claims.set(domain, { name, rank });
     }
@@ -184,15 +185,7 @@ async function hipo(): Promise<Map<string, string>> {
 
 async function publicSuffixes(): Promise<Set<string>> {
   const path = await download(PSL_URL, 'public_suffix_list.dat');
-  const set = new Set<string>();
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    const rule = line.trim();
-    if (!rule || rule.startsWith('//')) continue;
-    // Kept literally: `*.ck` makes every x.ck a suffix, which main() checks.
-    // An exception (`!www.ck`) is kept as a suffix too, which only drops it.
-    set.add(rule.replace(/^!/, '').toLowerCase());
-  }
-  return set;
+  return readSuffixRules(readFileSync(path, 'utf8'));
 }
 
 async function freemail(): Promise<Set<string>> {
@@ -200,51 +193,53 @@ async function freemail(): Promise<Set<string>> {
   return new Set((JSON.parse(readFileSync(path, 'utf8')) as string[]).map(normalise));
 }
 
-/**
- * Match by domain first. An allowlisted student or department subdomain can inherit a ROR
- * record only when each listed name on the way is an alias of that record. A distinct or
- * ambiguous ROR domain stops the search. No match by free-text name alone.
- */
-function writeRorIndex(domains: Record<string, string>, registry: Awaited<ReturnType<typeof ror>>) {
+/** Resolve each admitted domain using official ROR claims and Public Suffix List boundaries. */
+function writeRorIndex(
+  domains: Record<string, string>,
+  registry: Awaited<ReturnType<typeof ror>>,
+  suffixes: ReadonlySet<string>,
+) {
   const nameKey = (name: string) => name.normalize('NFKC').trim().toLowerCase();
-  const byDomain: Record<string, string> = {};
+  const byDomain: Record<string, string | null> = {};
   const records: Record<string, { name: string | null; website: string | null }> = {};
-  for (const [domain, name] of Object.entries(domains)) {
-    const labels = domain.split('.');
-    const names = [name];
-    for (let i = 0; labels.length - i >= 2; i++) {
-      const parent = labels.slice(i).join('.');
-      const listedName = domains[parent];
-      if (!listedName) continue;
-      if (i > 0) names.push(listedName);
-      if (!registry.records.has(parent)) continue;
-      const org = registry.records.get(parent);
-      if (!org) break;
-      const aliases = new Set(org.names.map(({ value }) => nameKey(value)));
-      if (!names.every((n) => aliases.has(nameKey(n)))) break;
-      const id = org.id.replace('https://ror.org/', '');
-      if (!records[id]) {
-        const canonical = org.names.find((n) => n.types.includes('ror_display'))!;
-        const value = org.links?.find((link) => link.type === 'website')?.value;
-        let website: string | null = null;
-        if (value) {
-          try {
-            const url = new URL(value);
-            if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.port && !url.username && !url.password) {
-              url.protocol = 'https:';
-              url.hash = '';
-              website = url.toString();
-            }
-          } catch {
-            // A malformed registry link is unavailable for icon discovery.
-          }
-        }
-        records[id] = { name: canonical.value, website };
-      }
-      byDomain[domain] = id;
-      break;
+  const index = (domain: string) => {
+    const org = closestRorDomain(domain, suffixes, registry.records);
+    if (!org) {
+      // Preserve exact blocks so a separately registered but ineligible child cannot inherit a parent's logo.
+      if (registry.records.has(domain)) byDomain[domain] = null;
+      return;
     }
+    const id = org.id.replace('https://ror.org/', '');
+    if (!records[id]) {
+      const canonical = org.names.find((n) => n.types.includes('ror_display'))!;
+      const value = org.links?.find((link) => link.type === 'website')?.value;
+      let website: string | null = null;
+      if (value) {
+        try {
+          const url = new URL(value);
+          if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.port && !url.username && !url.password) {
+            url.protocol = 'https:';
+            url.hash = '';
+            website = url.toString();
+          }
+        } catch {
+          // A malformed registry link is unavailable for icon discovery.
+        }
+      }
+      records[id] = { name: canonical.value, website };
+    }
+    byDomain[domain] = id;
+  };
+  for (const domain of Object.keys(domains)) index(domain);
+
+  // A new ROR record under an already-admitted domain may be more specific than the old allowlist.
+  // Include its exact claim without expanding email eligibility.
+  for (const domain of registry.records.keys()) {
+    if (Object.hasOwn(domains, domain)) continue;
+    const labels = domain.split('.');
+    if (labels.some((_, i) => i > 0 && Object.hasOwn(domains, labels.slice(i).join('.')))) index(domain);
   }
+
   // Account groups still use names. Avoid assigning the same name to different ROR identities,
   // or taking over a name that an unmatched allowlist entry already uses.
   const owners = new Map<string, Set<string>>();
@@ -268,7 +263,8 @@ async function main() {
   mkdirSync(CACHE, { recursive: true });
   if (process.argv.includes('--ror-only')) {
     const { domains } = JSON.parse(readFileSync(OUT, 'utf8')) as { domains: Record<string, string> };
-    writeRorIndex(domains, await ror());
+    const [registry, suffixes] = await Promise.all([ror(), publicSuffixes()]);
+    writeRorIndex(domains, registry, suffixes);
     return;
   }
   const curated = JSON.parse(readFileSync(CURATED, 'utf8')) as {
@@ -299,7 +295,7 @@ async function main() {
     if (under(domain, exclude)) return void dropped.excluded++;
     if (source !== 'curated') {
       const labels = domain.split('.');
-      if (psl.has(domain) || psl.has(`*.${labels.slice(1).join('.')}`)) return void dropped.publicSuffix++;
+      if (psl.has(domain) || psl.has('!' + domain) || psl.has(`*.${labels.slice(1).join('.')}`)) return void dropped.publicSuffix++;
       if (labels.length === 2 && labels[1].length === 2 && REGISTRY_LABELS.has(labels[0]))
         return void dropped.registry++;
       if (under(domain, blocked)) return void dropped.swotAbused++;
@@ -325,7 +321,7 @@ async function main() {
     sources: [sw.version, rr.version, 'Hipo/university-domains-list', CURATED],
     domains,
   };
-  writeRorIndex(domains, rr);
+  writeRorIndex(domains, rr, psl);
   writeFileSync(OUT, `${JSON.stringify(out, null, 1)}\n`);
   console.log(`${OUT}: ${picked.size} domains`, bySource, 'dropped', dropped);
 }

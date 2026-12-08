@@ -16,6 +16,10 @@ describe('institution allowlist', () => {
     expect(institutionForEmail('ada@pku.edu.cn')?.name).toBe('Peking University');
     expect(institutionForEmail('ada@ifu.ethz.ch')?.name).toBe('Institute of Environmental Engineering');
     expect(institutionForEmail('ada@inf.ethz.ch')?.name).toBe('ETH Zurich');
+    expect(institutionForEmail('ada@lab.eth-its.ethz.ch')).toEqual({
+      domain: 'ethz.ch',
+      name: 'ETH Institute for Theoretical Studies',
+    });
   });
 
   it('F-001-AC17 refuses unlisted domains, lookalikes and a bare TLD even if it is listed', () => {
